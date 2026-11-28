@@ -35,10 +35,10 @@ export default async function HomePage() {
         </div>
         <ApplyForm />
         <p className="mt-10 text-sm text-[#9fd7e2]">
-          Have any questions? Send an email at{" "}
-          <a className="underline" href="mailto:customsnairobi@gmail.com">customsnairobi@gmail.com</a>
-          {" "}or call{" "}
-          <a className="underline" href="https://wa.me/254704416016" target="_blank" rel="noopener noreferrer">0704416016</a>.
+          Have any questions? Contact us at our{" "}
+          <a className="underline" href="mailto:customsnairobi@gmail.com">email</a>
+          {" "}or{" "}
+          <a className="underline" href="https://wa.me/254704416016" target="_blank" rel="noopener noreferrer">WhatsApp number</a>.
         </p>
       </section>
       <CookieBar />

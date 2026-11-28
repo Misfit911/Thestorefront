@@ -20,27 +20,42 @@ function sniff(buffer: Buffer) {
 }
 
 export async function POST(request: Request) {
-  const jar = await cookies();
-  const platform = await verifyPlatformSession(jar.get(ADMIN_COOKIE)?.value);
-  const storeSession = await readStoreSession(jar.get(STORE_ADMIN_COOKIE)?.value);
-  const store = storeSession ? await getStoreById(storeSession.storeId) : null;
-  const storeAllowed = Boolean(storeSession && store?.adminAccessEnabled && store.slug === storeSession.slug);
-  if (!platform && !storeAllowed) {
-    return Response.json({ error: "Sign in to upload images" }, { status: 401 });
+  try {
+    const jar = await cookies();
+    const platform = await verifyPlatformSession(jar.get(ADMIN_COOKIE)?.value);
+    const storeSession = await readStoreSession(jar.get(STORE_ADMIN_COOKIE)?.value);
+    const store = storeSession ? await getStoreById(storeSession.storeId) : null;
+    const storeAllowed = Boolean(storeSession && store?.adminAccessEnabled && store.slug === storeSession.slug);
+    if (!platform && !storeAllowed) {
+      return Response.json({ error: "Sign in to upload images" }, { status: 401 });
+    }
+    if (!storageConfigured()) return Response.json({ error: "Image storage is not configured" }, { status: 503 });
+
+    let form: FormData;
+    try {
+      form = await request.formData();
+    } catch {
+      return Response.json({ error: "That photo did not arrive. Try a smaller JPEG." }, { status: 400 });
+    }
+    const file = form.get("file");
+    if (!(file instanceof File) || file.size < 32) return Response.json({ error: "Choose an image" }, { status: 400 });
+    if (file.size > 5_000_000) return Response.json({ error: "Image must be under 5 MB after compression" }, { status: 400 });
+
+    const buffer = Buffer.from(await file.arrayBuffer());
+    const kind = sniff(buffer);
+    if (!kind) return Response.json({ error: "Use a JPEG, PNG, or WebP image" }, { status: 400 });
+
+    const key = `uploads/${new Date().getUTCFullYear()}/${crypto.randomUUID()}.${kind.ext}`;
+    if (!isSafeObjectKey(key)) return Response.json({ error: "Could not store that image" }, { status: 400 });
+    try {
+      await putObject(key, buffer, kind.type);
+    } catch (error) {
+      console.error(error);
+      return Response.json({ error: "Image storage failed. Try again." }, { status: 500 });
+    }
+    return Response.json({ key });
+  } catch (error) {
+    console.error(error);
+    return Response.json({ error: "Upload failed" }, { status: 500 });
   }
-  if (!storageConfigured()) return Response.json({ error: "Image storage is not configured" }, { status: 503 });
-
-  const form = await request.formData();
-  const file = form.get("file");
-  if (!(file instanceof File)) return Response.json({ error: "Choose an image" }, { status: 400 });
-  if (file.size > 5_000_000) return Response.json({ error: "Image must be under 5 MB after compression" }, { status: 400 });
-
-  const buffer = Buffer.from(await file.arrayBuffer());
-  const kind = sniff(buffer);
-  if (!kind) return Response.json({ error: "Use a JPEG, PNG, or WebP image" }, { status: 400 });
-
-  const key = `uploads/${new Date().getUTCFullYear()}/${crypto.randomUUID()}.${kind.ext}`;
-  if (!isSafeObjectKey(key)) return Response.json({ error: "Could not store that image" }, { status: 400 });
-  await putObject(key, buffer, kind.type);
-  return Response.json({ key });
 }

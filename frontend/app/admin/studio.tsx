@@ -1240,7 +1240,8 @@ function ProductForm({ data, initial, alerts, onDone }: { data: StorefrontPayloa
               Choose files
               <input
                 type="file"
-                accept="image/*"
+                accept="image/*,.heic,.heif"
+                form="upload-detached"
                 multiple
                 className="sr-only"
                 disabled={colorFull}
@@ -1248,18 +1249,22 @@ function ProductForm({ data, initial, alerts, onDone }: { data: StorefrontPayloa
                   const files = [...(event.target.files ?? [])];
                   event.target.value = "";
                   void (async () => {
-                    const room = MAX_PRODUCT_IMAGES - photosForColor(imageGroups, group.colorName);
-                    const chosen = files.slice(0, Math.max(0, room));
-                    const uploaded: string[] = [];
-                    for (const file of chosen) uploaded.push(await uploadImageFile(file));
-                    if (uploaded.length === 0) return;
-                    setImageGroups((current) =>
-                      current.map((entry, item) => {
-                        if (item !== index) return entry;
-                        const links = [...entry.links.filter(Boolean), ...uploaded].slice(0, MAX_PRODUCT_IMAGES);
-                        return { ...entry, links: links.length > 0 ? links : [""] };
-                      }),
-                    );
+                    try {
+                      const room = MAX_PRODUCT_IMAGES - photosForColor(imageGroups, group.colorName);
+                      const chosen = files.slice(0, Math.max(0, room));
+                      const uploaded: string[] = [];
+                      for (const file of chosen) uploaded.push(await uploadImageFile(file));
+                      if (uploaded.length === 0) return;
+                      setImageGroups((current) =>
+                        current.map((entry, item) => {
+                          if (item !== index) return entry;
+                          const links = [...entry.links.filter(Boolean), ...uploaded].slice(0, MAX_PRODUCT_IMAGES);
+                          return { ...entry, links: links.length > 0 ? links : [""] };
+                        }),
+                      );
+                    } catch (error) {
+                      setMessage(error instanceof Error ? error.message : "Upload failed");
+                    }
                   })();
                 }}
               />

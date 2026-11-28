@@ -1,15 +1,27 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { compressImage } from "@/components/compress-image";
 import { MediaImage } from "@/components/media-image";
+
+async function readUploadResponse(response: Response) {
+  const text = await response.text();
+  if (!text) {
+    throw new Error(response.status === 413 ? "That photo is too large. Try a smaller one." : "Upload did not finish. Try again.");
+  }
+  try {
+    return JSON.parse(text) as { key?: string; error?: string };
+  } catch {
+    throw new Error("Upload did not finish. Try again.");
+  }
+}
 
 export async function uploadImageFile(file: File) {
   const compressed = await compressImage(file);
   const body = new FormData();
-  body.set("file", compressed);
+  body.set("file", compressed, compressed.name);
   const response = await fetch("/api/upload", { method: "POST", body });
-  const json = (await response.json()) as { key?: string; error?: string };
+  const json = await readUploadResponse(response);
   if (!response.ok || !json.key) throw new Error(json.error || "Upload failed");
   return json.key;
 }
@@ -23,6 +35,7 @@ export function ImageField({
   value: string;
   onChange: (value: string) => void;
 }) {
+  const inputId = useId();
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,9 +52,12 @@ export function ImageField({
   }
 
   return (
-    <label className="block text-sm">
-      <span className="font-medium">{label}</span>
+    <div className="block text-sm">
+      <label className="font-medium" htmlFor={inputId}>
+        {label}
+      </label>
       <input
+        id={inputId}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder="https://… or upload"
@@ -51,10 +67,12 @@ export function ImageField({
         Choose file
         <input
           type="file"
-          accept="image/*"
+          accept="image/*,.heic,.heif"
+          form="upload-detached"
           className="sr-only"
           onChange={(event) => {
             const file = event.target.files?.[0];
+            event.target.value = "";
             if (file) void onFile(file);
           }}
         />
@@ -62,6 +80,6 @@ export function ImageField({
       {uploading ? <span className="mt-1 block text-xs text-muted">Compressing and uploading…</span> : null}
       {error ? <span className="mt-1 block text-xs text-sale">{error}</span> : null}
       {value ? <MediaImage src={value} alt="" className="mt-2 h-24 w-24 object-cover" /> : null}
-    </label>
+    </div>
   );
 }
