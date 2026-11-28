@@ -13,6 +13,8 @@ function client() {
     endpoint,
     credentials: { accessKeyId, secretAccessKey },
     forcePathStyle: true,
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
   });
 }
 
@@ -26,15 +28,28 @@ export function storageConfigured() {
   );
 }
 
+function transientStorageError(error: unknown) {
+  const failure = error as { code?: string; name?: string; $metadata?: { httpStatusCode?: number } };
+  const status = failure.$metadata?.httpStatusCode ?? 0;
+  if (status >= 500) return true;
+  return /EPIPE|ECONNRESET|ETIMEDOUT|Timeout|NetworkingError|EAI_AGAIN/i.test(`${failure.code || ""} ${failure.name || ""}`);
+}
+
 export async function putObject(key: string, body: Buffer, contentType: string) {
-  await client().send(
+  const command = () =>
     new PutObjectCommand({
       Bucket: process.env.NEON_STORAGE_BUCKET,
       Key: key,
       Body: body,
+      ContentLength: body.byteLength,
       ContentType: contentType,
-    }),
-  );
+    });
+  try {
+    await client().send(command());
+  } catch (error) {
+    if (!transientStorageError(error)) throw error;
+    await client().send(command());
+  }
 }
 
 export async function getObject(key: string) {

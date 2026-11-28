@@ -50,8 +50,10 @@ export async function POST(request: Request) {
     try {
       await putObject(key, buffer, kind.type);
     } catch (error) {
-      console.error(error);
-      return Response.json({ error: "Image storage failed. Try again." }, { status: 500 });
+      const failure = error as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } };
+      const code = [failure.$metadata?.httpStatusCode, failure.Code || failure.name].filter(Boolean).join(" ");
+      console.error("upload storage", code || "unknown");
+      return Response.json({ error: code ? `Image storage failed (${code}).` : "Image storage failed. Try again." }, { status: 500 });
     }
     return Response.json({ key });
   } catch (error) {
