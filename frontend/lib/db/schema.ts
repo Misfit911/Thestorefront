@@ -152,15 +152,6 @@ export const heroes = pgTable("heroes", {
   buttonLabel: text("button_label").notNull().default("Shop"),
 });
 
-export const highlights = pgTable("highlights", {
-  id: text("id").primaryKey(),
-  storeId: text("store_id")
-    .notNull()
-    .references(() => stores.id, { onDelete: "cascade" }),
-  image: text("image").notNull(),
-  sort: integer("sort").notNull(),
-});
-
 export const categories = pgTable("categories", {
   id: text("id").primaryKey(),
   storeId: text("store_id")
@@ -188,6 +179,16 @@ export const products = pgTable("products", {
   active: boolean("active").notNull().default(true),
   membersOnly: boolean("members_only").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const highlights = pgTable("highlights", {
+  id: text("id").primaryKey(),
+  storeId: text("store_id")
+    .notNull()
+    .references(() => stores.id, { onDelete: "cascade" }),
+  image: text("image").notNull(),
+  sort: integer("sort").notNull(),
+  productId: text("product_id").references(() => products.id, { onDelete: "set null" }),
 });
 
 export const productDepartments = pgTable(

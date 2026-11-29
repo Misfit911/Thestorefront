@@ -60,7 +60,7 @@ export type Hero = {
   buttonLabel: string;
 };
 
-export type Highlight = { id: string; image: string; sort: number };
+export type Highlight = { id: string; image: string; sort: number; productId: string | null; productName: string | null };
 export type Category = { id: string; name: string; department: Department; sort: number };
 export type ProductColor = { id: string; name: string; hex: string; sort: number };
 export type ProductSize = { id: string; label: string; sort: number; inStock: boolean };

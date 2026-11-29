@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   addCategoryAction,
@@ -28,7 +28,6 @@ import {
 } from "@/app/admin/actions";
 import { OrdersPanel } from "@/app/admin/orders-panel";
 import { Accordion, ApplicationsPanel, DashboardPanel, FooterEditor, OnboardingPanel, SeenDot, StudioPush } from "@/components/admin/studio-extra";
-import { IconClose, IconMenu } from "@/components/storefront/icons";
 import { uploadImageFile } from "@/components/image-field";
 import type { StockAlert } from "@/lib/types";
 import { ImageField } from "@/components/image-field";
@@ -42,6 +41,31 @@ import { departmentLabel, type Department, type Gender, type Hero, type Product,
 type StudioMode = "platform" | "store";
 type Tab = "platform" | "stores" | "all-orders" | "dashboard" | "store" | "orders" | "catalogue" | "products" | "notifications" | "alerts" | "onboarding";
 type TabItem = [Tab, string, number];
+const TAB_IDS: Tab[] = ["platform", "stores", "all-orders", "dashboard", "store", "orders", "catalogue", "products", "notifications", "alerts", "onboarding"];
+
+function isTab(value: string): value is Tab {
+  return (TAB_IDS as string[]).includes(value);
+}
+
+function startingTab(value: string | undefined, allowed: Tab[], fallback: Tab): Tab {
+  return value && isTab(value) && allowed.includes(value) ? value : fallback;
+}
+
+function rememberTab(id: Tab) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("tab", id);
+  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+function allowedTabs(mode: StudioMode, hasData: boolean): Tab[] {
+  if (mode === "platform") {
+    const base: Tab[] = ["notifications", "platform", "stores", "all-orders", "onboarding"];
+    if (!hasData) return base;
+    return [...base, "dashboard", "orders", "catalogue", "products", "store", "alerts"];
+  }
+  if (!hasData) return ["onboarding", "store"];
+  return ["onboarding", "dashboard", "orders", "catalogue", "products", "store", "notifications"];
+}
 
 export function Studio({
   mode,
@@ -52,6 +76,7 @@ export function Studio({
   alerts = [],
   placedCount = 0,
   orderStats = { todayCents: 0, placedCents: 0 },
+  initialTab,
 }: {
   mode: StudioMode;
   platform: { companyName: string; logo: string };
@@ -61,9 +86,10 @@ export function Studio({
   alerts?: StockAlert[];
   placedCount?: number;
   orderStats?: { todayCents: number; placedCents: number };
+  initialTab?: string;
 }) {
-  const [tab, setTab] = useState<Tab>(data ? "dashboard" : mode === "platform" ? "notifications" : "store");
-  const [menuOpen, setMenuOpen] = useState(false);
+  const fallbackTab: Tab = data ? "dashboard" : mode === "platform" ? "notifications" : "store";
+  const [tab, setTab] = useState<Tab>(startingTab(initialTab, allowedTabs(mode, Boolean(data)), fallbackTab));
   const [orderCount, setOrderCount] = useState(placedCount);
   useEffect(() => {
     setOrderCount(placedCount);
@@ -101,36 +127,29 @@ export function Studio({
   }, []);
   const pushStoreId = mode === "store" ? data?.storeId ?? null : null;
   const title = mode === "platform" ? platform.companyName : data?.settings.companyName || platform.companyName;
-  const storeSections: TabItem[] = data
-    ? [
-        ["dashboard", "Dashboard", 0],
-        ["store", "Business", 0],
-        ["orders", "Orders", orderCount],
-        ["catalogue", "Catalogue", 0],
-        ["products", "Products", alerts.length],
-      ]
-    : [];
   const storeTabs: TabItem[] = data
     ? [
         ["onboarding", "Onboarding", 0],
-        ...storeSections,
-        ["notifications", "Notifications", alerts.length],
+        ["dashboard", "Home", 0],
+        ["orders", "Orders", orderCount],
+        ["catalogue", "Storefront", 0],
+        ["products", "Products", alerts.length],
+        ["store", "Settings", 0],
+        ["notifications", "Alerts", alerts.length],
       ]
     : [["onboarding", "Onboarding", 0]];
+  const alertTab: TabItem = ["alerts", "Alerts", alerts.length];
   const platformMenu: TabItem[] = [
-    ["notifications", "Notifications", applications.length],
+    ["notifications", "Applications", applications.length],
     ["platform", "Platform", 0],
     ["stores", "Stores", 0],
     ["all-orders", "Orders", orderCount],
-    ...storeSections,
-    ["onboarding", "Onboarding", 0],
+    ...(data ? [...storeTabs.filter(([id]) => id !== "notifications"), alertTab] : [["onboarding", "Onboarding", 0] satisfies TabItem]),
   ];
   const menuTabs = mode === "platform" ? platformMenu : storeTabs;
-  const desktopTabs = mode === "platform" ? platformMenu : storeTabs;
-  const restTabs: TabItem[] = mode === "platform" && data ? [["alerts", "Notifications", alerts.length]] : [];
   function openTab(id: Tab) {
     setTab(id);
-    setMenuOpen(false);
+    rememberTab(id);
   }
   return (
     <div className="min-h-screen bg-[#f6f6f6] md:grid md:h-screen md:grid-cols-[220px_minmax(0,1fr)] md:overflow-hidden">
@@ -140,7 +159,7 @@ export function Studio({
           <h1 className="text-xl font-medium">Studio</h1>
         </div>
         <nav className="flex flex-col gap-1 px-3 pb-6">
-          {desktopTabs.map(([id, label, count]) => (
+          {menuTabs.map(([id, label, count]) => (
             <button key={id} type="button" onClick={() => openTab(id)} className={`flex items-center justify-between rounded-xl px-3 py-2 text-left text-sm ${tab === id ? "bg-ink text-white" : "hover:bg-[#f6f6f6]"}`}>
               <span>
                 {label}
@@ -160,32 +179,20 @@ export function Studio({
             </div>
             <div className="ml-auto flex items-center gap-3">
               <StudioPush storeId={pushStoreId} />
-              <form className="hidden md:block" action={mode === "store" && data ? storeLogoutAction.bind(null, data.settings.slug) : logoutAction}>
+              <form action={mode === "store" && data ? storeLogoutAction.bind(null, data.settings.slug) : logoutAction}>
                 <button type="submit" className="text-sm underline underline-offset-4">Sign out</button>
               </form>
-              <button type="button" className="p-1 md:hidden" aria-label={menuOpen ? "Close menu" : "Open menu"} aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
-                {menuOpen ? <IconClose className="h-6 w-6" /> : <IconMenu className="h-6 w-6" />}
-              </button>
             </div>
           </div>
-          {menuOpen ? (
-            <div className="max-h-[70vh] overflow-y-auto border-t border-white/15 bg-white px-4 py-3 text-ink md:hidden">
-              <nav className="flex flex-col gap-1">
-                {menuTabs.map(([id, label, count]) => (
-                  <button key={id} type="button" onClick={() => openTab(id)} className={`flex items-center justify-between rounded-xl px-3 py-2 text-left text-sm ${tab === id ? "bg-ink text-white" : "hover:bg-[#f6f6f6]"}`}>
-                    <span>
-                      {label}
-                      {mode === "platform" && data && id === "orders" ? <span className="mt-0.5 block text-xs opacity-70">{data.settings.companyName}</span> : null}
-                    </span>
-                    {count > 0 ? <span className="rounded-full bg-sale px-2 text-xs text-white">{count}</span> : null}
-                  </button>
-                ))}
-              </nav>
-              <form className="mt-3 border-t border-line pt-3" action={mode === "store" && data ? storeLogoutAction.bind(null, data.settings.slug) : logoutAction}>
-                <button type="submit" className="px-3 py-2 text-sm underline underline-offset-4">Sign out</button>
-              </form>
-            </div>
-          ) : null}
+          <nav className="no-scrollbar flex gap-2 overflow-x-auto px-4 py-2 md:hidden">
+            {menuTabs.map(([id, label, count]) => (
+              <button key={id} type="button" onClick={() => openTab(id)} className={`relative shrink-0 rounded-full px-4 py-2 text-sm ${tab === id ? "bg-white text-ink" : "bg-white/15 text-white"}`}>
+                {label}
+                {mode === "platform" && data && id === "orders" ? <span className="ml-1 text-xs opacity-70">{data.settings.companyName}</span> : null}
+                {count > 0 ? <span className="ml-2 rounded-full bg-sale px-1.5 text-[10px] text-white">{count}</span> : null}
+              </button>
+            ))}
+          </nav>
           {mode === "platform" ? (
             <div className="flex gap-2 overflow-x-auto px-4 pb-2">
               <a href="/admin" className={`shrink-0 rounded-full px-4 py-2 text-sm ${data ? "bg-white/15 text-white" : "bg-white text-ink"}`}>All stores</a>
@@ -196,16 +203,6 @@ export function Studio({
               ))}
             </div>
           ) : null}
-          {restTabs.length > 0 ? (
-            <div className="flex gap-2 overflow-x-auto px-4 py-2">
-              {restTabs.map(([id, label, count]) => (
-                <button key={id} type="button" onClick={() => openTab(id)} className={`relative shrink-0 rounded-full px-4 py-2 text-sm ${tab === id ? "bg-white text-ink" : "bg-white/15 text-white"}`}>
-                  {label}
-                  {count > 0 ? <span className="absolute -right-1 -top-1 rounded-full bg-sale px-1.5 text-[10px] text-white">{count}</span> : null}
-                </button>
-              ))}
-            </div>
-          ) : null}
         </header>
         <div className="mx-auto min-w-0 max-w-5xl px-4 py-4 pb-16 [&_form]:min-w-0 [&_input]:max-w-full [&_input]:min-w-0 [&_select]:max-w-full [&_textarea]:max-w-full">
           {tab === "platform" ? <PlatformForm platform={platform} /> : null}
@@ -213,7 +210,7 @@ export function Studio({
           {tab === "notifications" && mode === "platform" ? <ApplicationsPanel applications={applications} /> : null}
           {(tab === "notifications" && mode === "store") || tab === "alerts" ? (
             <section className="rounded-2xl bg-white p-4">
-              <h2 className="text-lg font-medium">Notifications</h2>
+              <h2 className="text-lg font-medium">Alerts</h2>
               {alerts.length === 0 ? <p className="mt-2 text-sm text-muted">No new sold-out alerts.</p> : (
                 <ul className="mt-3 space-y-2 text-sm">
                   {alerts.map((alert) => {
@@ -508,6 +505,7 @@ function StoreForm({ data, allowPassword }: { data: StorefrontPayload; allowPass
           <label className="block text-sm">Social page<span className="mt-1 block text-xs font-normal text-muted">The shop name in the copyright links here.</span><input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.socialUrl} onChange={(event) => setForm({ ...form, socialUrl: event.target.value })} placeholder="https://instagram.com/yourshop" /></label>
           <label className="block text-sm">Pickup address<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={2} value={form.pickupAddress} onChange={(event) => setForm({ ...form, pickupAddress: event.target.value })} /></label>
           {allowPassword ? <label className="block text-sm">Set new password<input type="password" className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label> : null}
+          <button className="rounded-full bg-ink px-5 py-2 text-sm text-white" type="submit">Save changes</button>
         </div>
       </Accordion>
       <Accordion title="Payment details">
@@ -524,9 +522,9 @@ function StoreForm({ data, allowPassword }: { data: StorefrontPayload; allowPass
           <h3 className="pt-2 text-sm font-medium">Card for this shop</h3>
           <label className="block text-sm">Publishable key<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.stripePublishableKey} onChange={(event) => setForm({ ...form, stripePublishableKey: event.target.value })} /></label>
           <label className="block text-sm">Secret key<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.stripeSecretKey} onChange={(event) => setForm({ ...form, stripeSecretKey: event.target.value })} /></label>
+          <button className="rounded-full bg-ink px-5 py-2 text-sm text-white" type="submit">Save changes</button>
         </div>
       </Accordion>
-      <button className="rounded-full bg-ink px-5 py-2 text-sm text-white" type="submit">Save changes</button>
       <Notice message={message} />
     </form>
   );
@@ -630,14 +628,21 @@ function HeroCreate({ storeId, department }: { storeId: string; department: stri
 function Highlights({ data }: { data: StorefrontPayload }) {
   const router = useRouter();
   const [image, setImage] = useState("");
+  const [productQuery, setProductQuery] = useState("");
+  const [productId, setProductId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const items = [...data.highlights].sort((a, b) => a.sort - b.sort);
+  const needle = productQuery.trim().toLowerCase();
+  const matches = needle
+    ? data.products.filter((product) => product.name.toLowerCase().includes(needle)).slice(0, 8)
+    : [];
   return (
     <div className="space-y-4 min-w-0">
       {items.map((item, index) => (
         <div key={item.id} className="flex items-center gap-3 border-t border-line py-3">
           <MediaImage src={item.image} alt="" className="h-20 w-16 object-cover" />
-          <div className="flex flex-col gap-2">
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            {item.productName ? <p className="truncate text-sm">{item.productName}</p> : null}
             <button
               type="button"
               className="text-sm underline"
@@ -666,13 +671,56 @@ function Highlights({ data }: { data: StorefrontPayload }) {
         </div>
       ))}
       <ImageField label="New highlight" value={image} onChange={setImage} />
+      {image.trim() ? (
+        <div className="text-sm">
+          <label className="block">
+            Product name
+            <input
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2"
+              value={productQuery}
+              onChange={(event) => {
+                setProductQuery(event.target.value);
+                setProductId(null);
+              }}
+              placeholder="Type a product already in this shop"
+              required
+            />
+          </label>
+          {productId ? <p className="mt-2 text-muted">Chosen: {productQuery}</p> : null}
+          {needle && !productId ? (
+            <ul className="mt-2 overflow-hidden rounded-lg border border-line">
+              {matches.length === 0 ? <li className="px-3 py-2 text-muted">No matching products</li> : null}
+              {matches.map((product) => (
+                <li key={product.id} className="border-t border-line first:border-t-0">
+                  <button
+                    type="button"
+                    className="w-full px-3 py-2 text-left hover:bg-[#f6f6f6]"
+                    onClick={() => {
+                      setProductId(product.id);
+                      setProductQuery(product.name);
+                    }}
+                  >
+                    {product.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
       <button
         type="button"
-        className="rounded-full bg-ink px-5 py-2 text-sm text-white"
+        className="rounded-full bg-ink px-5 py-2 text-sm text-white disabled:opacity-40"
+        disabled={!image.trim() || !productId}
         onClick={async () => {
-          const result = await addHighlightAction(data.storeId, image);
-          setMessage(result.error ?? "Added");
-          if ("ok" in result) setImage("");
+          if (!productId) return;
+          const result = await addHighlightAction(data.storeId, image, productId);
+          setMessage("error" in result ? result.error ?? "Added" : "Added");
+          if ("ok" in result) {
+            setImage("");
+            setProductQuery("");
+            setProductId(null);
+          }
           router.refresh();
         }}
       >
@@ -680,6 +728,30 @@ function Highlights({ data }: { data: StorefrontPayload }) {
       </button>
       <Notice message={message} />
     </div>
+  );
+}
+
+function DragHandle({ label, onShift }: { label: string; onShift: (direction: -1 | 1) => void }) {
+  const startY = useRef(0);
+  return (
+    <button
+      type="button"
+      aria-label={`Reorder ${label}`}
+      className="cursor-grab touch-none px-1 text-lg leading-none text-muted"
+      onPointerDown={(event) => {
+        startY.current = event.clientY;
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={(event) => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        const delta = event.clientY - startY.current;
+        if (Math.abs(delta) < 28) return;
+        onShift(delta > 0 ? 1 : -1);
+        startY.current = event.clientY;
+      }}
+    >
+      ⋮⋮
+    </button>
   );
 }
 
@@ -697,100 +769,57 @@ function Categories({ data }: { data: StorefrontPayload }) {
   const [name, setName] = useState("");
   const [mainName, setMainName] = useState("");
   const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const atCap = data.departments.length >= MAX_DEPARTMENTS;
   const departmentIds = data.departments.map((entry) => entry.id);
+  async function shift(ids: string[] | null, move: (storeId: string, next: string[]) => Promise<unknown>) {
+    if (!ids || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    await move(data.storeId, ids);
+    router.refresh();
+    busyRef.current = false;
+    setBusy(false);
+  }
   return (
-    <div className="min-w-0">
-      <p className="mt-1 text-sm text-muted">{data.departments.length} of {MAX_DEPARTMENTS}. Up and Down set the order on the shop. The shop only shows a category that has products.</p>
+    <div className={`min-w-0 ${busy ? "opacity-70" : ""}`}>
+      <p className="mt-1 text-sm text-muted">{data.departments.length} of {MAX_DEPARTMENTS}. Drag a row up or down to set the order on the shop. Subcategories stay under their main category. The shop only shows a category that has products.</p>
       {data.departments.map((entry, index) => {
-        const subs = data.categories.filter((category) => category.department === entry.slug);
+        const subs = data.categories.filter((category) => category.department === entry.slug).sort((left, right) => left.sort - right.sort);
         const subIds = subs.map((category) => category.id);
         return (
         <div key={entry.id} className="mt-4">
-          <div className="flex items-center justify-between gap-3">
-            <h3 className="font-medium">{entry.name}</h3>
-            <div className="flex shrink-0 gap-3">
-              <button
-                type="button"
-                className="text-sm underline disabled:opacity-40"
-                disabled={index === 0}
-                onClick={async () => {
-                  const ids = moveIds(departmentIds, index, -1);
-                  if (!ids) return;
-                  await moveDepartmentAction(data.storeId, ids);
-                  router.refresh();
-                }}
-              >
-                Up
-              </button>
-              <button
-                type="button"
-                className="text-sm underline disabled:opacity-40"
-                disabled={index === data.departments.length - 1}
-                onClick={async () => {
-                  const ids = moveIds(departmentIds, index, 1);
-                  if (!ids) return;
-                  await moveDepartmentAction(data.storeId, ids);
-                  router.refresh();
-                }}
-              >
-                Down
-              </button>
-              <button
-                type="button"
-                className="text-sm underline"
-                onClick={async () => {
-                  const result = await deleteDepartmentAction(data.storeId, entry.id);
-                  setMessage("error" in result ? result.error : "Deleted");
-                  router.refresh();
-                }}
-              >
-                Delete
-              </button>
-            </div>
+          <div className="flex items-center gap-2">
+            <DragHandle label={entry.name} onShift={(direction) => void shift(moveIds(departmentIds, index, direction), moveDepartmentAction)} />
+            <h3 className="min-w-0 flex-1 font-medium">{entry.name}</h3>
+            <button
+              type="button"
+              className="shrink-0 text-sm underline"
+              onClick={async () => {
+                const result = await deleteDepartmentAction(data.storeId, entry.id);
+                setMessage("error" in result ? result.error : "Deleted");
+                router.refresh();
+              }}
+            >
+              Delete
+            </button>
           </div>
-          <ul className="mt-2 space-y-2 text-sm">
+          <ul className="mt-1 space-y-1 border-l border-line pl-6 text-sm">
             {subs.map((category, subIndex) => (
-                <li key={category.id} className="flex items-center justify-between gap-3 border-b border-line py-2">
-                  {category.name}
-                  <div className="flex shrink-0 gap-3">
-                    <button
-                      type="button"
-                      className="underline disabled:opacity-40"
-                      disabled={subIndex === 0}
-                      onClick={async () => {
-                        const ids = moveIds(subIds, subIndex, -1);
-                        if (!ids) return;
-                        await moveCategoryAction(data.storeId, ids);
-                        router.refresh();
-                      }}
-                    >
-                      Up
-                    </button>
-                    <button
-                      type="button"
-                      className="underline disabled:opacity-40"
-                      disabled={subIndex === subs.length - 1}
-                      onClick={async () => {
-                        const ids = moveIds(subIds, subIndex, 1);
-                        if (!ids) return;
-                        await moveCategoryAction(data.storeId, ids);
-                        router.refresh();
-                      }}
-                    >
-                      Down
-                    </button>
-                    <button
-                      type="button"
-                      className="underline"
-                      onClick={async () => {
-                        await deleteCategoryAction(data.storeId, category.id);
-                        router.refresh();
-                      }}
-                    >
-                      Delete
-                    </button>
-                  </div>
+                <li key={category.id} className="flex items-center gap-2 border-b border-line py-2">
+                  <DragHandle label={category.name} onShift={(direction) => void shift(moveIds(subIds, subIndex, direction), moveCategoryAction)} />
+                  <span className="min-w-0 flex-1">{category.name}</span>
+                  <button
+                    type="button"
+                    className="shrink-0 underline"
+                    onClick={async () => {
+                      await deleteCategoryAction(data.storeId, category.id);
+                      router.refresh();
+                    }}
+                  >
+                    Delete
+                  </button>
                 </li>
               ))}
           </ul>
@@ -917,6 +946,9 @@ function Products({ data, alerts }: { data: StorefrontPayload; alerts: StockAler
   const [editing, setEditing] = useState<ProductDraft | null>(null);
   const [visibility, setVisibility] = useState<Record<string, boolean>>({});
   const [visibilityError, setVisibilityError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const products = needle ? data.products.filter((product) => product.name.toLowerCase().includes(needle)) : data.products;
   if (editing) return <ProductForm data={data} initial={editing} alerts={alerts} onDone={() => setEditing(null)} />;
   return (
     <div className="min-w-0 overflow-hidden rounded-2xl bg-white p-4 sm:p-5">
@@ -926,8 +958,12 @@ function Products({ data, alerts }: { data: StorefrontPayload; alerts: StockAler
           New product
         </button>
       </div>
+      <label className="mt-4 block text-sm">
+        Search products
+        <input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Product name" />
+      </label>
       <ul className="mt-4 divide-y divide-line">
-        {data.products.map((product) => {
+        {products.map((product) => {
           const visible = visibility[product.id] ?? product.active;
           return (
             <li key={product.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
@@ -977,6 +1013,7 @@ function Products({ data, alerts }: { data: StorefrontPayload; alerts: StockAler
           );
         })}
       </ul>
+      {products.length === 0 ? <p className="mt-3 text-sm text-muted">No products match that search.</p> : null}
       {visibilityError ? <p className="mt-3 text-sm text-sale">{visibilityError}</p> : null}
     </div>
   );

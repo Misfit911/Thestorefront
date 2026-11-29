@@ -1,11 +1,16 @@
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
+function storageValue(name: string) {
+  const value = process.env[name]?.trim().replace(/^["']|["']$/g, "");
+  return value || undefined;
+}
+
 function client() {
-  const endpoint = process.env.NEON_STORAGE_ENDPOINT;
-  const region = process.env.NEON_STORAGE_REGION;
-  const accessKeyId = process.env.NEON_STORAGE_ACCESS_KEY_ID;
-  const secretAccessKey = process.env.NEON_STORAGE_SECRET_ACCESS_KEY;
-  if (!endpoint || !region || !accessKeyId || !secretAccessKey || !process.env.NEON_STORAGE_BUCKET) {
+  const endpoint = storageValue("NEON_STORAGE_ENDPOINT");
+  const region = storageValue("NEON_STORAGE_REGION");
+  const accessKeyId = storageValue("NEON_STORAGE_ACCESS_KEY_ID");
+  const secretAccessKey = storageValue("NEON_STORAGE_SECRET_ACCESS_KEY");
+  if (!endpoint || !region || !accessKeyId || !secretAccessKey || !storageValue("NEON_STORAGE_BUCKET")) {
     throw new Error("STORAGE_NOT_CONFIGURED");
   }
   return new S3Client({
@@ -20,11 +25,11 @@ function client() {
 
 export function storageConfigured() {
   return Boolean(
-    process.env.NEON_STORAGE_ENDPOINT &&
-      process.env.NEON_STORAGE_REGION &&
-      process.env.NEON_STORAGE_ACCESS_KEY_ID &&
-      process.env.NEON_STORAGE_SECRET_ACCESS_KEY &&
-      process.env.NEON_STORAGE_BUCKET,
+    storageValue("NEON_STORAGE_ENDPOINT") &&
+      storageValue("NEON_STORAGE_REGION") &&
+      storageValue("NEON_STORAGE_ACCESS_KEY_ID") &&
+      storageValue("NEON_STORAGE_SECRET_ACCESS_KEY") &&
+      storageValue("NEON_STORAGE_BUCKET"),
   );
 }
 
@@ -38,7 +43,7 @@ function transientStorageError(error: unknown) {
 export async function putObject(key: string, body: Buffer, contentType: string) {
   const command = () =>
     new PutObjectCommand({
-      Bucket: process.env.NEON_STORAGE_BUCKET,
+      Bucket: storageValue("NEON_STORAGE_BUCKET"),
       Key: key,
       Body: body,
       ContentLength: body.byteLength,
@@ -55,7 +60,7 @@ export async function putObject(key: string, body: Buffer, contentType: string) 
 export async function getObject(key: string) {
   const result = await client().send(
     new GetObjectCommand({
-      Bucket: process.env.NEON_STORAGE_BUCKET,
+      Bucket: storageValue("NEON_STORAGE_BUCKET"),
       Key: key,
     }),
   );

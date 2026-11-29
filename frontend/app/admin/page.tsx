@@ -6,7 +6,7 @@ import { countPlacedOrders, getAdminCatalog, listManageStores, listPendingApplic
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export default async function AdminPage({ searchParams }: { searchParams: Promise<{ store?: string }> }) {
+export default async function AdminPage({ searchParams }: { searchParams: Promise<{ store?: string; tab?: string }> }) {
   const query = await searchParams;
   try {
     await ensureLegacyStorePasswords();
@@ -31,6 +31,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         alerts={storeAlerts}
         placedCount={selected ? await countPlacedOrders(selected.id) : placedCount}
         orderStats={selected ? await storeOrderStats(selected.id) : { todayCents: 0, placedCents: 0 }}
+        initialTab={query.tab}
       />
     );
   } catch (error) {

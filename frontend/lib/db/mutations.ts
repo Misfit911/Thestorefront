@@ -337,10 +337,16 @@ export async function deleteHero(storeId: string, id: string) {
   await db.delete(heroes).where(and(eq(heroes.id, id), eq(heroes.storeId, storeId)));
 }
 
-export async function addHighlight(storeId: string, image: string) {
+export async function addHighlight(storeId: string, image: string, productId: string) {
+  const [product] = await db
+    .select({ id: products.id })
+    .from(products)
+    .where(and(eq(products.id, productId), eq(products.storeId, storeId)))
+    .limit(1);
+  if (!product) throw new StoreEditError("Choose a product that is already in this shop");
   const rows = await db.select().from(highlights).where(eq(highlights.storeId, storeId));
   const sort = rows.reduce((max, row) => Math.max(max, row.sort), -1) + 1;
-  await db.insert(highlights).values({ id: crypto.randomUUID(), storeId, image, sort });
+  await db.insert(highlights).values({ id: crypto.randomUUID(), storeId, image, sort, productId });
 }
 
 export async function deleteHighlight(storeId: string, id: string) {

@@ -234,12 +234,17 @@ export async function deleteHeroAction(storeId: string, id: string) {
   return { ok: true as const };
 }
 
-export async function addHighlightAction(storeId: string, image: string) {
+export async function addHighlightAction(storeId: string, image: string, productId: string) {
   await requireStoreEditor(storeId);
   if (!image.trim()) return { error: "Add an image link or upload" };
-  await addHighlight(storeId, image.trim());
-  refresh((await getStoreById(storeId))?.slug);
-  return { ok: true as const };
+  if (!productId.trim()) return { error: "Choose a product for this highlight" };
+  try {
+    await addHighlight(storeId, image.trim(), productId.trim());
+    refresh((await getStoreById(storeId))?.slug);
+    return { ok: true as const };
+  } catch (error) {
+    return editError(error, "The highlight could not be added");
+  }
 }
 
 export async function deleteHighlightAction(storeId: string, id: string) {

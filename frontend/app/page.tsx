@@ -26,7 +26,7 @@ export default async function HomePage() {
           Customs Kenya gives social media sellers a live catalogue and a checkout their customers can use without asking “Is this available?”
         </p>
         <p className="mt-4 max-w-2xl text-[#d5e4ee]">
-          Pick a package and use it free for 30 days. Link and Growth setup are optional. Custom Brand includes setup because we load the catalogue with you.
+          Pick a package and use it FREE for 30 days. Link and Growth setup are optional. Custom Brand includes setup because we load the catalogue with you.
         </p>
         <div className="mt-10">
           <link rel="stylesheet" href="/Packages/packages.css" />

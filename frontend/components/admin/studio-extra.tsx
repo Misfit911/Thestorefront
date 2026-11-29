@@ -15,7 +15,16 @@ export function Accordion({ title, children, inset = false }: { title: string; c
         <span>{title}</span>
         <span aria-hidden="true">{open ? "–" : "+"}</span>
       </button>
-      <div className={open ? "border-t border-line px-4 py-4" : "hidden"}>{children}</div>
+      <div className={open ? "border-t border-line px-4 py-4" : "hidden"}>
+        {children}
+        {open ? (
+          <div className="mt-4 flex justify-end">
+            <button type="button" aria-label={`Collapse ${title}`} className="rounded-full p-2 text-lg leading-none" onClick={() => setOpen(false)}>
+              –
+            </button>
+          </div>
+        ) : null}
+      </div>
     </section>
   );
 }
@@ -53,6 +62,21 @@ export function SeenDot({ id, onDone }: { id: string; onDone?: () => void }) {
   return <span id={`dot-${id}`} className="inline-block h-2.5 w-2.5 rounded-full bg-sale" aria-label="Sold out" />;
 }
 
+function ColumnFilter({ label, active, children }: { label: string; active: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative inline-flex items-center gap-1">
+      <span>{label}</span>
+      <button type="button" aria-label={`Filter ${label}`} aria-expanded={open} className={`rounded p-1 ${active ? "text-ink" : ""}`} onClick={() => setOpen((value) => !value)}>
+        <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8">
+          <path d="M4 6h16l-6 7v5l-4-2v-3L4 6Z" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open ? <div className="absolute left-0 top-full z-10 mt-1 max-h-52 w-52 overflow-y-auto rounded-xl border border-line bg-white p-2 text-ink shadow">{children}</div> : null}
+    </div>
+  );
+}
+
 export function DashboardPanel({
   data,
   alerts,
@@ -66,15 +90,22 @@ export function DashboardPanel({
 }) {
   const offer = planOffer(data.settings.plan);
   const [stockQuery, setStockQuery] = useState("");
+  const [variantFilter, setVariantFilter] = useState<string[]>([]);
+  const [qtyFilter, setQtyFilter] = useState<"all" | "in" | "out">("all");
   const soldOut = data.products.flatMap((product) =>
     product.stock.filter((row) => !row.hidden && row.quantity === 0).map((row) => ({ product, row })),
   );
   const needle = stockQuery.trim().toLowerCase();
+  const variantLabel = (colorName: string, sizeLabel: string) => [colorName, sizeLabel].filter(Boolean).join(" / ") || "Default";
+  const variants = [...new Set(data.products.flatMap((product) => product.stock.filter((row) => !row.hidden).map((row) => variantLabel(row.colorName, row.sizeLabel))))].sort();
   const stockRows = data.products.flatMap((product) =>
     product.stock.filter((row) => !row.hidden).map((row) => ({ product, row })),
   ).filter(({ product, row }) => {
-    if (!needle) return true;
-    return [product.name, product.subtitle, row.colorName, row.sizeLabel].join(" ").toLowerCase().includes(needle);
+    if (needle && ![product.name, product.subtitle, row.colorName, row.sizeLabel].join(" ").toLowerCase().includes(needle)) return false;
+    if (variantFilter.length > 0 && !variantFilter.includes(variantLabel(row.colorName, row.sizeLabel))) return false;
+    if (qtyFilter === "in" && row.quantity <= 0) return false;
+    if (qtyFilter === "out" && row.quantity > 0) return false;
+    return true;
   });
   return (
     <div className="space-y-4">
@@ -99,7 +130,7 @@ export function DashboardPanel({
         <p className="mt-1 text-sm text-muted">Add Studio to the home screen so order and sold-out alerts can reach this phone.</p>
         <div className="mt-3"><StudioPush storeId={pushStoreId} /></div>
       </section>
-      <section className="overflow-x-auto rounded-2xl bg-white p-4">
+      <section className="rounded-2xl bg-white p-4">
         <h3 className="font-medium">Stock</h3>
         <label className="mt-3 block text-sm">
           Search stock
@@ -111,7 +142,36 @@ export function DashboardPanel({
           />
         </label>
         <table className="mt-3 w-full text-left text-sm">
-          <thead><tr className="text-muted"><th className="py-2">Product</th><th>Variant</th><th>Qty</th></tr></thead>
+          <thead>
+            <tr className="text-muted">
+              <th className="py-2">Product</th>
+              <th>
+                <ColumnFilter label="Variant" active={variantFilter.length > 0}>
+                  {variants.map((variant) => (
+                    <label key={variant} className="flex items-center gap-2 py-1">
+                      <input
+                        type="checkbox"
+                        checked={variantFilter.includes(variant)}
+                        onChange={() => setVariantFilter((current) => current.includes(variant) ? current.filter((item) => item !== variant) : [...current, variant])}
+                      />
+                      {variant}
+                    </label>
+                  ))}
+                  {variants.length === 0 ? <p className="text-muted">No variants</p> : null}
+                </ColumnFilter>
+              </th>
+              <th>
+                <ColumnFilter label="Qty" active={qtyFilter !== "all"}>
+                  {(["all", "in", "out"] as const).map((choice) => (
+                    <label key={choice} className="flex items-center gap-2 py-1">
+                      <input type="radio" name="qty-filter" checked={qtyFilter === choice} onChange={() => setQtyFilter(choice)} />
+                      {choice === "all" ? "All" : choice === "in" ? "In stock" : "Sold out"}
+                    </label>
+                  ))}
+                </ColumnFilter>
+              </th>
+            </tr>
+          </thead>
           <tbody>
             {stockRows.map(({ product, row }) => {
               const alert = alerts.find((item) => item.productId === product.id && item.colorName === row.colorName && item.sizeLabel === row.sizeLabel);
@@ -246,11 +306,11 @@ const ONBOARDING = [
   },
   {
     title: "Highlight strip",
-    body: "A moving row of tall photos under the hero. Tapping a photo takes the shopper to the products.",
+    body: "A sideways row of tall photos under the hero. Each new photo is tied to a product. Tapping it searches the shop for that product.",
   },
   {
     title: "Main categories",
-    body: "The groups inside a department, such as Dresses or Shoes. They show as tabs above the products. A category stays hidden until a product uses it. Up and Down set the order. A shop can have 5 departments.",
+    body: "The groups inside a department, such as Dresses or Shoes. They show as tabs above the products. A category stays hidden until a product uses it. Drag a row to change the order. A shop can have 5 departments.",
   },
   {
     title: "Subtitle",

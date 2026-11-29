@@ -24,8 +24,6 @@ export function Storefront({ data }: { data: StorefrontPayload }) {
 function Shell() {
   const store = useStore();
   const handled = useRef(false);
-  const searchRef = useRef<HTMLDivElement>(null);
-  const searchButtonRef = useRef<HTMLButtonElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   const logoRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
@@ -44,19 +42,6 @@ function Shell() {
   const menuOpen = store.overlays.at(-1)?.type === "menu";
   const menuHidesAnnouncement = menuOpen && isMobile;
   const barShown = announcementVisible && !menuHidesAnnouncement;
-  const { searchOpen, closeSearch } = store;
-
-  useEffect(() => {
-    if (!searchOpen) return;
-    const onPointer = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-      if (searchRef.current?.contains(target) || searchButtonRef.current?.contains(target)) return;
-      closeSearch();
-    };
-    document.addEventListener("pointerdown", onPointer);
-    return () => document.removeEventListener("pointerdown", onPointer);
-  }, [closeSearch, searchOpen]);
 
   useLayoutEffect(() => {
     const header = headerRef.current;
@@ -98,7 +83,7 @@ function Shell() {
     .split(/\n+/)
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter(Boolean);
-  const showAnnouncement = messages.length > 0 && !searchOpen;
+  const showAnnouncement = messages.length > 0 && !store.searchOpen;
   const message = messages[slide % Math.max(messages.length, 1)] ?? "";
 
   useLayoutEffect(() => {
@@ -258,7 +243,7 @@ function Shell() {
           </nav>
         </div>
         <div ref={actionsRef} className="relative z-10 flex items-center gap-2">
-          <button ref={searchButtonRef} type="button" aria-label="Search" onClick={store.toggleSearch} className="p-1">
+          <button type="button" aria-label="Search" onClick={store.toggleSearch} className="p-1">
             <IconSearch />
           </button>
           <button
@@ -292,7 +277,7 @@ function Shell() {
       </header>
       <div className="pt-16">
       {store.searchOpen ? (
-        <div ref={searchRef} className="sticky top-16 z-40 border-b border-line bg-white px-4 py-3">
+        <div className="sticky top-16 z-40 border-b border-line bg-white px-4 py-3">
           <label className="flex items-center gap-2 rounded-full bg-canvas px-4 py-2.5">
             <IconSearch className="h-5 w-5" />
             <input
@@ -302,6 +287,11 @@ function Shell() {
               placeholder="Search"
               className="w-full bg-transparent text-sm outline-none"
             />
+            {store.searchQuery ? (
+              <button type="button" aria-label="Clear search" onClick={() => store.setSearchQuery("")} className="p-1">
+                <IconClose className="h-4 w-4" />
+              </button>
+            ) : null}
           </label>
         </div>
       ) : showAnnouncement ? (
@@ -327,14 +317,17 @@ function Shell() {
         <HeroPanel image={hero1.image} eyebrow={hero1.eyebrow} headline={hero1.headline} buttonLabel={hero1.buttonLabel} onShop={store.scrollToCatalog} />
       ) : null}
       {store.data.highlights.length > 0 ? (
-        <div className="overflow-hidden py-3">
-          <div className="marquee-track flex w-max gap-3">
-            {[...store.data.highlights, ...store.data.highlights].map((highlight, index) => (
-              <button key={`${highlight.id}-${index}`} type="button" onClick={store.scrollToCatalog} className="h-64 w-48 shrink-0 overflow-hidden md:h-80 md:w-60">
-                <MediaImage src={highlight.image} alt="" className="h-full w-full object-cover" />
-              </button>
-            ))}
-          </div>
+        <div className="no-scrollbar flex gap-3 overflow-x-auto px-4 py-3">
+          {store.data.highlights.map((highlight) => (
+            <button
+              key={highlight.id}
+              type="button"
+              onClick={() => (highlight.productName ? store.openHighlight(highlight.productName) : store.scrollToCatalog())}
+              className="h-64 w-48 shrink-0 overflow-hidden md:h-80 md:w-60"
+            >
+              <MediaImage src={highlight.image} alt={highlight.productName ?? ""} className="h-full w-full object-cover" />
+            </button>
+          ))}
         </div>
       ) : null}
       {laterHeroes.map((hero) => (

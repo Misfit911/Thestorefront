@@ -51,9 +51,15 @@ export async function POST(request: Request) {
       await putObject(key, buffer, kind.type);
     } catch (error) {
       const failure = error as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } };
-      const code = [failure.$metadata?.httpStatusCode, failure.Code || failure.name].filter(Boolean).join(" ");
-      console.error("upload storage", code || "unknown");
-      return Response.json({ error: code ? `Image storage failed (${code}).` : "Image storage failed. Try again." }, { status: 500 });
+      const code = failure.Code || failure.name || "";
+      console.error("upload storage", failure.$metadata?.httpStatusCode || "", code);
+      if (code === "SignatureDoesNotMatch") {
+        return Response.json(
+          { error: "Image storage rejected the signature. The storage secret on this server does not match Neon." },
+          { status: 500 },
+        );
+      }
+      return Response.json({ error: "Image storage failed. Try again." }, { status: 500 });
     }
     return Response.json({ key });
   } catch (error) {

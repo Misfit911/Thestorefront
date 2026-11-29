@@ -8,8 +8,9 @@ import { countPlacedOrders, getAdminCatalog, getStoreBySlug, listUnseenStockAler
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export default async function StoreAdminPage({ params }: { params: Promise<{ slug: string }> }) {
+export default async function StoreAdminPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ tab?: string }> }) {
   const { slug } = await params;
+  const { tab } = await searchParams;
   const store = await getStoreBySlug(slug);
   if (!store) redirect("/");
   const jar = await cookies();
@@ -25,7 +26,7 @@ export default async function StoreAdminPage({ params }: { params: Promise<{ slu
       countPlacedOrders(store.id),
       storeOrderStats(store.id),
     ]);
-    return <Studio mode="store" platform={{ companyName: store.companyName, logo: store.logo }} stores={[]} data={data} alerts={alerts} placedCount={placedCount} orderStats={orderStats} />;
+    return <Studio mode="store" platform={{ companyName: store.companyName, logo: store.logo }} stores={[]} data={data} alerts={alerts} placedCount={placedCount} orderStats={orderStats} initialTab={tab} />;
   } catch (error) {
     console.error(error);
     return (

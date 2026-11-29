@@ -57,6 +57,13 @@
       "when": 1795520000000,
       "tag": "0007_launch",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795600000000,
+      "tag": "0008_highlight_product",
+      "breakpoints": true
     }
   ]
 }

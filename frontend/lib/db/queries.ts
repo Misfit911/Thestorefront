@@ -293,6 +293,8 @@ export async function loadCatalog(storeId: string, activeOnly: boolean): Promise
       id: highlight.id,
       image: highlight.image,
       sort: highlight.sort,
+      productId: highlight.productId,
+      productName: highlight.productId ? productRows.find((product) => product.id === highlight.productId)?.name ?? null : null,
     })),
     categories: categoryRows.flatMap((category) => {
       if (!departmentSlugs.has(category.department)) return [];

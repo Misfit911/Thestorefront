@@ -13,12 +13,12 @@ export const DEFAULT_FOOTER = [
   {
     kind: "text",
     title: "Terms of Use",
-    body: "Use this shop for personal shopping. Automated purchasing, checkout abuse, or placing orders without intent to pay can close the account.",
+    body: "Use this shop for personal shopping. Automated purchasing, checkout abuse, or placing orders without intent to pay can close the account. This is an independent thrift and resale store. All brand names, product names and trademarks displayed on this site belongs to their respective owners and are used strictly to identify and describe pre-owned items. We are not affiliated with, endorsed by, or sponsored by any of the brands featured.",
   },
   {
     kind: "text",
     title: "Terms of Sale",
-    body: "Prices are in Kenyan shillings. Stock is reduced when the order is marked received, or when payment succeeds. Delivery and returns follow the answers in Help.",
+    body: "Prices are in Kenyan shillings. Stock is reduced when the order is marked received, or when payment succeeds. Delivery and returns follow the answers in Help. All items sold are pre-owned, second-hand goods curated from independent sources and are not sold with original manufacture warranties. While we inspect all the stock before listing, we operate independently and have no official partnership with the original manufacturers.",
   },
   {
     kind: "text",

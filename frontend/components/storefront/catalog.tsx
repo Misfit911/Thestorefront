@@ -107,6 +107,16 @@ export function Catalog() {
         >
           <IconSliders />
         </button>
+        {searchQuery.trim() ? (
+          <button type="button" onClick={() => store.setSearchQuery("")} className="shrink-0 px-2 text-sm underline underline-offset-4">
+            Clear search
+          </button>
+        ) : null}
+        {filtersActive(filters) || filters.category ? (
+          <button type="button" onClick={clearFilters} className="shrink-0 px-2 text-sm underline underline-offset-4">
+            Clear filters
+          </button>
+        ) : null}
         {chips.map((chip) => (
           <button
             key={chip.id}
@@ -118,11 +128,6 @@ export function Catalog() {
             <IconChevron className={chip.active ? "text-white" : ""} />
           </button>
         ))}
-        {filtersActive(filters) || filters.category ? (
-          <button type="button" onClick={clearFilters} className="shrink-0 px-2 text-sm underline underline-offset-4">
-            Clear Filters
-          </button>
-        ) : null}
       </div>
       {products.length === 0 ? (
         <p className="py-16 text-center text-sm text-muted">No products match these filters.</p>

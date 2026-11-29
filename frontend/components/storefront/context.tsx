@@ -60,6 +60,7 @@ type StoreValue = {
   showSuccess: (receipt: OrderReceipt) => void;
   goHome: () => void;
   scrollToCatalog: () => void;
+  openHighlight: (productName: string | null) => void;
   navDepartments: Department[];
   setNavDepartments: (departments: Department[]) => void;
 };
@@ -99,7 +100,7 @@ export function StoreProvider({ data, children }: { data: StorefrontPayload; chi
         return;
       }
       pushedRef.current = Math.max(0, pushedRef.current - 1);
-      setOverlays((current) => current.slice(0, -1));
+      setOverlays((current) => (current.at(-1)?.type === "success" ? [] : current.slice(0, -1)));
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -173,6 +174,17 @@ export function StoreProvider({ data, children }: { data: StorefrontPayload; chi
       pushedRef.current += 1;
     };
     const backHistory = () => {
+      const top = overlays.at(-1);
+      if (top?.type === "success") {
+        const steps = pushedRef.current;
+        if (steps > 0) {
+          suppressPopRef.current += steps;
+          pushedRef.current = 0;
+          window.history.go(-steps);
+        }
+        setOverlays([]);
+        return;
+      }
       if (pushedRef.current > 0) {
         window.history.back();
         return;
@@ -280,13 +292,17 @@ export function StoreProvider({ data, children }: { data: StorefrontPayload; chi
         openOverlay({ type: "bag" });
       },
       showSuccess: (receipt) => {
-        const extra = Math.max(0, pushedRef.current - 1);
-        if (pushedRef.current === 0) pushHistory();
-        else if (extra > 0) {
-          suppressPopRef.current = extra;
-          pushedRef.current = 1;
-          window.history.go(-extra);
+        const steps = pushedRef.current;
+        const drop = Math.max(0, steps - 1);
+        if (drop > 0) {
+          suppressPopRef.current += drop;
+          window.history.go(-drop);
+        } else if (steps === 0) {
+          window.history.pushState({ nn: "success" }, "");
+        } else {
+          window.history.replaceState({ nn: "success" }, "");
         }
+        pushedRef.current = 1;
         setOverlays([withId({ type: "success", receipt })]);
       },
       goHome: () => {
@@ -296,6 +312,14 @@ export function StoreProvider({ data, children }: { data: StorefrontPayload; chi
         window.setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 0);
       },
       scrollToCatalog,
+      openHighlight: (productName) => {
+        dismissOverlays();
+        if (productName) {
+          setSearchQuery(productName);
+          setSearchOpen(true);
+        }
+        scrollToCatalog();
+      },
       navDepartments,
       setNavDepartments,
     };
