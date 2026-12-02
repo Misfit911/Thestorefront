@@ -15,6 +15,7 @@ export type GenerationInput = {
   sizes: string[];
   colours?: string[];
   departments?: string[];
+  categories?: { department: string; names: string[] }[];
 };
 
 export type ProviderConfig = {
@@ -58,7 +59,7 @@ async function geminiTest(config: ProviderConfig) {
 }
 
 async function geminiComplete(config: ProviderConfig, input: GenerationInput, request: { system: string; user: string }): Promise<Completion> {
-  const { GoogleGenAI } = await import("@google/genai");
+  const { GoogleGenAI, ThinkingLevel } = await import("@google/genai");
   const ai = new GoogleGenAI({ apiKey: config.apiKey });
   try {
     const response = await ai.models.generateContent({
@@ -67,7 +68,12 @@ async function geminiComplete(config: ProviderConfig, input: GenerationInput, re
         { inlineData: { data: input.image.toString("base64"), mimeType: input.mimeType } },
         { text: request.user },
       ],
-      config: { systemInstruction: request.system, responseMimeType: "application/json" },
+      config: {
+        systemInstruction: request.system,
+        responseMimeType: "application/json",
+        abortSignal: AbortSignal.timeout(120_000),
+        ...geminiThinking(config.model, ThinkingLevel.MINIMAL),
+      },
     });
     return { text: response.text ?? "" };
   } catch (error) {
@@ -82,7 +88,7 @@ async function openAiTest(config: ProviderConfig) {
     baseURL: config.kind === "openai_compatible" ? config.endpoint : undefined,
     timeout: 20_000,
   });
-  await client.models.list();
+  await client.models.retrieve(config.model);
 }
 
 async function openAiComplete(config: ProviderConfig, input: GenerationInput, request: { system: string; user: string }): Promise<Completion> {
@@ -101,7 +107,7 @@ async function openAiComplete(config: ProviderConfig, input: GenerationInput, re
             role: "user",
             content: [
               { type: "input_text", text: `${request.system}\n\n${request.user}` },
-              { type: "input_image", image_url: `data:${input.mimeType};base64,${input.image.toString("base64")}`, detail: "auto" },
+              { type: "input_image", image_url: `data:${input.mimeType};base64,${input.image.toString("base64")}`, detail: "low" },
             ],
           },
         ],
@@ -120,7 +126,7 @@ async function openAiComplete(config: ProviderConfig, input: GenerationInput, re
           role: "user",
           content: [
             { type: "text", text: request.user },
-            { type: "image_url", image_url: { url: `data:${input.mimeType};base64,${input.image.toString("base64")}` } },
+            { type: "image_url", image_url: { url: `data:${input.mimeType};base64,${input.image.toString("base64")}`, detail: "low" } },
           ],
         },
       ],
@@ -134,6 +140,12 @@ async function openAiComplete(config: ProviderConfig, input: GenerationInput, re
   } catch (error) {
     throw toProviderError(error);
   }
+}
+
+function geminiThinking(model: string, minimal: import("@google/genai").ThinkingLevel) {
+  if (/gemini-3/i.test(model)) return { thinkingConfig: { thinkingLevel: minimal } };
+  if (/gemini-2\.5|thinking/i.test(model)) return { thinkingConfig: { thinkingBudget: 0 } };
+  return {};
 }
 
 function toProviderError(error: unknown) {

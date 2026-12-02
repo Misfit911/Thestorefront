@@ -365,6 +365,26 @@ export async function reorderHighlights(storeId: string, ids: string[]) {
   });
 }
 
+export async function ensureCategory(storeId: string, department: string, name: string) {
+  const trimmed = name.trim();
+  if (!trimmed) throw new StoreEditError("Choose a category");
+  if (!(await storeDepartment(storeId, department))) throw new StoreEditError("Assign the product to a main category this store has");
+  const rows = await db
+    .select()
+    .from(categories)
+    .where(and(eq(categories.storeId, storeId), eq(categories.department, department)));
+  const existing = rows.find((row) => row.name.toLowerCase() === trimmed.toLowerCase());
+  if (existing) return existing.name;
+  await db.insert(categories).values({
+    id: crypto.randomUUID(),
+    storeId,
+    name: trimmed,
+    department,
+    sort: rows.length,
+  });
+  return trimmed;
+}
+
 export async function addCategory(storeId: string, name: string, department: string) {
   if (!(await storeDepartment(storeId, department))) throw new StoreEditError("Choose a main category first");
   const rows = await db
@@ -468,6 +488,7 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
       gender: input.gender,
       kids: input.kids,
       active: input.active,
+      tags: input.tags,
     };
     const [row] = await tx.select().from(products).where(eq(products.id, id));
     if (row) {

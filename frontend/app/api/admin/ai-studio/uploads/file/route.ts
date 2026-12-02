@@ -21,7 +21,7 @@ export async function GET(request: Request) {
   return new Response(Buffer.from(object.bytes), {
     headers: {
       "Content-Type": object.contentType,
-      "Cache-Control": "private, no-store",
+      "Cache-Control": key === image.thumbKey ? "private, max-age=300" : "private, no-store",
     },
   });
 }

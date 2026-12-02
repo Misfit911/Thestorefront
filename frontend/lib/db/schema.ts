@@ -180,6 +180,7 @@ export const products = pgTable("products", {
   kids: boolean("kids").notNull().default(false),
   active: boolean("active").notNull().default(true),
   membersOnly: boolean("members_only").notNull().default(false),
+  tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -453,6 +454,7 @@ export const aiUploadImages = pgTable("ai_upload_images", {
   sort: integer("sort").notNull(),
   storageKey: text("storage_key").notNull().unique(),
   thumbKey: text("thumb_key").notNull(),
+  modelKey: text("model_key"),
   mimeType: text("mime_type").notNull(),
   byteSize: integer("byte_size").notNull(),
   isBaseline: boolean("is_baseline").notNull().default(false),

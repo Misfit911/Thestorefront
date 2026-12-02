@@ -16,7 +16,7 @@ import {
   storeDepartmentNames,
 } from "@/lib/db/ai-generations";
 import { readUploadSession } from "@/lib/db/ai-uploads";
-import { deleteProduct, StoreEditError, upsertProduct } from "@/lib/db/mutations";
+import { deleteProduct, ensureCategory, StoreEditError, upsertProduct } from "@/lib/db/mutations";
 import { getStoreById } from "@/lib/db/queries";
 import { aiStorageLedger } from "@/lib/db/schema";
 import { deleteObject, getObject, putObject, storageConfigured } from "@/lib/storage";
@@ -62,6 +62,10 @@ export async function saveGeneratedCatalogue(
   const productId = crypto.randomUUID();
   let stored = false;
   try {
+    const assigned = [];
+    for (const entry of departments) {
+      assigned.push({ department: entry.department, category: await ensureCategory(session.storeId, entry.department, entry.category) });
+    }
     const images = await copyCatalogueImages(session, copied);
     const input = catalogueProductInput({
       id: productId,
@@ -71,7 +75,7 @@ export async function saveGeneratedCatalogue(
       sizes: session.sizes,
       stock: session.stock,
       images,
-      departments,
+      departments: assigned,
     });
     const product = productInputSchema.safeParse(input);
     if (!product.success) throw new GenerationActionError(product.error.issues[0]?.message ?? "Check the product details", 400);
@@ -120,14 +124,16 @@ async function copyCatalogueImages(
   return images;
 }
 
-async function releasePrivateImages(images: { storageKey: string; thumbKey: string }[]) {
+async function releasePrivateImages(images: { storageKey: string; thumbKey: string; modelKey: string | null }[]) {
   for (const image of images) {
     try {
       await deleteObject(image.storageKey);
       await deleteObject(image.thumbKey);
+      if (image.modelKey) await deleteObject(image.modelKey);
       const releasedAt = new Date();
       await db.update(aiStorageLedger).set({ releasedAt }).where(eq(aiStorageLedger.storageKey, image.storageKey));
       await db.update(aiStorageLedger).set({ releasedAt }).where(eq(aiStorageLedger.storageKey, image.thumbKey));
+      if (image.modelKey) await db.update(aiStorageLedger).set({ releasedAt }).where(eq(aiStorageLedger.storageKey, image.modelKey));
     } catch (error) {
       console.error("release studio image", error instanceof Error ? error.name : "error");
     }

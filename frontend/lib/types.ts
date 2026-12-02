@@ -97,6 +97,7 @@ export type Product = {
   sizes: ProductSize[];
   stock: ProductStock[];
   images: ProductImage[];
+  tags: string[];
   sourceShop: SourceShop;
 };
 
@@ -130,7 +131,10 @@ export type FilterState = {
   sale: boolean;
   sizes: string[];
   colors: string[];
+  tags: string[];
 };
+
+export type FilterChip = "gender" | "kids" | "price" | "sale" | "size" | "color" | "tag";
 
 export type BagLine = {
   key: string;
@@ -186,6 +190,7 @@ export const emptyFilters: FilterState = {
   sale: false,
   sizes: [],
   colors: [],
+  tags: [],
 };
 
 export function departmentLabel(department: string, departments: { slug: string; name: string }[] = []) {

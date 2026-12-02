@@ -920,6 +920,7 @@ function blankProduct(data: StorefrontPayload): ProductDraft {
     sizes: [{ label: "M" }],
     stock: [{ colorName: "Black", sizeLabel: "M", quantity: 4 }],
     images: [{ image: "", alt: "", colorName: "Black" }],
+    tags: [],
     sourceShop: null,
   };
 }
@@ -942,6 +943,7 @@ type ProductDraft = {
   sizes: { label: string }[];
   stock: { colorName: string; sizeLabel: string; quantity: number }[];
   images: { image: string; alt: string; colorName: string }[];
+  tags: string[];
   sourceShop: SourceShop | null;
 };
 
@@ -968,6 +970,7 @@ function fromProduct(product: Product): ProductDraft {
       alt: image.alt,
       colorName: product.colors.find((color) => color.id === image.colorId)?.name ?? "",
     })),
+    tags: product.tags,
     sourceShop: product.sourceShop,
   };
 }
@@ -1121,6 +1124,7 @@ function ProductForm({ data, initial, alerts, onDone }: { data: StorefrontPayloa
           sizes: form.sizes,
           stock: stockCombinations(form.colors, form.sizes, form.stock),
           images: imagesFromGroups(imageGroups),
+          tags: form.tags,
         });
         setMessage(savedNote(result));
         if ("ok" in result) {

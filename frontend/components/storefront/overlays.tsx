@@ -11,7 +11,7 @@ import { sortSizes } from "@/lib/sizes";
 import { selectionQuantity, variantQuantity } from "@/lib/stock";
 import { shopDepartments } from "@/lib/catalog";
 import { placeOf } from "@/lib/place";
-import { departmentLabel, type OrderReceipt, type Product } from "@/lib/types";
+import { departmentLabel, type FilterChip, type OrderReceipt, type Product } from "@/lib/types";
 import { MediaImage } from "@/components/media-image";
 import { CheckoutSheet } from "@/components/storefront/checkout";
 import { HelpSheet } from "@/components/storefront/help";
@@ -750,10 +750,10 @@ function FiltersSheet() {
   );
 }
 
-function FilterChipSheet({ chip }: { chip: "gender" | "kids" | "price" | "sale" | "size" | "color" }) {
+function FilterChipSheet({ chip }: { chip: FilterChip }) {
   const store = useStore();
   const options = filterOptions(store.data.products, store.department, store.filters.category, Boolean(store.member));
-  const titles = { gender: "Gender", kids: "Kids", price: "Shop By Price", sale: "Sale & Offers", size: "Size", color: "Colour" };
+  const titles: Record<FilterChip, string> = { gender: "Gender", kids: "Kids", price: "Shop By Price", sale: "Sale & Offers", size: "Size", color: "Colour", tag: "Tags" };
   return (
     <div className="px-5 py-5">
       <BackLink onClick={store.back} />
@@ -765,61 +765,95 @@ function FilterChipSheet({ chip }: { chip: "gender" | "kids" | "price" | "sale" 
   );
 }
 
+function FilterSection({
+  label,
+  expanded,
+  onToggle,
+  children,
+}: {
+  label: string;
+  expanded: boolean;
+  onToggle?: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <fieldset>
+      <legend className="mt-2 w-full">
+        {onToggle ? (
+          <button type="button" className="flex w-full items-center justify-between py-3 text-sm font-medium" aria-expanded={expanded} onClick={onToggle}>
+            {label}
+            <IconChevron className={expanded ? "rotate-180" : ""} />
+          </button>
+        ) : (
+          <span className="block py-3 text-sm font-medium">{label}</span>
+        )}
+      </legend>
+      {expanded ? children : null}
+    </fieldset>
+  );
+}
+
 function FilterGroups({
   options,
   only,
 }: {
   options: ReturnType<typeof filterOptions>;
-  only?: "gender" | "kids" | "price" | "sale" | "size" | "color";
+  only?: FilterChip;
 }) {
   const store = useStore();
-  const show = (key: NonNullable<typeof only>) => !only || only === key;
+  const [open, setOpen] = useState<FilterChip | null>(only ?? null);
+  const show = (key: FilterChip) => !only || only === key;
+  function toggle(key: FilterChip) {
+    if (only) return;
+    setOpen((current) => (current === key ? null : key));
+  }
   return (
     <div className="mt-2">
       {show("gender") ? (
-        <fieldset>
-          <legend className="mt-4 text-sm font-medium">Gender</legend>
+        <FilterSection label="Gender" expanded={open === "gender"} onToggle={only ? undefined : () => toggle("gender")}>
           {options.genders.map((gender) => (
             <Check key={gender} checked={store.filters.genders.includes(gender)} label={gender[0].toUpperCase() + gender.slice(1)} onChange={() => store.toggleGender(gender)} />
           ))}
-        </fieldset>
+        </FilterSection>
       ) : null}
       {show("kids") ? (
-        <fieldset>
-          <legend className="mt-4 text-sm font-medium">Kids</legend>
+        <FilterSection label="Kids" expanded={open === "kids"} onToggle={only ? undefined : () => toggle("kids")}>
           {options.kids ? <Check checked={store.filters.kids.includes("kids")} label="Kids" onChange={() => store.toggleKids("kids")} /> : null}
           {options.adults ? <Check checked={store.filters.kids.includes("adult")} label="Adult" onChange={() => store.toggleKids("adult")} /> : null}
-        </fieldset>
+        </FilterSection>
       ) : null}
       {show("price") ? (
-        <fieldset>
-          <legend className="mt-4 text-sm font-medium">Shop By Price</legend>
+        <FilterSection label="Shop By Price" expanded={open === "price"} onToggle={only ? undefined : () => toggle("price")}>
           {options.prices.map((band) => (
             <Check key={band} checked={store.filters.prices.includes(band)} label={PRICE_LABELS[band]} onChange={() => store.togglePrice(band)} />
           ))}
-        </fieldset>
+        </FilterSection>
       ) : null}
       {show("sale") && options.sale ? (
-        <fieldset>
-          <legend className="mt-4 text-sm font-medium">Sale & Offers</legend>
+        <FilterSection label="Sale & Offers" expanded={open === "sale"} onToggle={only ? undefined : () => toggle("sale")}>
           <Check checked={store.filters.sale} label="Sale & Offers" onChange={store.toggleSale} />
-        </fieldset>
+        </FilterSection>
       ) : null}
       {show("size") ? (
-        <fieldset>
-          <legend className="mt-4 text-sm font-medium">Size</legend>
+        <FilterSection label="Size" expanded={open === "size"} onToggle={only ? undefined : () => toggle("size")}>
           {options.sizes.map((size) => (
             <Check key={size} checked={store.filters.sizes.includes(size)} label={size} onChange={() => store.toggleSize(size)} />
           ))}
-        </fieldset>
+        </FilterSection>
       ) : null}
       {show("color") ? (
-        <fieldset>
-          <legend className="mt-4 text-sm font-medium">Colour</legend>
+        <FilterSection label="Colour" expanded={open === "color"} onToggle={only ? undefined : () => toggle("color")}>
           {options.colors.map((color) => (
             <Check key={color} checked={store.filters.colors.includes(color)} label={color} onChange={() => store.toggleColor(color)} />
           ))}
-        </fieldset>
+        </FilterSection>
+      ) : null}
+      {show("tag") && options.tags.length > 0 ? (
+        <FilterSection label="Tags" expanded={open === "tag"} onToggle={only ? undefined : () => toggle("tag")}>
+          {options.tags.map((tag) => (
+            <Check key={tag} checked={store.filters.tags.some((selected) => selected.toLowerCase() === tag.toLowerCase())} label={tag} onChange={() => store.toggleTag(tag)} />
+          ))}
+        </FilterSection>
       ) : null}
     </div>
   );

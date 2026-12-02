@@ -23,6 +23,7 @@ export async function sweepExpiredUploads() {
       for (const image of images) {
         await deleteObject(image.storageKey);
         await deleteObject(image.thumbKey);
+        if (image.modelKey) await deleteObject(image.modelKey);
       }
     } catch (error) {
       console.error("upload sweep", error);
@@ -31,7 +32,7 @@ export async function sweepExpiredUploads() {
     await db
       .update(aiStorageLedger)
       .set({ releasedAt: new Date() })
-      .where(and(eq(aiStorageLedger.sessionId, session.id), inArray(aiStorageLedger.kind, ["catalogue", "thumbnail"])));
+      .where(and(eq(aiStorageLedger.sessionId, session.id), inArray(aiStorageLedger.kind, ["catalogue", "thumbnail", "model"])));
     await db.update(aiUploadSessions).set({ status: "expired" }).where(eq(aiUploadSessions.id, session.id));
   }
 }
@@ -142,6 +143,7 @@ export async function readUploadSession(id: string) {
       sort: image.sort,
       storageKey: image.storageKey,
       thumbKey: image.thumbKey,
+      modelKey: image.modelKey,
       byteSize: image.byteSize,
       isBaseline: image.isBaseline,
     })),
@@ -188,6 +190,7 @@ export async function replaceUploadDetails(
   for (const image of removedImages) {
     await deleteObject(image.storageKey);
     await deleteObject(image.thumbKey);
+    if (image.modelKey) await deleteObject(image.modelKey);
   }
   await db.transaction(async (tx) => {
     await tx
@@ -250,6 +253,7 @@ export async function replaceUploadDetails(
     for (const image of removedImages) {
       await tx.update(aiStorageLedger).set({ releasedAt: new Date() }).where(eq(aiStorageLedger.storageKey, image.storageKey));
       await tx.update(aiStorageLedger).set({ releasedAt: new Date() }).where(eq(aiStorageLedger.storageKey, image.thumbKey));
+      if (image.modelKey) await tx.update(aiStorageLedger).set({ releasedAt: new Date() }).where(eq(aiStorageLedger.storageKey, image.modelKey));
     }
   });
   return readUploadSession(id);
@@ -262,9 +266,11 @@ export async function addUploadImage(input: {
   colourName: string;
   catalogueKey: string;
   thumbKey: string;
+  modelKey: string;
   originalBytes: number;
   catalogueBytes: number;
   thumbBytes: number;
+  modelBytes: number;
 }) {
   const images = await db.select().from(aiUploadImages).where(eq(aiUploadImages.sessionId, input.sessionId));
   const sort = images.filter((image) => image.colourName.toLowerCase() === input.colourName.toLowerCase()).length;
@@ -277,6 +283,7 @@ export async function addUploadImage(input: {
       sort,
       storageKey: input.catalogueKey,
       thumbKey: input.thumbKey,
+      modelKey: input.modelKey,
       mimeType: "image/webp",
       byteSize: input.catalogueBytes,
       isBaseline: false,
@@ -310,6 +317,15 @@ export async function addUploadImage(input: {
         kind: "thumbnail",
         sessionId: input.sessionId,
       },
+      {
+        id: crypto.randomUUID(),
+        storeId: input.storeId,
+        staffUserId: input.staffUserId,
+        storageKey: input.modelKey,
+        byteSize: input.modelBytes,
+        kind: "model",
+        sessionId: input.sessionId,
+      },
     ]);
   });
   return readUploadSession(input.sessionId);
@@ -324,10 +340,12 @@ export async function removeUploadImage(sessionId: string, imageId: string) {
   if (!image) return null;
   await deleteObject(image.storageKey);
   await deleteObject(image.thumbKey);
+  if (image.modelKey) await deleteObject(image.modelKey);
   await db.transaction(async (tx) => {
     await tx.delete(aiUploadImages).where(eq(aiUploadImages.id, image.id));
     await tx.update(aiStorageLedger).set({ releasedAt: new Date() }).where(eq(aiStorageLedger.storageKey, image.storageKey));
     await tx.update(aiStorageLedger).set({ releasedAt: new Date() }).where(eq(aiStorageLedger.storageKey, image.thumbKey));
+    if (image.modelKey) await tx.update(aiStorageLedger).set({ releasedAt: new Date() }).where(eq(aiStorageLedger.storageKey, image.modelKey));
   });
   return readUploadSession(sessionId);
 }

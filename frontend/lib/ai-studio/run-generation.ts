@@ -20,10 +20,12 @@ import {
   generationQuota,
   readGeneration,
   saveGenerationEdits,
+  storeCatalogue,
   storeDepartmentNames,
 } from "@/lib/db/ai-generations";
 import { readUploadSession } from "@/lib/db/ai-uploads";
 import { getObject } from "@/lib/storage";
+import sharp from "sharp";
 
 type Gate = { studio: StudioContext; staff: StaffContext };
 
@@ -111,8 +113,8 @@ export async function processGeneration(jobId: string) {
       await failGenerationJob(claimed.id, "invalid_input", "The baseline photograph is no longer on this draft.", claimed.startedAt);
       return;
     }
-    const object = await getObject(baseline.storageKey).catch(() => null);
-    if (!object) {
+    const image = await modelImage(baseline);
+    if (!image) {
       await failGenerationJob(claimed.id, "invalid_input", "The baseline photograph could not be read.", claimed.startedAt);
       return;
     }
@@ -124,8 +126,8 @@ export async function processGeneration(jobId: string) {
       return;
     }
     const prompt = await activePrompt();
-    const knownDepartments = await storeDepartmentNames(session.storeId);
-    const image = Buffer.from(object.bytes);
+    const catalogue = await storeCatalogue(session.storeId);
+    const knownDepartments = catalogue.map((department) => department.name);
     let usedFallback = false;
     const sequence = [primary, fallback].filter((provider): provider is ListedProvider => Boolean(provider));
     for (const [index, provider] of sequence.entries()) {
@@ -137,6 +139,7 @@ export async function processGeneration(jobId: string) {
           sizes: session.sizes.map((size) => size.label),
           colours: session.colours.map((colour) => colour.name),
           departments: knownDepartments,
+          categories: catalogue.map((department) => ({ department: department.name, names: department.categories })),
         });
         await completeGenerationJob({
           id: claimed.id,
@@ -167,9 +170,30 @@ export async function processGeneration(jobId: string) {
   }
 }
 
+async function modelImage(image: { storageKey: string; modelKey: string | null }) {
+  if (image.modelKey) {
+    const stored = await getObject(image.modelKey).catch(() => null);
+    if (stored) return Buffer.from(stored.bytes);
+  }
+  const catalogue = await getObject(image.storageKey).catch(() => null);
+  if (!catalogue) return null;
+  return sharp(Buffer.from(catalogue.bytes))
+    .resize({ width: 768, height: 768, fit: "inside", withoutEnlargement: true })
+    .webp({ quality: 76 })
+    .toBuffer();
+}
+
 async function generateWith(
   provider: ListedProvider,
-  input: { image: Buffer; systemPrompt: string; additionalPrompt: string; sizes: string[]; colours: string[]; departments: string[] },
+  input: {
+    image: Buffer;
+    systemPrompt: string;
+    additionalPrompt: string;
+    sizes: string[];
+    colours: string[];
+    departments: string[];
+    categories: { department: string; names: string[] }[];
+  },
 ) {
   const secret = await providerSecret(provider.id);
   if (!secret) throw new ProviderRequestError("invalid_credentials", "missing key");
@@ -188,6 +212,7 @@ async function generateWith(
     sizes: input.sizes,
     colours: input.colours,
     departments: input.departments,
+    categories: input.categories,
   });
 }
 

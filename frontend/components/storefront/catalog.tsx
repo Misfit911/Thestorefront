@@ -109,6 +109,7 @@ export function Catalog() {
     options.sale ? { id: "sale" as const, label: "Sale & Offers", active: filters.sale } : null,
     options.sizes.length > 0 ? { id: "size" as const, label: "Size", active: filters.sizes.length > 0 } : null,
     options.colors.length > 0 ? { id: "color" as const, label: "Colour", active: filters.colors.length > 0 } : null,
+    options.tags.length > 0 ? { id: "tag" as const, label: "Tags", active: filters.tags.length > 0 } : null,
   ].filter((chip) => chip !== null);
 
   return (

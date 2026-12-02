@@ -39,6 +39,7 @@ export function catalogueProductInput(input: {
       alt: input.copy.name,
       colorName: image.colourName,
     })),
+    tags: input.copy.tags,
   };
 }
 
@@ -51,8 +52,10 @@ export function checkedDepartments(
   for (const entry of chosen) {
     const department = catalogue.find((item) => item.slug === entry.department);
     if (!department) throw new Error("Assign the product to a main category this store has");
-    if (!department.categories.includes(entry.category)) throw new Error("Choose a category this store already has");
-    assigned.set(department.slug, { department: department.slug, category: entry.category });
+    const category = entry.category.trim();
+    if (!category) throw new Error("Choose a category");
+    const known = department.categories.find((name) => name.toLowerCase() === category.toLowerCase());
+    assigned.set(department.slug, { department: department.slug, category: known ?? category });
   }
   return [...assigned.values()];
 }

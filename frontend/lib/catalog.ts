@@ -64,6 +64,12 @@ export function applyFilters(
     ) {
       return false;
     }
+    if (
+      filters.tags.length > 0 &&
+      !product.tags.some((tag) => filters.tags.some((selected) => selected.toLowerCase() === tag.toLowerCase()))
+    ) {
+      return false;
+    }
     if (!needle) return true;
     const haystack = [
       product.name,
@@ -71,6 +77,7 @@ export function applyFilters(
       product.badge ?? "",
       category ?? "",
       ...product.colors.map((color) => color.name),
+      ...product.tags,
     ]
       .join(" ")
       .toLowerCase();
@@ -86,6 +93,7 @@ export type FilterOptions = {
   sale: boolean;
   sizes: string[];
   colors: string[];
+  tags: string[];
 };
 
 export function filterOptions(
@@ -103,6 +111,7 @@ export function filterOptions(
   const prices = new Set<PriceBand>();
   const sizes = new Set<string>();
   const colors = new Set<string>();
+  const tags = new Map<string, string>();
   let kids = false;
   let adults = false;
   let sale = false;
@@ -114,6 +123,10 @@ export function filterOptions(
     if (onSale(product)) sale = true;
     for (const size of product.sizes) sizes.add(size.label);
     for (const color of product.colors) colors.add(color.name);
+    for (const tag of product.tags) {
+      const key = tag.toLowerCase();
+      if (!tags.has(key)) tags.set(key, tag);
+    }
   }
   const genderOrder: Gender[] = ["men", "women", "unisex"];
   const priceOrder: PriceBand[] = ["under-5000", "5000-10000", "10000-20000", "over-20000"];
@@ -125,6 +138,7 @@ export function filterOptions(
     sale,
     sizes: [...sizes].sort(compareSizeLabels),
     colors: [...colors],
+    tags: [...tags.values()].sort((left, right) => left.localeCompare(right)),
   };
 }
 
@@ -135,6 +149,7 @@ export function filtersActive(filters: FilterState) {
     filters.prices.length > 0 ||
     filters.sale ||
     filters.sizes.length > 0 ||
-    filters.colors.length > 0
+    filters.colors.length > 0 ||
+    filters.tags.length > 0
   );
 }

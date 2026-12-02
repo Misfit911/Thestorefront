@@ -312,6 +312,7 @@ export async function loadCatalog(storeId: string, activeOnly: boolean): Promise
         colorId: image.colorId,
         sort: image.sort,
       })),
+    tags: product.tags ?? [],
     sourceShop: {
       id: owner.id,
       slug: owner.slug,

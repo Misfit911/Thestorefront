@@ -46,6 +46,7 @@ export const productInputSchema = z.object({
   gender: z.enum(GENDERS),
   kids: z.boolean(),
   active: z.boolean(),
+  tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
   departments: z
     .array(
       z.object({

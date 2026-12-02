@@ -133,7 +133,7 @@ export async function completeGenerationJob(input: {
 }) {
   const finishedAt = new Date();
   await db.transaction(async (tx) => {
-    await tx
+    const [updated] = await tx
       .update(aiGenerationJobs)
       .set({
         status: "completed",
@@ -148,7 +148,9 @@ export async function completeGenerationJob(input: {
         errorCategory: "",
         errorMessage: "",
       })
-      .where(eq(aiGenerationJobs.id, input.id));
+      .where(and(eq(aiGenerationJobs.id, input.id), eq(aiGenerationJobs.status, "processing")))
+      .returning({ id: aiGenerationJobs.id });
+    if (!updated) return;
     await tx
       .insert(aiGenerationResults)
       .values({ jobId: input.id, output: input.output })

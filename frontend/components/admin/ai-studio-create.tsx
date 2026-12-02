@@ -27,17 +27,26 @@ type DraftCopy = {
   name: string;
   subtitle: string;
   description: string;
-  brand: string;
   category: string;
   gender: "men" | "women" | "unisex";
   kids: boolean;
   departments: string[];
-  colours: string[];
-  features: string[];
-  seoTitle: string;
-  seoDescription: string;
   tags: string[];
 };
+
+function draftFrom(value: Partial<DraftCopy> | null | undefined): DraftCopy | null {
+  if (!value?.name || !value.subtitle || !value.description || !value.gender) return null;
+  return {
+    name: value.name,
+    subtitle: value.subtitle,
+    description: value.description,
+    category: value.category ?? "",
+    gender: value.gender,
+    kids: Boolean(value.kids),
+    departments: value.departments ?? [],
+    tags: value.tags ?? [],
+  };
+}
 type GenerationJob = {
   id: string;
   status: string;
@@ -116,7 +125,8 @@ export function AiStudioCreate({
         if (latest.status === "completed" || latest.status === "failed") {
           const detail = await send<{ generation: GenerationJob & { output: DraftCopy | null } }>(`/api/admin/ai-studio/generations/${latest.id}`);
           setJob(detail.generation);
-          if (detail.generation.output) setDraft(detail.generation.output);
+          const copy = draftFrom(detail.generation.output);
+          if (copy) setDraft(copy);
           return;
         }
         setJob(latest);
@@ -130,7 +140,8 @@ export function AiStudioCreate({
       void send<{ generation: GenerationJob & { output: DraftCopy | null } }>(`/api/admin/ai-studio/generations/${job.id}`)
         .then((result) => {
           setJob(result.generation);
-          if (result.generation.output) setDraft(result.generation.output);
+          const copy = draftFrom(result.generation.output);
+          if (copy) setDraft(copy);
         })
         .catch((reason: unknown) => onError(reason instanceof Error ? reason.message : "Generation could not be read"));
     }, 2000);
@@ -147,7 +158,8 @@ export function AiStudioCreate({
   useEffect(() => {
     if (assignments.length > 0 || catalogue.length === 0 || !draft) return;
     const match = catalogue.find((department) => draft.departments.some((name) => name.toLowerCase() === department.name.toLowerCase())) ?? catalogue[0];
-    const category = match.categories.find((name) => name.toLowerCase() === draft.category.toLowerCase()) ?? match.categories[0] ?? "";
+    const known = match?.categories.find((name) => name.toLowerCase() === draft.category.trim().toLowerCase());
+    const category = known ?? (draft.category.trim() || match?.categories[0] || "");
     if (match && category) setAssignments([{ department: match.slug, category }]);
   }, [assignments.length, catalogue, draft]);
 
@@ -265,8 +277,6 @@ export function AiStudioCreate({
           copy: {
             ...draft,
             departments: draft.departments.filter(Boolean),
-            colours: draft.colours.filter(Boolean),
-            features: draft.features.filter(Boolean),
             tags: draft.tags.filter(Boolean),
           },
           departments: assignments,
@@ -292,13 +302,12 @@ export function AiStudioCreate({
         body: JSON.stringify({
           ...draft,
           departments: draft.departments.filter(Boolean),
-          colours: draft.colours.filter(Boolean),
-          features: draft.features.filter(Boolean),
           tags: draft.tags.filter(Boolean),
         }),
       });
       setJob(result.generation);
-      if (result.generation.output) setDraft(result.generation.output);
+      const copy = draftFrom(result.generation.output);
+      if (copy) setDraft(copy);
       setMessage("Draft copy saved. Adding it to the catalogue is the next step.");
     } catch (reason) {
       onError(reason instanceof Error ? reason.message : "The draft copy could not be saved");
@@ -499,7 +508,7 @@ function CopyForm({
   onSave: () => void;
   onCatalogue: () => void;
 }) {
-  function lines(value: string[], key: "departments" | "colours" | "features" | "tags") {
+  function lines(value: string[], key: "departments" | "tags") {
     return (
       <label className="block">
         {key}
@@ -518,8 +527,11 @@ function CopyForm({
       <label className="block">Name<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} /></label>
       <label className="block">Subtitle<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={draft.subtitle} onChange={(event) => onChange({ ...draft, subtitle: event.target.value })} /></label>
       <label className="block">Description<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={5} value={draft.description} onChange={(event) => onChange({ ...draft, description: event.target.value })} /></label>
-      <label className="block">Brand<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={draft.brand} onChange={(event) => onChange({ ...draft, brand: event.target.value })} /></label>
-      <label className="block">Category<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={draft.category} onChange={(event) => onChange({ ...draft, category: event.target.value })} /></label>
+      <label className="block">Category<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={draft.category} onChange={(event) => {
+        const category = event.target.value;
+        onChange({ ...draft, category });
+        if (assignments.length === 1) onAssignments([{ ...assignments[0], category }]);
+      }} /></label>
       <label className="block">
         Gender
         <select className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={draft.gender} onChange={(event) => onChange({ ...draft, gender: event.target.value as DraftCopy["gender"] })}>
@@ -530,10 +542,6 @@ function CopyForm({
       </label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={draft.kids} onChange={(event) => onChange({ ...draft, kids: event.target.checked })} />Kids</label>
       {lines(draft.departments, "departments")}
-      {lines(draft.colours, "colours")}
-      {lines(draft.features, "features")}
-      <label className="block">SEO title<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={draft.seoTitle} onChange={(event) => onChange({ ...draft, seoTitle: event.target.value })} /></label>
-      <label className="block">SEO description<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={2} value={draft.seoDescription} onChange={(event) => onChange({ ...draft, seoDescription: event.target.value })} /></label>
       {lines(draft.tags, "tags")}
       <div className="space-y-2">
         <p>Catalogue department</p>
@@ -545,20 +553,24 @@ function CopyForm({
               <select
                 className="rounded-lg border border-line px-3 py-2"
                 value={entry.department}
-                onChange={(event) => {
-                  const department = catalogue.find((item) => item.slug === event.target.value);
-                  onAssignments(assignments.map((item, itemIndex) => itemIndex === index ? { department: event.target.value, category: department?.categories[0] ?? "" } : item));
-                }}
+                onChange={(event) => onAssignments(assignments.map((item, itemIndex) => itemIndex === index ? { ...item, department: event.target.value } : item))}
               >
                 {catalogue.map((department) => <option key={department.slug} value={department.slug}>{department.name}</option>)}
               </select>
-              <select
+              <input
                 className="rounded-lg border border-line px-3 py-2"
                 value={entry.category}
-                onChange={(event) => onAssignments(assignments.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item))}
-              >
-                {choices.map((category) => <option key={category} value={category}>{category}</option>)}
-              </select>
+                placeholder="Category"
+                list={`categories-${entry.department}`}
+                onChange={(event) => {
+                  const category = event.target.value;
+                  onAssignments(assignments.map((item, itemIndex) => itemIndex === index ? { ...item, category } : item));
+                  if (assignments.length === 1) onChange({ ...draft, category });
+                }}
+              />
+              <datalist id={`categories-${entry.department}`}>
+                {choices.map((category) => <option key={category} value={category} />)}
+              </datalist>
             </div>
           );
         })}
@@ -566,17 +578,17 @@ function CopyForm({
           <button
             type="button"
             className="underline"
-            onClick={() => onAssignments([{ department: catalogue[0].slug, category: catalogue[0].categories[0] ?? "" }])}
+            onClick={() => onAssignments([{ department: catalogue[0].slug, category: draft.category.trim() || catalogue[0].categories[0] || "" }])}
           >
             Choose a department
           </button>
         ) : null}
       </div>
       <button type="button" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-white" onClick={onSave}>Save draft copy</button>
-      <button type="button" disabled={pending || !canSave || Boolean(savedProductId) || assignments.length === 0} className="rounded-full bg-ink px-4 py-2 text-white disabled:bg-[#f6f6f6] disabled:text-muted" onClick={onCatalogue}>
+      <button type="button" disabled={pending || !canSave || Boolean(savedProductId) || assignments.length === 0 || assignments.some((entry) => !entry.category.trim())} className="rounded-full bg-ink px-4 py-2 text-white disabled:bg-[#f6f6f6] disabled:text-muted" onClick={onCatalogue}>
         {savedProductId ? "In the catalogue" : "Add to catalogue"}
       </button>
-      {canSave ? <p className="text-muted">The product stays inactive until you publish it from Products. Brand, features, SEO, and tags stay on this draft.</p> : <p className="text-muted">An owner or administrator adds this to the catalogue.</p>}
+      {canSave ? <p className="text-muted">The product stays inactive until you publish it from Products. A new category name is added to the department you pick. Tags become filters on the shop.</p> : <p className="text-muted">An owner or administrator adds this to the catalogue.</p>}
     </div>
   );
 }

@@ -68,18 +68,30 @@ test("generation keeps the system rules around untrusted notes and rejects a bad
   });
   assert.match(scoped.user, /Black/);
   assert.match(scoped.user, /Tops/);
+  assert.match(scoped.user, /Choose exactly one name from this list/);
+  assert.match(scoped.user, /400 to 600 characters/);
+  assert.match(scoped.user, /keys: name, subtitle, description, category, gender, kids, departments, tags/);
+  assert.equal(scoped.user.includes("seoTitle"), false);
   const copy = parseProductGeneration(
     JSON.stringify({
       name: "Linen shirt",
       subtitle: "Washed linen",
       description: "A washed linen shirt.",
+      category: "Shirts",
       gender: "men",
       kids: false,
+      brand: "Ignored",
+      colours: ["Black"],
+      features: ["Ignored"],
       price: 1500,
+      tags: ["linen", "shirt"],
     }),
   );
   assert.equal(copy.name, "Linen shirt");
   assert.equal("price" in copy, false);
+  assert.equal("brand" in copy, false);
+  assert.equal("colours" in copy, false);
+  assert.deepEqual(copy.tags, ["linen", "shirt"]);
   const product = catalogueProductInput({
     id: "product-1",
     copy,
@@ -97,8 +109,12 @@ test("generation keeps the system rules around untrusted notes and rejects a bad
   assert.equal(product.colors[0]?.hex, "#111111");
   assert.equal(product.stock[0]?.quantity, 4);
   assert.equal(product.images[0]?.image, "uploads/2026/photo.webp");
+  assert.deepEqual(product.tags, ["linen", "shirt"]);
   assert.deepEqual(checkedDepartments([{ department: "tops", category: "Shirts" }], [{ slug: "tops", categories: ["Shirts"] }]), [
     { department: "tops", category: "Shirts" },
+  ]);
+  assert.deepEqual(checkedDepartments([{ department: "tops", category: "Jackets" }], [{ slug: "tops", categories: ["Shirts"] }]), [
+    { department: "tops", category: "Jackets" },
   ]);
   assert.throws(() => checkedDepartments([{ department: "invented", category: "Shirts" }], [{ slug: "tops", categories: ["Shirts"] }]));
   assert.deepEqual(keepKnownDepartments({ ...copy, departments: ["tops", "Invented"] }, ["Tops"]).departments, ["Tops"]);
@@ -174,6 +190,7 @@ test("processed photographs are webp within the catalogue and thumbnail edges", 
   const processed = await processStudioImage(source);
   const catalogue = await sharp(processed.catalogue).metadata();
   const thumb = await sharp(processed.thumb).metadata();
+  const model = await sharp(processed.model).metadata();
   assert.equal(processed.mimeType, "image/webp");
   assert.equal(catalogue.format, "webp");
   assert.ok((catalogue.width ?? 0) <= 1600);
@@ -181,6 +198,7 @@ test("processed photographs are webp within the catalogue and thumbnail edges", 
   assert.ok(Math.max(catalogue.width ?? 0, catalogue.height ?? 0) === 1600);
   assert.ok((thumb.width ?? 0) <= 400);
   assert.ok((thumb.height ?? 0) <= 400);
+  assert.ok(Math.max(model.width ?? 0, model.height ?? 0) === 768);
   assert.equal(catalogue.exif, undefined);
   assert.equal(catalogue.orientation, undefined);
   await assert.rejects(() => processStudioImage(Buffer.from("not-an-image")), ImageProcessError);

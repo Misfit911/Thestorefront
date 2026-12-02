@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { useRouter } from "next/navigation";
 import { selectionQuantity, variantQuantity } from "@/lib/stock";
 import { shopDepartments } from "@/lib/catalog";
-import { emptyFilters, type BagLine, type Department, type FilterState, type Gender, type KidsChoice, type KnownOrder, type OrderReceipt, type PriceBand, type StorefrontPayload } from "@/lib/types";
+import { emptyFilters, type BagLine, type Department, type FilterChip, type FilterState, type Gender, type KidsChoice, type KnownOrder, type OrderReceipt, type PriceBand, type StorefrontPayload } from "@/lib/types";
 
 export type OverlayInput =
   | { type: "menu" }
@@ -19,7 +19,7 @@ export type OverlayInput =
   | { type: "help" }
   | { type: "favourites" }
   | { type: "filters" }
-  | { type: "filter"; chip: "gender" | "kids" | "price" | "sale" | "size" | "color" };
+  | { type: "filter"; chip: FilterChip };
 
 export type Overlay = OverlayInput & { id: string };
 
@@ -41,6 +41,7 @@ type StoreValue = {
   toggleSale: () => void;
   toggleSize: (size: string) => void;
   toggleColor: (color: string) => void;
+  toggleTag: (tag: string) => void;
   clearFilters: () => void;
   member: { fullName: string; email: string } | null;
   setMember: (member: { fullName: string; email: string } | null) => void;
@@ -270,6 +271,7 @@ export function StoreProvider({
       toggleSale: () => setFilters((current) => ({ ...current, sale: !current.sale })),
       toggleSize: (size) => setFilters((current) => ({ ...current, sizes: toggleItem(current.sizes, size) })),
       toggleColor: (color) => setFilters((current) => ({ ...current, colors: toggleItem(current.colors, color) })),
+      toggleTag: (tag) => setFilters((current) => ({ ...current, tags: toggleItem(current.tags, tag) })),
       clearFilters: () => setFilters(emptyFilters),
       member,
       setMember,

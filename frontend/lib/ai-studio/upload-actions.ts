@@ -173,15 +173,19 @@ export async function acceptUpload(gate: Gate, sessionId: string, colourName: st
         throw new UploadActionError("This store has reached its monthly upload limit.", 429);
       }
       const processed = await processStudioImage(buffer);
-      if (usage.managed + processed.catalogue.length + processed.thumb.length > activeLimits.maxStorageBytes) {
+      if (usage.managed + processed.catalogue.length + processed.thumb.length + processed.model.length > activeLimits.maxStorageBytes) {
         throw new UploadActionError("AI Studio storage is full.", 429);
       }
       const imageId = crypto.randomUUID();
       const catalogueKey = `ai-studio/${current.storeId}/${current.id}/${imageId}.webp`;
       const thumbKey = `ai-studio/${current.storeId}/${current.id}/${imageId}-thumb.webp`;
-      if (!isSafeObjectKey(catalogueKey) || !isSafeObjectKey(thumbKey)) throw new UploadActionError("Could not store that image", 400);
+      const modelKey = `ai-studio/${current.storeId}/${current.id}/${imageId}-model.webp`;
+      if (!isSafeObjectKey(catalogueKey) || !isSafeObjectKey(thumbKey) || !isSafeObjectKey(modelKey)) {
+        throw new UploadActionError("Could not store that image", 400);
+      }
       await putObject(catalogueKey, processed.catalogue, processed.mimeType);
       await putObject(thumbKey, processed.thumb, processed.mimeType);
+      await putObject(modelKey, processed.model, processed.mimeType);
       return addUploadImage({
         sessionId: current.id,
         storeId: current.storeId,
@@ -189,9 +193,11 @@ export async function acceptUpload(gate: Gate, sessionId: string, colourName: st
         colourName: colour.name,
         catalogueKey,
         thumbKey,
+        modelKey,
         originalBytes: buffer.length,
         catalogueBytes: processed.catalogue.length,
         thumbBytes: processed.thumb.length,
+        modelBytes: processed.model.length,
       });
     });
   } catch (error) {
