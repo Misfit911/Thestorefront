@@ -1,6 +1,7 @@
 "use client";
 
 import { helpGuide } from "@/lib/help";
+import { CUSTOMS_SLUG } from "@/lib/stores";
 import { useStore } from "@/components/storefront/context";
 import { IconChevron } from "@/components/storefront/icons";
 import { BackLink } from "@/components/storefront/sheet";
@@ -8,7 +9,8 @@ import { BackLink } from "@/components/storefront/sheet";
 export function HelpSheet() {
   const store = useStore();
   const guide = helpGuide(store.data.settings);
-  const items = store.data.help.length > 0 ? store.data.help : guide.items;
+  const source = store.data.help.length > 0 ? store.data.help : guide.items;
+  const items = store.data.settings.slug === CUSTOMS_SLUG ? source.slice(0, 6) : source;
 
   return (
     <div className="px-5 py-5">

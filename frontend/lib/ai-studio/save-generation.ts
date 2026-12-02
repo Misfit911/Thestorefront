@@ -1,0 +1,135 @@
+import { eq } from "drizzle-orm";
+import { catalogueProductInput, checkedDepartments } from "@/lib/ai-studio/catalogue-product";
+import { generationSchema, keepKnownDepartments, type GeneratedProductCopy } from "@/lib/ai-studio/generation";
+import { canSaveGeneratedProduct } from "@/lib/ai-studio/roles";
+import { GenerationActionError } from "@/lib/ai-studio/run-generation";
+import { canReadSession } from "@/lib/ai-studio/upload-actions";
+import type { StaffContext, StudioContext } from "@/lib/ai-studio/guard";
+import { db } from "@/lib/db";
+import {
+  linkGenerationProduct,
+  markSessionSaved,
+  productForGeneration,
+  readGeneration,
+  saveGenerationEdits,
+  storeCatalogue,
+  storeDepartmentNames,
+} from "@/lib/db/ai-generations";
+import { readUploadSession } from "@/lib/db/ai-uploads";
+import { deleteProduct, StoreEditError, upsertProduct } from "@/lib/db/mutations";
+import { getStoreById } from "@/lib/db/queries";
+import { aiStorageLedger } from "@/lib/db/schema";
+import { deleteObject, getObject, putObject, storageConfigured } from "@/lib/storage";
+import { CUSTOMS_SLUG } from "@/lib/stores";
+import { productInputSchema } from "@/lib/validators";
+
+type Gate = { studio: StudioContext; staff: StaffContext };
+
+export async function saveGeneratedCatalogue(
+  gate: Gate,
+  jobId: string,
+  body: { copy: GeneratedProductCopy; departments: { department: string; category: string }[] },
+) {
+  if (!canSaveGeneratedProduct(gate.staff.role)) {
+    throw new GenerationActionError("Only an owner or administrator can add this product to the catalogue.", 403);
+  }
+  const job = await readGeneration(jobId);
+  if (!job || !canReadSession(gate, job.storeId)) throw new GenerationActionError("Generation was not found", 404);
+  if (job.status !== "completed") throw new GenerationActionError("Generate the product copy before saving.", 409);
+  const existing = await productForGeneration(job.id);
+  if (existing) return { productId: existing.productId, alreadySaved: true };
+
+  const session = await readUploadSession(job.sessionId);
+  if (!session || session.storeId !== job.storeId) throw new GenerationActionError("Draft was not found", 404);
+  if (session.status === "saved") throw new GenerationActionError("This draft is already in the catalogue.", 409);
+  const store = await getStoreById(session.storeId);
+  if (!store || store.slug === CUSTOMS_SLUG) throw new GenerationActionError("Add this product from the shop that sells it.", 400);
+  if (!storageConfigured()) throw new GenerationActionError("Image storage is not configured", 503);
+
+  const catalogue = await storeCatalogue(session.storeId);
+  let departments: { department: string; category: string }[];
+  try {
+    departments = checkedDepartments(body.departments, catalogue);
+  } catch (error) {
+    throw new GenerationActionError(error instanceof Error ? error.message : "Choose a department", 400);
+  }
+  const known = await storeDepartmentNames(session.storeId);
+  const parsedCopy = generationSchema.safeParse(keepKnownDepartments(body.copy, known));
+  if (!parsedCopy.success) throw new GenerationActionError(parsedCopy.error.issues[0]?.message ?? "Check the generated copy", 400);
+  await saveGenerationEdits(job.id, parsedCopy.data);
+
+  const copied: string[] = [];
+  const productId = crypto.randomUUID();
+  let stored = false;
+  try {
+    const images = await copyCatalogueImages(session, copied);
+    const input = catalogueProductInput({
+      id: productId,
+      copy: parsedCopy.data,
+      sellingPriceCents: session.sellingPriceCents,
+      colours: session.colours,
+      sizes: session.sizes,
+      stock: session.stock,
+      images,
+      departments,
+    });
+    const product = productInputSchema.safeParse(input);
+    if (!product.success) throw new GenerationActionError(product.error.issues[0]?.message ?? "Check the product details", 400);
+    try {
+      await upsertProduct(session.storeId, product.data);
+    } catch (error) {
+      if (error instanceof StoreEditError) throw new GenerationActionError(error.message, 400);
+      throw error;
+    }
+    stored = true;
+    const linked = await linkGenerationProduct(job.id, productId, gate.staff.userId);
+    if (!linked) {
+      await deleteProduct(session.storeId, productId);
+      await Promise.all(copied.map((key) => deleteObject(key).catch(() => undefined)));
+      const winner = await productForGeneration(job.id);
+      if (!winner) throw new GenerationActionError("The product could not be saved", 409);
+      return { productId: winner.productId, alreadySaved: true };
+    }
+  } catch (error) {
+    if (!stored) await Promise.all(copied.map((key) => deleteObject(key).catch(() => undefined)));
+    throw error;
+  }
+  await markSessionSaved(session.id);
+  await releasePrivateImages(session.images);
+  return { productId, alreadySaved: false };
+}
+
+async function copyCatalogueImages(
+  session: NonNullable<Awaited<ReturnType<typeof readUploadSession>>>,
+  copied: string[],
+) {
+  const images: { key: string; colourName: string }[] = [];
+  const year = new Date().getUTCFullYear();
+  for (const colour of session.colours) {
+    const group = session.images.filter((image) => image.colourName === colour.name).sort((a, b) => a.sort - b.sort);
+    for (const image of group) {
+      const object = await getObject(image.storageKey).catch(() => null);
+      if (!object) throw new GenerationActionError("A photograph could not be copied.", 400);
+      const key = `uploads/${year}/${crypto.randomUUID()}.webp`;
+      await putObject(key, Buffer.from(object.bytes), "image/webp");
+      copied.push(key);
+      images.push({ key, colourName: colour.name });
+    }
+  }
+  if (images.length === 0) throw new GenerationActionError("Add a photograph before saving.", 400);
+  return images;
+}
+
+async function releasePrivateImages(images: { storageKey: string; thumbKey: string }[]) {
+  for (const image of images) {
+    try {
+      await deleteObject(image.storageKey);
+      await deleteObject(image.thumbKey);
+      const releasedAt = new Date();
+      await db.update(aiStorageLedger).set({ releasedAt }).where(eq(aiStorageLedger.storageKey, image.storageKey));
+      await db.update(aiStorageLedger).set({ releasedAt }).where(eq(aiStorageLedger.storageKey, image.thumbKey));
+    } catch (error) {
+      console.error("release studio image", error instanceof Error ? error.name : "error");
+    }
+  }
+}

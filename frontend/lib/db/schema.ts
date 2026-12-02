@@ -1,4 +1,5 @@
-import { boolean, integer, pgTable, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { bigint, boolean, integer, jsonb, pgTable, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
 
 export { subscribers } from "@/lib/db/subscribers-table";
 
@@ -25,6 +26,7 @@ export const stores = pgTable("stores", {
   phone: text("phone").notNull().default(""),
   email: text("email").notNull().default(""),
   location: text("location").notNull().default(""),
+  locationUrl: text("location_url").notNull().default(""),
   hoursDays: text("hours_days").notNull().default("mon,tue,wed,thu,fri,sat"),
   hoursOpen: text("hours_open").notNull().default("09:00"),
   hoursClose: text("hours_close").notNull().default("18:00"),
@@ -306,4 +308,248 @@ export const orderItems = pgTable("order_items", {
   unitPriceCents: integer("unit_price_cents").notNull(),
   quantity: integer("quantity").notNull(),
   image: text("image").notNull().default(""),
+});
+
+export const staffUsers = pgTable("staff_users", {
+  id: text("id").primaryKey(),
+  email: text("email").notNull(),
+  fullName: text("full_name").notNull(),
+  passwordHash: text("password_hash"),
+  emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
+  googleSub: text("google_sub"),
+  role: text("role").notNull(),
+  storeId: text("store_id").references(() => stores.id, { onDelete: "cascade" }),
+  disabledAt: timestamp("disabled_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const staffSessions = pgTable("staff_sessions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => staffUsers.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  userAgent: text("user_agent").notNull().default(""),
+  ip: text("ip").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const staffPasswordResets = pgTable("staff_password_resets", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => staffUsers.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const staffEmailVerifications = pgTable("staff_email_verifications", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => staffUsers.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const adminAuditLogs = pgTable("admin_audit_logs", {
+  id: text("id").primaryKey(),
+  actorId: text("actor_id").references(() => staffUsers.id, { onDelete: "set null" }),
+  storeId: text("store_id").references(() => stores.id, { onDelete: "set null" }),
+  action: text("action").notNull(),
+  entityType: text("entity_type").notNull(),
+  entityId: text("entity_id").notNull().default(""),
+  metadata: jsonb("metadata").notNull().default(sql`'{}'::jsonb`),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const aiProviders = pgTable("ai_providers", {
+  id: text("id").primaryKey(),
+  storeId: text("store_id").references(() => stores.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  label: text("label").notNull(),
+  endpoint: text("endpoint").notNull().default(""),
+  model: text("model").notNull(),
+  enabled: boolean("enabled").notNull().default(false),
+  isDefault: boolean("is_default").notNull().default(false),
+  isFallback: boolean("is_fallback").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const aiProviderCredentials = pgTable("ai_provider_credentials", {
+  providerId: text("provider_id")
+    .primaryKey()
+    .references(() => aiProviders.id, { onDelete: "cascade" }),
+  ciphertext: text("ciphertext").notNull(),
+  iv: text("iv").notNull(),
+  authTag: text("auth_tag").notNull(),
+  keyVersion: integer("key_version").notNull().default(1),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const aiSystemPrompts = pgTable("ai_system_prompts", {
+  id: text("id").primaryKey(),
+  storeId: text("store_id").references(() => stores.id, { onDelete: "cascade" }),
+  body: text("body").notNull(),
+  active: boolean("active").notNull().default(false),
+  updatedBy: text("updated_by").references(() => staffUsers.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const aiStudioLimits = pgTable("ai_studio_limits", {
+  id: text("id").primaryKey(),
+  storeId: text("store_id").references(() => stores.id, { onDelete: "cascade" }),
+  maxColours: integer("max_colours").notNull().default(5),
+  maxPhotosPerColour: integer("max_photos_per_colour").notNull().default(7),
+  maxPhotosPerProduct: integer("max_photos_per_product").notNull().default(35),
+  maxImageBytes: integer("max_image_bytes").notNull().default(3145728),
+  maxConcurrentUploads: integer("max_concurrent_uploads").notNull().default(5),
+  maxMonthlyUploadBytes: bigint("max_monthly_upload_bytes", { mode: "number" }).notNull().default(2147483648),
+  maxStorageBytes: bigint("max_storage_bytes", { mode: "number" }).notNull().default(10737418240),
+  maxGenerationsPerHour: integer("max_generations_per_hour").notNull().default(20),
+  maxRegenerationsPerHour: integer("max_regenerations_per_hour").notNull().default(3),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const aiUploadSessions = pgTable("ai_upload_sessions", {
+  id: text("id").primaryKey(),
+  storeId: text("store_id")
+    .notNull()
+    .references(() => stores.id, { onDelete: "cascade" }),
+  staffUserId: text("staff_user_id")
+    .notNull()
+    .references(() => staffUsers.id, { onDelete: "restrict" }),
+  status: text("status").notNull().default("open"),
+  sellingPriceCents: integer("selling_price_cents").notNull(),
+  additionalPrompt: text("additional_prompt").notNull().default(""),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const aiUploadColours = pgTable("ai_upload_colours", {
+  id: text("id").primaryKey(),
+  sessionId: text("session_id")
+    .notNull()
+    .references(() => aiUploadSessions.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  hex: text("hex").notNull(),
+  sort: integer("sort").notNull(),
+});
+
+export const aiUploadImages = pgTable("ai_upload_images", {
+  id: text("id").primaryKey(),
+  sessionId: text("session_id")
+    .notNull()
+    .references(() => aiUploadSessions.id, { onDelete: "cascade" }),
+  colourName: text("colour_name").notNull(),
+  sort: integer("sort").notNull(),
+  storageKey: text("storage_key").notNull().unique(),
+  thumbKey: text("thumb_key").notNull(),
+  mimeType: text("mime_type").notNull(),
+  byteSize: integer("byte_size").notNull(),
+  isBaseline: boolean("is_baseline").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const aiUploadSizes = pgTable("ai_upload_sizes", {
+  id: text("id").primaryKey(),
+  sessionId: text("session_id")
+    .notNull()
+    .references(() => aiUploadSessions.id, { onDelete: "cascade" }),
+  label: text("label").notNull(),
+  sort: integer("sort").notNull(),
+});
+
+export const aiUploadStock = pgTable(
+  "ai_upload_stock",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => aiUploadSessions.id, { onDelete: "cascade" }),
+    colourName: text("colour_name").notNull(),
+    sizeLabel: text("size_label").notNull(),
+    quantity: integer("quantity").notNull(),
+    hidden: boolean("hidden").notNull().default(false),
+  },
+  (table) => [unique("ai_upload_stock_variant_unique").on(table.sessionId, table.colourName, table.sizeLabel)],
+);
+
+export const aiStorageLedger = pgTable("ai_storage_ledger", {
+  id: text("id").primaryKey(),
+  storeId: text("store_id")
+    .notNull()
+    .references(() => stores.id, { onDelete: "cascade" }),
+  staffUserId: text("staff_user_id").references(() => staffUsers.id, { onDelete: "set null" }),
+  storageKey: text("storage_key").notNull().unique(),
+  byteSize: integer("byte_size").notNull(),
+  kind: text("kind").notNull(),
+  sessionId: text("session_id").references(() => aiUploadSessions.id, { onDelete: "set null" }),
+  productId: text("product_id").references(() => products.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  releasedAt: timestamp("released_at", { withTimezone: true }),
+});
+
+export const aiGenerationJobs = pgTable("ai_generation_jobs", {
+  id: text("id").primaryKey(),
+  sessionId: text("session_id")
+    .notNull()
+    .references(() => aiUploadSessions.id, { onDelete: "cascade" }),
+  storeId: text("store_id")
+    .notNull()
+    .references(() => stores.id, { onDelete: "cascade" }),
+  staffUserId: text("staff_user_id")
+    .notNull()
+    .references(() => staffUsers.id, { onDelete: "restrict" }),
+  baselineImageId: text("baseline_image_id")
+    .notNull()
+    .references(() => aiUploadImages.id, { onDelete: "restrict" }),
+  promptId: text("prompt_id").references(() => aiSystemPrompts.id, { onDelete: "set null" }),
+  requestedProviderId: text("requested_provider_id").references(() => aiProviders.id, { onDelete: "set null" }),
+  providerId: text("provider_id").references(() => aiProviders.id, { onDelete: "set null" }),
+  model: text("model").notNull().default(""),
+  additionalPrompt: text("additional_prompt").notNull().default(""),
+  status: text("status").notNull().default("pending"),
+  errorCategory: text("error_category").notNull().default(""),
+  errorMessage: text("error_message").notNull().default(""),
+  fallbackUsed: boolean("fallback_used").notNull().default(false),
+  attempt: integer("attempt").notNull().default(1),
+  idempotencyKey: text("idempotency_key").notNull().unique(),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+  durationMs: integer("duration_ms"),
+  inputTokens: integer("input_tokens"),
+  outputTokens: integer("output_tokens"),
+  estimatedProviderCostCents: integer("estimated_provider_cost_cents"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const aiGenerationResults = pgTable("ai_generation_results", {
+  jobId: text("job_id")
+    .primaryKey()
+    .references(() => aiGenerationJobs.id, { onDelete: "cascade" }),
+  output: jsonb("output").notNull(),
+  editedOutput: jsonb("edited_output"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const aiProductLinks = pgTable("ai_product_links", {
+  jobId: text("job_id")
+    .primaryKey()
+    .references(() => aiGenerationJobs.id, { onDelete: "cascade" }),
+  productId: text("product_id")
+    .notNull()
+    .unique()
+    .references(() => products.id, { onDelete: "cascade" }),
+  savedBy: text("saved_by").references(() => staffUsers.id, { onDelete: "set null" }),
+  savedAt: timestamp("saved_at", { withTimezone: true }).notNull().defaultNow(),
 });

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/index";
 import {
   categories,
@@ -19,8 +19,9 @@ import {
 } from "@/lib/db/schema";
 import { nairobiDate } from "@/lib/hours";
 import { shopMethods } from "@/lib/shop-methods";
-import { ensureStoreContent, loadFooter, loadHelp } from "@/lib/db/store-content";
-import { isPublicSubscription } from "@/lib/stores";
+import { ensureCustomsStore } from "@/lib/db/customs-store";
+import { ensureCustomsContent, ensureStoreContent, loadFooter, loadHelp } from "@/lib/db/store-content";
+import { CUSTOMS_SLUG, isPublicSubscription } from "@/lib/stores";
 import type { Gender, Product, StorefrontPayload, StoreSettings } from "@/lib/types";
 
 export type ManagedStore = {
@@ -39,6 +40,7 @@ export type ManagedStore = {
   phone: string;
   email: string;
   location: string;
+  locationUrl: string;
   hoursDays: string;
   hoursOpen: string;
   hoursClose: string;
@@ -96,6 +98,7 @@ function settingsFromRow(row: typeof stores.$inferSelect, revealSecrets: boolean
     phone: row.phone,
     email: row.email,
     location: row.location,
+    locationUrl: row.locationUrl,
     hoursDays: row.hoursDays,
     hoursOpen: row.hoursOpen,
     hoursClose: row.hoursClose,
@@ -131,6 +134,7 @@ function mapStore(row: typeof stores.$inferSelect): ManagedStore {
     phone: row.phone,
     email: row.email,
     location: row.location,
+    locationUrl: row.locationUrl,
     hoursDays: row.hoursDays,
     hoursOpen: row.hoursOpen,
     hoursClose: row.hoursClose,
@@ -181,6 +185,7 @@ export async function listDirectoryStores(): Promise<DirectoryStore[]> {
 }
 
 export async function getStoreBySlug(slug: string) {
+  if (slug === CUSTOMS_SLUG) await ensureCustomsStore();
   const [row] = await db.select().from(stores).where(eq(stores.slug, slug)).limit(1);
   return row ? mapStore(row) : null;
 }
@@ -194,7 +199,7 @@ export async function loadCatalog(storeId: string, activeOnly: boolean): Promise
   const [settingsRow] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
   if (!settingsRow) return null;
 
-  const [departmentRows, heroRows, highlightRows, categoryRows, productRows, assignmentRows, colorRows, sizeRows, imageRows, stockRows] =
+  const [departmentRowsInit, heroRows, highlightRows, categoryRowsInit, productRowsInit, assignmentRows, colorRows, sizeRows, imageRows, stockRows] =
     await Promise.all([
       db.select().from(departments).where(eq(departments.storeId, storeId)).orderBy(asc(departments.sort)),
       db.select().from(heroes).where(eq(heroes.storeId, storeId)).orderBy(asc(heroes.sort)),
@@ -211,10 +216,58 @@ export async function loadCatalog(storeId: string, activeOnly: boolean): Promise
       db.select().from(productInventory),
     ]);
 
+  let departmentRows = [...departmentRowsInit];
+  let categoryRows = [...categoryRowsInit];
+  let productRows = productRowsInit;
+  const sharedSlugs = new Set<string>();
+  const ownerById = new Map<string, typeof settingsRow>();
+
+  if (settingsRow.slug === CUSTOMS_SLUG) {
+    const allStores = await db.select().from(stores);
+    for (const row of allStores) {
+      if (row.id === settingsRow.id) continue;
+      if (activeOnly && !isPublicSubscription(row.subscriptionStatus, row.trialEndsAt)) continue;
+      ownerById.set(row.id, row);
+    }
+    const ownerIds = [...ownerById.keys()];
+    productRows =
+      ownerIds.length === 0
+        ? []
+        : await db
+            .select()
+            .from(products)
+            .where(activeOnly ? and(inArray(products.storeId, ownerIds), eq(products.active, true)) : inArray(products.storeId, ownerIds));
+    const included = new Set(productRows.map((product) => product.id));
+    const usedSlugs = new Set(assignmentRows.filter((entry) => included.has(entry.productId)).map((entry) => entry.department));
+    const ownSlugs = new Set(departmentRows.map((department) => department.slug));
+    const sourceDepartments = await db.select().from(departments);
+    let nextSort = departmentRows.reduce((max, row) => Math.max(max, row.sort), -1) + 1;
+    for (const slug of usedSlugs) {
+      if (ownSlugs.has(slug)) continue;
+      const source = sourceDepartments.find((department) => department.slug === slug && ownerById.has(department.storeId));
+      if (!source) continue;
+      sharedSlugs.add(slug);
+      departmentRows.push({ ...source, sort: nextSort });
+      nextSort += 1;
+    }
+    const sourceCategories = await db.select().from(categories);
+    const seenCategories = new Set(categoryRows.map((category) => `${category.department}::${category.name}`));
+    const departmentSlugSet = new Set(departmentRows.map((department) => department.slug));
+    for (const category of sourceCategories) {
+      if (!ownerById.has(category.storeId) || !departmentSlugSet.has(category.department)) continue;
+      const key = `${category.department}::${category.name}`;
+      if (seenCategories.has(key)) continue;
+      seenCategories.add(key);
+      categoryRows.push(category);
+    }
+  }
+
   const departmentSlugs = new Set(departmentRows.map((department) => department.slug));
 
-  const linkPlan = settingsRow.plan === "link";
-  const mappedProducts: Product[] = productRows.map((product) => ({
+    const linkPlan = settingsRow.plan === "link";
+  const mappedProducts: Product[] = productRows.map((product) => {
+    const owner = ownerById.get(product.storeId) ?? settingsRow;
+    return {
     id: product.id,
     name: product.name,
     subtitle: product.subtitle,
@@ -259,10 +312,20 @@ export async function loadCatalog(storeId: string, activeOnly: boolean): Promise
         colorId: image.colorId,
         sort: image.sort,
       })),
-  }));
+    sourceShop: {
+      id: owner.id,
+      slug: owner.slug,
+      name: owner.companyName,
+      location: owner.location,
+      locationUrl: owner.locationUrl,
+      pickupAddress: owner.pickupAddress,
+    },
+  };
+  });
 
   const settings = settingsFromRow(settingsRow, !activeOnly);
   await ensureStoreContent(settingsRow.id, settings);
+  if (settingsRow.slug === CUSTOMS_SLUG) await ensureCustomsContent(settingsRow.id);
   const [footer, help] = await Promise.all([loadFooter(settingsRow.id), loadHelp(settingsRow.id)]);
   const methods = shopMethods(methodInput(settingsRow));
   const payload: StorefrontPayload = {
@@ -273,6 +336,7 @@ export async function loadCatalog(storeId: string, activeOnly: boolean): Promise
       slug: department.slug,
       name: department.name,
       sort: department.sort,
+      shared: sharedSlugs.has(department.slug),
     })),
     heroes: heroRows.flatMap((hero) => {
       if (hero.department && !departmentSlugs.has(hero.department)) return [];

@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { deliveryFeeFor, formatKes } from "@/lib/money";
+import { placeOf } from "@/lib/place";
+import { CUSTOMS_SLUG } from "@/lib/stores";
 import { unitPriceCents } from "@/lib/pricing";
 import { variantQuantity } from "@/lib/stock";
 import { normalizeKePhone } from "@/lib/phone";
@@ -262,9 +264,7 @@ export function CheckoutSheet() {
         ) : null}
         {fulfillment === "pickup" ? (
           <div className="mt-5 space-y-3">
-            <p className="text-sm leading-6">
-              Pick up at <span className="font-medium">{data.settings.pickupAddress}</span>
-            </p>
+            <PickupPlaces lines={lines} grouped={data.settings.slug === CUSTOMS_SLUG} fallback={data.settings} />
             <Field label="Full name" value={form.fullName} onChange={(value) => update("fullName", value)} />
             <Field label="Email address" value={form.email} onChange={(value) => update("email", value)} type="email" />
             <Field label="Phone number" value={form.phone} onChange={(value) => update("phone", value)} type="tel" />
@@ -295,6 +295,41 @@ export function CheckoutSheet() {
         </button>
       </div>
       <Footer settings={data.settings} items={data.footer} />
+    </div>
+  );
+}
+
+function PickupPlaces({
+  lines,
+  grouped,
+  fallback,
+}: {
+  lines: { product: { sourceShop: { name: string; location: string; locationUrl: string; pickupAddress: string } } | null }[];
+  grouped: boolean;
+  fallback: { companyName: string; location: string; locationUrl: string; pickupAddress: string };
+}) {
+  const seen = new Set<string>();
+  const stops = lines.flatMap(({ product }) => {
+    const place = placeOf(product?.sourceShop, fallback);
+    const key = `${place.name}|${place.location}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [place];
+  });
+  return (
+    <div className="space-y-2 text-sm leading-6">
+      {stops.map((stop) => (
+        <p key={`${stop.name}-${stop.location}`}>
+          {grouped ? `${stop.name}: ` : "Pick up at "}
+          {stop.href ? (
+            <a href={stop.href} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-600 underline underline-offset-4">
+              {stop.location}
+            </a>
+          ) : (
+            <span className="font-medium">{stop.location}</span>
+          )}
+        </p>
+      ))}
     </div>
   );
 }

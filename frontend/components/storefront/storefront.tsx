@@ -13,9 +13,9 @@ import { IconBag, IconClose, IconMenu, IconSearch, IconUser } from "@/components
 import { MemberDialog } from "@/components/storefront/member-dialog";
 import { Overlays } from "@/components/storefront/overlays";
 
-export function Storefront({ data }: { data: StorefrontPayload }) {
+export function Storefront({ data, initialProductId }: { data: StorefrontPayload; initialProductId?: string }) {
   return (
-    <StoreProvider data={data}>
+    <StoreProvider data={data} initialProductId={initialProductId}>
       <Shell />
     </StoreProvider>
   );
@@ -59,13 +59,13 @@ function Shell() {
         if (id) widths.set(id as Department, node.offsetWidth);
       }
       const gap = 16;
-      let shown = mobile ? [] : shopDepartments(store.data).map((department) => department.slug);
-      if (!mobile) {
-        while (shown.length > 0) {
-          const needed = shown.reduce((total, id) => total + (widths.get(id) ?? 0), 0) + gap * (shown.length - 1);
-          if (needed + 24 <= slot.clientWidth) break;
-          shown = shown.slice(0, -1);
-        }
+      if (mobile) return;
+      let shown = shopDepartments(store.data).map((department) => department.slug);
+      if (store.data.settings.slug === "shop") shown = shown.slice(0, 5);
+      while (shown.length > 0) {
+        const needed = shown.reduce((total, id) => total + (widths.get(id) ?? 0), 0) + gap * (shown.length - 1);
+        if (needed + 24 <= slot.clientWidth) break;
+        shown = shown.slice(0, -1);
       }
       const next = shown.join();
       if (next === shownKey) return;

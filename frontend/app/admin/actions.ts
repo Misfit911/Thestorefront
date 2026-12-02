@@ -35,6 +35,7 @@ import { OrderError, updateOrderStatus } from "@/lib/orders";
 import { verifyPassword } from "@/lib/passwords";
 import { reconcilePendingPayments } from "@/lib/reconcile-run";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
+import { CUSTOMS_SLUG } from "@/lib/stores";
 import { db } from "@/lib/db";
 import { stores } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
@@ -326,8 +327,9 @@ export async function saveProductAction(storeId: string, input: unknown) {
   const parsed = productInputSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the product" };
   try {
-    await upsertProduct(storeId, parsed.data);
+    const saved = await upsertProduct(storeId, parsed.data);
     refresh((await getStoreById(storeId))?.slug);
+    if (saved.storeId !== storeId) refresh((await getStoreById(saved.storeId))?.slug);
     return { ok: true as const };
   } catch (error) {
     return editError(error, "The product could not be saved");
@@ -406,10 +408,11 @@ export async function saveFooterAction(storeId: string, items: { kind: string; t
 
 export async function saveHelpAction(storeId: string, items: { question: string; answer: string }[]) {
   await requireStoreEditor(storeId);
-  await replaceHelp(
-    storeId,
-    items.filter((item) => item.question.trim() && item.answer.trim()).map((item) => ({ question: item.question.trim(), answer: item.answer.trim() })),
-  );
+  const store = await getStoreById(storeId);
+  const next = items
+    .filter((item) => item.question.trim() && item.answer.trim())
+    .map((item) => ({ question: item.question.trim(), answer: item.answer.trim() }));
+  await replaceHelp(storeId, store?.slug === CUSTOMS_SLUG ? next.slice(0, 6) : next);
   refresh((await getStoreById(storeId))?.slug);
   return { ok: true as const };
 }

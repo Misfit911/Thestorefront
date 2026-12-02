@@ -1,4 +1,5 @@
 import { asc, eq } from "drizzle-orm";
+import { CUSTOMS_FOOTER, CUSTOMS_HELP } from "@/lib/customs-content";
 import { helpGuide } from "@/lib/help";
 import type { StoreSettings } from "@/lib/types";
 import { db } from "@/lib/db/index";
@@ -63,6 +64,17 @@ export async function ensureStoreContent(storeId: string, settings: StoreSetting
       })),
     );
   }
+}
+
+export async function ensureCustomsContent(storeId: string) {
+  const [footer, help] = await Promise.all([
+    db.select().from(footerItems).where(eq(footerItems.storeId, storeId)),
+    db.select().from(helpItems).where(eq(helpItems.storeId, storeId)),
+  ]);
+  const untouched =
+    footer.length === 0 || footer.some((item) => item.title === "Guides" || item.title === "Terms of Sale" || item.title === "Terms of Use");
+  if (untouched) await replaceFooter(storeId, CUSTOMS_FOOTER);
+  if (!help.some((item) => item.question === CUSTOMS_HELP[0]?.question)) await replaceHelp(storeId, CUSTOMS_HELP);
 }
 
 export async function loadFooter(storeId: string) {

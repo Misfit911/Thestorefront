@@ -6,18 +6,6 @@ import { safeWebUrl } from "@/lib/web-url";
 import { useStore } from "@/components/storefront/context";
 import { IconChevron } from "@/components/storefront/icons";
 
-function Row({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <details className="group border-t border-line">
-      <summary className="flex cursor-pointer list-none items-center justify-between py-4 text-base font-medium">
-        {title}
-        <IconChevron className="transition group-open:rotate-180" />
-      </summary>
-      <div className="space-y-3 pb-5 text-sm leading-6 text-muted">{children}</div>
-    </details>
-  );
-}
-
 export function CopyrightLine({ settings, className }: { settings: StoreSettings; className: string }) {
   const href = safeWebUrl(settings.socialUrl);
   return (
@@ -74,9 +62,15 @@ export function Footer({
             ) : null}
           </div>
         ) : (
-          <Row key={item.id} title={item.title}>
-            <p>{item.body}</p>
-          </Row>
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => push({ type: "legal", title: item.title, body: item.body })}
+            className="flex w-full items-center justify-between border-t border-line py-4 text-left text-base font-medium"
+          >
+            {item.title}
+            <IconChevron className="-rotate-90" />
+          </button>
         ),
       )}
       <CopyrightLine settings={settings} className="border-t border-line py-4 text-sm text-muted" />

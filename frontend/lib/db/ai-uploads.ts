@@ -1,0 +1,387 @@
+import { and, asc, desc, eq, inArray, lt } from "drizzle-orm";
+import { db } from "@/lib/db";
+import {
+  aiStorageLedger,
+  aiUploadColours,
+  aiUploadImages,
+  aiUploadSessions,
+  aiUploadSizes,
+  aiUploadStock,
+} from "@/lib/db/schema";
+import { deleteObject } from "@/lib/storage";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export async function sweepExpiredUploads() {
+  const expired = await db
+    .select({ id: aiUploadSessions.id })
+    .from(aiUploadSessions)
+    .where(and(lt(aiUploadSessions.expiresAt, new Date()), inArray(aiUploadSessions.status, ["open", "ready"])));
+  for (const session of expired) {
+    const images = await db.select().from(aiUploadImages).where(eq(aiUploadImages.sessionId, session.id));
+    try {
+      for (const image of images) {
+        await deleteObject(image.storageKey);
+        await deleteObject(image.thumbKey);
+      }
+    } catch (error) {
+      console.error("upload sweep", error);
+      continue;
+    }
+    await db
+      .update(aiStorageLedger)
+      .set({ releasedAt: new Date() })
+      .where(and(eq(aiStorageLedger.sessionId, session.id), inArray(aiStorageLedger.kind, ["catalogue", "thumbnail"])));
+    await db.update(aiUploadSessions).set({ status: "expired" }).where(eq(aiUploadSessions.id, session.id));
+  }
+}
+
+export async function storageUsage(storeId: string) {
+  const monthStart = new Date();
+  monthStart.setUTCDate(1);
+  monthStart.setUTCHours(0, 0, 0, 0);
+  const rows = await db
+    .select({
+      byteSize: aiStorageLedger.byteSize,
+      kind: aiStorageLedger.kind,
+      createdAt: aiStorageLedger.createdAt,
+      releasedAt: aiStorageLedger.releasedAt,
+    })
+    .from(aiStorageLedger)
+    .where(eq(aiStorageLedger.storeId, storeId));
+  let monthlyOriginal = 0;
+  let managed = 0;
+  for (const row of rows) {
+    if (row.kind === "original" && row.createdAt >= monthStart) monthlyOriginal += row.byteSize;
+    if (!row.releasedAt) managed += row.byteSize;
+  }
+  return { monthlyOriginal, managed };
+}
+
+export async function createUploadSession(input: {
+  storeId: string;
+  staffUserId: string;
+  sellingPriceCents: number;
+  additionalPrompt: string;
+  colours: { name: string; hex: string }[];
+  sizes: { label: string }[];
+  stock: { colourName: string; sizeLabel: string; quantity: number; hidden: boolean }[];
+}) {
+  const id = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + DAY_MS);
+  await db.transaction(async (tx) => {
+    await tx.insert(aiUploadSessions).values({
+      id,
+      storeId: input.storeId,
+      staffUserId: input.staffUserId,
+      status: "open",
+      sellingPriceCents: input.sellingPriceCents,
+      additionalPrompt: input.additionalPrompt,
+      expiresAt,
+    });
+    await tx.insert(aiUploadColours).values(
+      input.colours.map((colour, index) => ({
+        id: crypto.randomUUID(),
+        sessionId: id,
+        name: colour.name,
+        hex: colour.hex,
+        sort: index,
+      })),
+    );
+    await tx.insert(aiUploadSizes).values(
+      input.sizes.map((size, index) => ({
+        id: crypto.randomUUID(),
+        sessionId: id,
+        label: size.label,
+        sort: index,
+      })),
+    );
+    await tx.insert(aiUploadStock).values(
+      input.stock.map((row) => ({
+        id: crypto.randomUUID(),
+        sessionId: id,
+        colourName: row.colourName,
+        sizeLabel: row.sizeLabel,
+        quantity: row.quantity,
+        hidden: row.hidden,
+      })),
+    );
+  });
+  return readUploadSession(id);
+}
+
+export async function readUploadSession(id: string) {
+  const [session] = await db.select().from(aiUploadSessions).where(eq(aiUploadSessions.id, id)).limit(1);
+  if (!session) return null;
+  const [colours, sizes, stock, images] = await Promise.all([
+    db.select().from(aiUploadColours).where(eq(aiUploadColours.sessionId, id)).orderBy(asc(aiUploadColours.sort)),
+    db.select().from(aiUploadSizes).where(eq(aiUploadSizes.sessionId, id)).orderBy(asc(aiUploadSizes.sort)),
+    db.select().from(aiUploadStock).where(eq(aiUploadStock.sessionId, id)),
+    db.select().from(aiUploadImages).where(eq(aiUploadImages.sessionId, id)).orderBy(asc(aiUploadImages.sort)),
+  ]);
+  return {
+    id: session.id,
+    storeId: session.storeId,
+    staffUserId: session.staffUserId,
+    status: session.status,
+    sellingPriceCents: session.sellingPriceCents,
+    additionalPrompt: session.additionalPrompt,
+    expiresAt: session.expiresAt.toISOString(),
+    expired: session.expiresAt.getTime() <= Date.now() || session.status === "expired",
+    colours: colours.map((colour) => ({ id: colour.id, name: colour.name, hex: colour.hex, sort: colour.sort })),
+    sizes: sizes.map((size) => ({ id: size.id, label: size.label, sort: size.sort })),
+    stock: stock.map((row) => ({
+      colourName: row.colourName,
+      sizeLabel: row.sizeLabel,
+      quantity: row.quantity,
+      hidden: row.hidden,
+    })),
+    images: images.map((image) => ({
+      id: image.id,
+      colourName: image.colourName,
+      sort: image.sort,
+      storageKey: image.storageKey,
+      thumbKey: image.thumbKey,
+      byteSize: image.byteSize,
+      isBaseline: image.isBaseline,
+    })),
+  };
+}
+
+export async function listUploadSessions(storeId: string) {
+  const rows = await db
+    .select()
+    .from(aiUploadSessions)
+    .where(and(eq(aiUploadSessions.storeId, storeId), inArray(aiUploadSessions.status, ["open", "ready"])))
+    .orderBy(desc(aiUploadSessions.createdAt))
+    .limit(50);
+  const listed = [];
+  for (const row of rows) {
+    if (row.expiresAt.getTime() <= Date.now()) continue;
+    const images = await db.select({ id: aiUploadImages.id, isBaseline: aiUploadImages.isBaseline }).from(aiUploadImages).where(eq(aiUploadImages.sessionId, row.id));
+    listed.push({
+      id: row.id,
+      status: row.status,
+      sellingPriceCents: row.sellingPriceCents,
+      expiresAt: row.expiresAt.toISOString(),
+      imageCount: images.length,
+      hasBaseline: images.some((image) => image.isBaseline),
+    });
+  }
+  return listed;
+}
+
+export async function replaceUploadDetails(
+  id: string,
+  input: {
+    sellingPriceCents: number;
+    additionalPrompt: string;
+    colours: { id?: string; name: string; hex: string }[];
+    sizes: { label: string }[];
+    stock: { colourName: string; sizeLabel: string; quantity: number; hidden: boolean }[];
+  },
+) {
+  const current = await readUploadSession(id);
+  if (!current || current.expired || current.status === "saved") return null;
+  const removed = current.colours.filter((colour) => !input.colours.some((next) => next.id === colour.id || next.name.toLowerCase() === colour.name.toLowerCase()));
+  const removedImages = current.images.filter((image) => removed.some((colour) => colour.name === image.colourName));
+  for (const image of removedImages) {
+    await deleteObject(image.storageKey);
+    await deleteObject(image.thumbKey);
+  }
+  await db.transaction(async (tx) => {
+    await tx
+      .update(aiUploadSessions)
+      .set({
+        sellingPriceCents: input.sellingPriceCents,
+        additionalPrompt: input.additionalPrompt,
+        status: "open",
+      })
+      .where(eq(aiUploadSessions.id, id));
+    for (const colour of removed) {
+      await tx.delete(aiUploadImages).where(and(eq(aiUploadImages.sessionId, id), eq(aiUploadImages.colourName, colour.name)));
+    }
+    const keptIds = new Set(input.colours.map((colour) => colour.id).filter(Boolean));
+    for (const colour of current.colours) {
+      if (!keptIds.has(colour.id) && removed.some((item) => item.id === colour.id)) {
+        await tx.delete(aiUploadColours).where(eq(aiUploadColours.id, colour.id));
+      }
+    }
+    for (const [index, colour] of input.colours.entries()) {
+      const existing = current.colours.find((item) => item.id === colour.id) ?? current.colours.find((item) => item.name.toLowerCase() === colour.name.toLowerCase());
+      if (existing) {
+        await tx.update(aiUploadColours).set({ name: colour.name, hex: colour.hex, sort: index }).where(eq(aiUploadColours.id, existing.id));
+        if (existing.name !== colour.name) {
+          await tx
+            .update(aiUploadImages)
+            .set({ colourName: colour.name })
+            .where(and(eq(aiUploadImages.sessionId, id), eq(aiUploadImages.colourName, existing.name)));
+        }
+      } else {
+        await tx.insert(aiUploadColours).values({
+          id: crypto.randomUUID(),
+          sessionId: id,
+          name: colour.name,
+          hex: colour.hex,
+          sort: index,
+        });
+      }
+    }
+    await tx.delete(aiUploadSizes).where(eq(aiUploadSizes.sessionId, id));
+    await tx.insert(aiUploadSizes).values(
+      input.sizes.map((size, index) => ({
+        id: crypto.randomUUID(),
+        sessionId: id,
+        label: size.label,
+        sort: index,
+      })),
+    );
+    await tx.delete(aiUploadStock).where(eq(aiUploadStock.sessionId, id));
+    await tx.insert(aiUploadStock).values(
+      input.stock.map((row) => ({
+        id: crypto.randomUUID(),
+        sessionId: id,
+        colourName: row.colourName,
+        sizeLabel: row.sizeLabel,
+        quantity: row.quantity,
+        hidden: row.hidden,
+      })),
+    );
+    for (const image of removedImages) {
+      await tx.update(aiStorageLedger).set({ releasedAt: new Date() }).where(eq(aiStorageLedger.storageKey, image.storageKey));
+      await tx.update(aiStorageLedger).set({ releasedAt: new Date() }).where(eq(aiStorageLedger.storageKey, image.thumbKey));
+    }
+  });
+  return readUploadSession(id);
+}
+
+export async function addUploadImage(input: {
+  sessionId: string;
+  storeId: string;
+  staffUserId: string;
+  colourName: string;
+  catalogueKey: string;
+  thumbKey: string;
+  originalBytes: number;
+  catalogueBytes: number;
+  thumbBytes: number;
+}) {
+  const images = await db.select().from(aiUploadImages).where(eq(aiUploadImages.sessionId, input.sessionId));
+  const sort = images.filter((image) => image.colourName.toLowerCase() === input.colourName.toLowerCase()).length;
+  const id = crypto.randomUUID();
+  await db.transaction(async (tx) => {
+    await tx.insert(aiUploadImages).values({
+      id,
+      sessionId: input.sessionId,
+      colourName: input.colourName,
+      sort,
+      storageKey: input.catalogueKey,
+      thumbKey: input.thumbKey,
+      mimeType: "image/webp",
+      byteSize: input.catalogueBytes,
+      isBaseline: false,
+    });
+    await tx.insert(aiStorageLedger).values([
+      {
+        id: crypto.randomUUID(),
+        storeId: input.storeId,
+        staffUserId: input.staffUserId,
+        storageKey: `${input.catalogueKey}.original`,
+        byteSize: input.originalBytes,
+        kind: "original",
+        sessionId: input.sessionId,
+        releasedAt: new Date(),
+      },
+      {
+        id: crypto.randomUUID(),
+        storeId: input.storeId,
+        staffUserId: input.staffUserId,
+        storageKey: input.catalogueKey,
+        byteSize: input.catalogueBytes,
+        kind: "catalogue",
+        sessionId: input.sessionId,
+      },
+      {
+        id: crypto.randomUUID(),
+        storeId: input.storeId,
+        staffUserId: input.staffUserId,
+        storageKey: input.thumbKey,
+        byteSize: input.thumbBytes,
+        kind: "thumbnail",
+        sessionId: input.sessionId,
+      },
+    ]);
+  });
+  return readUploadSession(input.sessionId);
+}
+
+export async function removeUploadImage(sessionId: string, imageId: string) {
+  const [image] = await db
+    .select()
+    .from(aiUploadImages)
+    .where(and(eq(aiUploadImages.id, imageId), eq(aiUploadImages.sessionId, sessionId)))
+    .limit(1);
+  if (!image) return null;
+  await deleteObject(image.storageKey);
+  await deleteObject(image.thumbKey);
+  await db.transaction(async (tx) => {
+    await tx.delete(aiUploadImages).where(eq(aiUploadImages.id, image.id));
+    await tx.update(aiStorageLedger).set({ releasedAt: new Date() }).where(eq(aiStorageLedger.storageKey, image.storageKey));
+    await tx.update(aiStorageLedger).set({ releasedAt: new Date() }).where(eq(aiStorageLedger.storageKey, image.thumbKey));
+  });
+  return readUploadSession(sessionId);
+}
+
+export async function setUploadBaseline(sessionId: string, imageId: string) {
+  const [image] = await db
+    .select({ id: aiUploadImages.id })
+    .from(aiUploadImages)
+    .where(and(eq(aiUploadImages.id, imageId), eq(aiUploadImages.sessionId, sessionId)))
+    .limit(1);
+  if (!image) return null;
+  await db.transaction(async (tx) => {
+    await tx.update(aiUploadImages).set({ isBaseline: false }).where(eq(aiUploadImages.sessionId, sessionId));
+    await tx.update(aiUploadImages).set({ isBaseline: true }).where(eq(aiUploadImages.id, imageId));
+  });
+  return readUploadSession(sessionId);
+}
+
+export async function reorderUploadImages(sessionId: string, colourName: string, imageIds: string[]) {
+  await db.transaction(async (tx) => {
+    for (const [index, imageId] of imageIds.entries()) {
+      await tx
+        .update(aiUploadImages)
+        .set({ sort: index })
+        .where(and(eq(aiUploadImages.id, imageId), eq(aiUploadImages.sessionId, sessionId), eq(aiUploadImages.colourName, colourName)));
+    }
+  });
+  return readUploadSession(sessionId);
+}
+
+export async function markUploadReady(sessionId: string) {
+  await db.update(aiUploadSessions).set({ status: "ready" }).where(eq(aiUploadSessions.id, sessionId));
+  return readUploadSession(sessionId);
+}
+
+export async function findSessionImageByKey(key: string) {
+  const [image] = await db
+    .select({
+      sessionId: aiUploadImages.sessionId,
+      storageKey: aiUploadImages.storageKey,
+      thumbKey: aiUploadImages.thumbKey,
+    })
+    .from(aiUploadImages)
+    .where(eq(aiUploadImages.storageKey, key))
+    .limit(1);
+  if (image) return image;
+  const [thumb] = await db
+    .select({
+      sessionId: aiUploadImages.sessionId,
+      storageKey: aiUploadImages.storageKey,
+      thumbKey: aiUploadImages.thumbKey,
+    })
+    .from(aiUploadImages)
+    .where(eq(aiUploadImages.thumbKey, key))
+    .limit(1);
+  return thumb ?? null;
+}

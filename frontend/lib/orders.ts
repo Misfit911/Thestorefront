@@ -5,6 +5,7 @@ import { ensureStock, releaseStock, takeStock } from "@/lib/inventory";
 import { recordNewOrder, recordSoldOut } from "@/lib/alerts";
 import { sendOrderReceipt, sendOrderStatusEmail, sendPlacedOrderNotification } from "@/lib/email";
 import { deliveryFeeFor, shillingsFromCents } from "@/lib/money";
+import { pickupLines, shopLocationText } from "@/lib/place";
 import { unitPriceCents } from "@/lib/pricing";
 import { mpesaOutcome, stkQuery } from "@/lib/mpesa";
 import { nextStatuses } from "@/lib/order-status";
@@ -12,7 +13,7 @@ import { normalizeKePhone } from "@/lib/phone";
 import { decideMpesa, decideStripe, type StripeView } from "@/lib/reconcile";
 import { getStripe } from "@/lib/stripe";
 import { mpesaAccount } from "@/lib/shop-methods";
-import { isPublicSubscription } from "@/lib/stores";
+import { CUSTOMS_SLUG, isPublicSubscription } from "@/lib/stores";
 import type { CheckoutInput } from "@/lib/validators";
 import type { OrderReceipt } from "@/lib/types";
 
@@ -39,10 +40,22 @@ async function settingsRow(slug: string) {
 
 export async function priceCheckout(input: CheckoutInput, member = false) {
   const settings = await settingsRow(input.storeSlug);
+  const aggregator = settings.slug === CUSTOMS_SLUG;
   const lines = [];
+  const stops: { name: string; location: string; email: string }[] = [];
   for (const item of input.items) {
     const [product] = await db.select().from(products).where(eq(products.id, item.productId));
-    if (!product || !product.active || product.storeId !== settings.id) throw new OrderError("A product in your bag is no longer available");
+    if (!product || !product.active) throw new OrderError("A product in your bag is no longer available");
+    let owner = settings;
+    if (aggregator) {
+      if (product.storeId === settings.id) throw new OrderError("A product in your bag is no longer available");
+      const [shop] = await db.select().from(stores).where(eq(stores.id, product.storeId)).limit(1);
+      if (!shop || !isPublicSubscription(shop.subscriptionStatus, shop.trialEndsAt)) throw new OrderError("A product in your bag is no longer available");
+      owner = shop;
+    } else if (product.storeId !== settings.id) {
+      throw new OrderError("A product in your bag is no longer available");
+    }
+    stops.push({ name: owner.companyName, location: shopLocationText(owner), email: owner.email });
     const sizes = await db.select().from(productSizes).where(eq(productSizes.productId, product.id));
     const colors = await db.select().from(productColors).where(eq(productColors.productId, product.id));
     if (sizes.length > 0) {
@@ -68,6 +81,13 @@ export async function priceCheckout(input: CheckoutInput, member = false) {
   }
   const subtotalCents = lines.reduce((sum, line) => sum + line.unitPriceCents * line.quantity, 0);
   const deliveryFeeCents = deliveryFeeFor(subtotalCents, input.fulfillment, settings);
+  const notifyEmails = [
+    ...new Set(
+      [settings.email, ...(aggregator ? stops.map((stop) => stop.email) : [])]
+        .map((email) => email.trim())
+        .filter(Boolean),
+    ),
+  ];
   return {
     settings,
     lines,
@@ -75,6 +95,8 @@ export async function priceCheckout(input: CheckoutInput, member = false) {
     deliveryFeeCents,
     totalCents: subtotalCents + deliveryFeeCents,
     phone: normalizeKePhone(input.phone) ?? input.phone,
+    pickupText: pickupLines(stops, aggregator).join("\n"),
+    notifyEmails,
   };
 }
 
@@ -107,7 +129,7 @@ export async function createPendingOrder(input: CheckoutInput, paymentMethod: "c
       area: input.fulfillment === "pickup" ? null : input.area,
       street: input.fulfillment === "pickup" ? null : input.street,
       note: input.note || null,
-      pickupAddress: input.fulfillment === "pickup" ? priced.settings.pickupAddress : null,
+      pickupAddress: input.fulfillment === "pickup" ? priced.pickupText : null,
       subtotalCents: priced.subtotalCents,
       deliveryFeeCents: priced.deliveryFeeCents,
       totalCents: priced.totalCents,
@@ -167,7 +189,7 @@ export async function createPlacedOrder(input: CheckoutInput, member = false) {
       area: input.fulfillment === "pickup" ? null : input.area,
       street: input.fulfillment === "pickup" ? null : input.street,
       note: input.note || null,
-      pickupAddress: priced.settings.pickupAddress,
+      pickupAddress: input.fulfillment === "pickup" ? priced.pickupText : priced.settings.pickupAddress,
       subtotalCents: priced.subtotalCents,
       deliveryFeeCents: priced.deliveryFeeCents,
       totalCents: priced.totalCents,
@@ -191,20 +213,43 @@ export async function createPlacedOrder(input: CheckoutInput, member = false) {
   const order = await getOrder(id);
   if (!order) throw new OrderError("The order could not be created", 500);
   try {
-    const receipt = await toReceipt(id);
-    if (receipt && priced.settings.email) {
-      await sendPlacedOrderNotification({
-        to: priced.settings.email,
-        storeName: priced.settings.companyName,
-        pickupAddress: priced.settings.pickupAddress,
-        receipt,
-      });
-    }
+    await notifyOrderShops(id, priced.notifyEmails);
     await recordNewOrder(priced.settings.id, id, number);
   } catch (error) {
     console.error("Order notification failed", error);
   }
   return order;
+}
+
+async function notifyOrderShops(orderId: string, emails: string[]) {
+  const order = await getOrder(orderId);
+  if (!order) return;
+  const [store] = await db.select().from(stores).where(eq(stores.id, order.storeId)).limit(1);
+  if (!store) return;
+  const receipt = await toReceipt(orderId);
+  if (!receipt) return;
+  const pickup = order.fulfillment === "pickup" ? order.pickupAddress ?? shopLocationText(store) : store.pickupAddress;
+  for (const to of [...new Set(emails.map((email) => email.trim()).filter(Boolean))]) {
+    await sendPlacedOrderNotification({ to, storeName: store.companyName, pickupAddress: pickup, receipt });
+  }
+}
+
+async function customsNotifyEmails(orderId: string) {
+  const order = await getOrder(orderId);
+  if (!order) return [];
+  const [store] = await db.select().from(stores).where(eq(stores.id, order.storeId)).limit(1);
+  if (!store || store.slug !== CUSTOMS_SLUG) return [];
+  const emails = new Set<string>();
+  if (store.email.trim()) emails.add(store.email.trim());
+  const items = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId));
+  for (const item of items) {
+    if (!item.productId) continue;
+    const [product] = await db.select().from(products).where(eq(products.id, item.productId)).limit(1);
+    if (!product) continue;
+    const [owner] = await db.select().from(stores).where(eq(stores.id, product.storeId)).limit(1);
+    if (owner?.email.trim()) emails.add(owner.email.trim());
+  }
+  return [...emails];
 }
 
 export async function getOrder(id: string) {
@@ -315,6 +360,7 @@ export async function markPaid(orderId: string, extra: { mpesaReceipt?: string |
   try {
     const receipt = await toReceipt(orderId);
     if (receipt) await sendOrderReceipt(receipt);
+    await notifyOrderShops(orderId, await customsNotifyEmails(orderId));
     for (const row of held.zeroed) {
       const line = held.items.find((item) => item.productId === row.productId);
       await recordSoldOut(held.storeId, row.productId, row.colorName, row.sizeLabel, line?.name ?? "A product");

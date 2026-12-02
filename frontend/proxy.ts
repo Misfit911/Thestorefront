@@ -4,6 +4,7 @@ import { ADMIN_COOKIE, readStoreSession, STORE_ADMIN_COOKIE, verifyPlatformSessi
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  if (pathname.startsWith("/api/")) return NextResponse.next();
   if (pathname === "/admin/login" || pathname.startsWith("/admin/login/")) return NextResponse.next();
 
   if (pathname === "/admin" || pathname.startsWith("/admin/")) {

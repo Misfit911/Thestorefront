@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { selectionQuantity, variantQuantity } from "@/lib/stock";
 import { shopDepartments } from "@/lib/catalog";
 import { emptyFilters, type BagLine, type Department, type FilterState, type Gender, type KidsChoice, type KnownOrder, type OrderReceipt, type PriceBand, type StorefrontPayload } from "@/lib/types";
@@ -8,6 +9,8 @@ import { emptyFilters, type BagLine, type Department, type FilterState, type Gen
 export type OverlayInput =
   | { type: "menu" }
   | { type: "product"; productId: string }
+  | { type: "enquire"; productId: string }
+  | { type: "legal"; title: string; body: string }
   | { type: "added"; productId: string; size: string | null; color: string | null }
   | { type: "bag"; review?: boolean }
   | { type: "checkout" }
@@ -24,6 +27,7 @@ type StoreValue = {
   data: StorefrontPayload;
   department: Department;
   chooseDepartment: (department: Department) => void;
+  chooseCategory: (department: Department, category: string) => void;
   searchOpen: boolean;
   searchQuery: string;
   toggleSearch: () => void;
@@ -75,7 +79,16 @@ function toggleItem<T>(list: T[], value: T) {
   return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
 }
 
-export function StoreProvider({ data, children }: { data: StorefrontPayload; children: React.ReactNode }) {
+export function StoreProvider({
+  data,
+  initialProductId,
+  children,
+}: {
+  data: StorefrontPayload;
+  initialProductId?: string;
+  children: React.ReactNode;
+}) {
+  const router = useRouter();
   const [department, setDepartment] = useState<Department>(() => {
     return shopDepartments(data)[0]?.slug ?? data.departments[0]?.slug ?? "";
   });
@@ -87,7 +100,10 @@ export function StoreProvider({ data, children }: { data: StorefrontPayload; chi
   const [bag, setBag] = useState<BagLine[]>([]);
   const [favourites, setFavourites] = useState<string[]>([]);
   const [knownOrders, setKnownOrders] = useState<KnownOrder[]>([]);
-  const [overlays, setOverlays] = useState<Overlay[]>([]);
+  const [overlays, setOverlays] = useState<Overlay[]>(() => {
+    if (!initialProductId || !data.products.some((product) => product.id === initialProductId)) return [];
+    return [{ type: "product", productId: initialProductId, id: "initial-product" }];
+  });
   const [navDepartments, setNavDepartments] = useState<Department[]>([]);
   const [ready, setReady] = useState(false);
   const pushedRef = useRef(0);
@@ -169,12 +185,17 @@ export function StoreProvider({ data, children }: { data: StorefrontPayload; chi
         document.getElementById("catalog")?.scrollIntoView({ behavior: "smooth", block: "start" });
       }, 40);
     };
-    const pushHistory = () => {
-      window.history.pushState({ nn: true }, "");
+    const pushHistory = (url?: string) => {
+      window.history.pushState({ nn: true }, "", url);
       pushedRef.current += 1;
     };
     const backHistory = () => {
       const top = overlays.at(-1);
+      if (top?.type === "product" && pushedRef.current === 0 && window.location.pathname.includes("/p/")) {
+        setOverlays((current) => current.slice(0, -1));
+        router.replace(`/${data.settings.slug}`);
+        return;
+      }
       if (top?.type === "success") {
         const steps = pushedRef.current;
         if (steps > 0) {
@@ -193,6 +214,12 @@ export function StoreProvider({ data, children }: { data: StorefrontPayload; chi
     };
     const openOverlay = (overlay: OverlayInput) => {
       setOverlays((current) => [...current, withId(overlay)]);
+      if (overlay.type === "product") {
+        const path = `/${data.settings.slug}/p/${overlay.productId}`;
+        if (window.location.pathname !== path) pushHistory(path);
+        else pushHistory();
+        return;
+      }
       pushHistory();
     };
     const dismissOverlays = () => {
@@ -213,6 +240,12 @@ export function StoreProvider({ data, children }: { data: StorefrontPayload; chi
       chooseDepartment: (next) => {
         setDepartment(next);
         setFilters(emptyFilters);
+        dismissOverlays();
+        scrollToCatalog();
+      },
+      chooseCategory: (next, category) => {
+        setDepartment(next);
+        setFilters({ ...emptyFilters, category });
         dismissOverlays();
         scrollToCatalog();
       },

@@ -173,6 +173,7 @@ export const settingsInputSchema = z.object({
   phone: z.string().trim().max(30).default(""),
   email: z.string().trim().max(200).default(""),
   location: z.string().trim().max(200).default(""),
+  locationUrl: z.string().trim().max(500).default(""),
   hoursDays: z.string().trim().max(80).default("mon,tue,wed,thu,fri,sat"),
   hoursOpen: z.string().trim().regex(/^\d{2}:\d{2}$/).default("09:00"),
   hoursClose: z.string().trim().regex(/^\d{2}:\d{2}$/).default("18:00"),
@@ -188,6 +189,9 @@ export const settingsInputSchema = z.object({
 }).superRefine((value, context) => {
   if (value.socialUrl && !safeWebUrl(value.socialUrl)) {
     context.addIssue({ code: "custom", path: ["socialUrl"], message: "Enter a web address" });
+  }
+  if (value.locationUrl && !safeWebUrl(value.locationUrl)) {
+    context.addIssue({ code: "custom", path: ["locationUrl"], message: "Enter a Google Maps link" });
   }
   if (value.email && !z.string().email().safeParse(value.email).success) {
     context.addIssue({ code: "custom", path: ["email"], message: "Enter a valid email address" });

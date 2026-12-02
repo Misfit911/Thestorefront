@@ -21,6 +21,7 @@ export type StoreSettings = {
   phone: string;
   email: string;
   location: string;
+  locationUrl: string;
   hoursDays: string;
   hoursOpen: string;
   hoursClose: string;
@@ -47,6 +48,16 @@ export type MainCategory = {
   slug: string;
   name: string;
   sort: number;
+  shared?: boolean;
+};
+
+export type SourceShop = {
+  id: string;
+  slug: string;
+  name: string;
+  location: string;
+  locationUrl: string;
+  pickupAddress: string;
 };
 
 export type Hero = {
@@ -86,6 +97,7 @@ export type Product = {
   sizes: ProductSize[];
   stock: ProductStock[];
   images: ProductImage[];
+  sourceShop: SourceShop;
 };
 
 export type StorefrontPayload = {

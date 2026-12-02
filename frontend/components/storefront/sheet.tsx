@@ -22,7 +22,7 @@ export function Sheet({
   zIndex = 30,
 }: {
   children: React.ReactNode;
-  variant: "full" | "third" | "side";
+  variant: "full" | "half" | "third" | "side";
   onBack: () => void;
   active: boolean;
   label: string;
@@ -67,7 +67,9 @@ export function Sheet({
         aria-label={label}
         tabIndex={-1}
         className={
-          variant === "third"
+          variant === "half"
+            ? "absolute inset-x-0 bottom-0 h-[50vh] overflow-y-auto rounded-t-2xl bg-white shadow-2xl outline-none"
+            : variant === "third"
             ? "absolute inset-x-0 bottom-0 max-h-full min-h-[34vh] overflow-y-auto rounded-t-2xl bg-white shadow-2xl outline-none"
             : variant === "side"
               ? "absolute inset-y-0 right-0 w-full overflow-y-auto bg-white outline-none md:w-[440px] md:shadow-2xl"

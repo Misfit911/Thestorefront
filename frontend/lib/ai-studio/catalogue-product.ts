@@ -1,0 +1,58 @@
+import { DEMO_DELIVERY_RETURNS } from "@/lib/policy";
+import type { ProductInput } from "@/lib/validators";
+import type { GeneratedProductCopy } from "@/lib/ai-studio/generation";
+
+export function catalogueProductInput(input: {
+  id: string;
+  copy: GeneratedProductCopy;
+  sellingPriceCents: number;
+  colours: { name: string; hex: string }[];
+  sizes: { label: string }[];
+  stock: { colourName: string; sizeLabel: string; quantity: number; hidden: boolean }[];
+  images: { key: string; colourName: string }[];
+  departments: { department: string; category: string }[];
+}): ProductInput {
+  return {
+    id: input.id,
+    name: input.copy.name,
+    subtitle: input.copy.subtitle,
+    description: input.copy.description,
+    deliveryReturns: DEMO_DELIVERY_RETURNS,
+    priceKes: input.sellingPriceCents / 100,
+    compareAtKes: null,
+    membersOnly: false,
+    badge: null,
+    gender: input.copy.gender,
+    kids: input.copy.kids,
+    active: false,
+    departments: input.departments,
+    colors: input.colours.map((colour) => ({ name: colour.name, hex: colour.hex })),
+    sizes: input.sizes.map((size) => ({ label: size.label })),
+    stock: input.stock.map((row) => ({
+      colorName: row.colourName,
+      sizeLabel: row.sizeLabel,
+      quantity: row.quantity,
+      hidden: row.hidden,
+    })),
+    images: input.images.map((image) => ({
+      image: image.key,
+      alt: input.copy.name,
+      colorName: image.colourName,
+    })),
+  };
+}
+
+export function checkedDepartments(
+  chosen: { department: string; category: string }[],
+  catalogue: { slug: string; categories: string[] }[],
+) {
+  if (chosen.length === 0) throw new Error("Choose a department");
+  const assigned = new Map<string, { department: string; category: string }>();
+  for (const entry of chosen) {
+    const department = catalogue.find((item) => item.slug === entry.department);
+    if (!department) throw new Error("Assign the product to a main category this store has");
+    if (!department.categories.includes(entry.category)) throw new Error("Choose a category this store already has");
+    assigned.set(department.slug, { department: department.slug, category: entry.category });
+  }
+  return [...assigned.values()];
+}

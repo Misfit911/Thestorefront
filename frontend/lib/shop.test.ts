@@ -179,6 +179,54 @@ test("a store has at most 5 main categories and a colour has at most 7 photos", 
   assert.equal(productInputSchema.safeParse(twoColours).success, true);
 });
 
+test("product share text keeps the price and location visible", async () => {
+  const { productShareCopy } = await import("./product-meta");
+  const copy = productShareCopy(
+    {
+      name: "A very long thrift coat with a name that would overflow a preview",
+      subtitle: "Wool coat with a belt and a deep hem that needs a short summary for the link.",
+      description: "Full description that should not lead the preview.",
+      priceCents: 150000,
+      compareAtPriceCents: null,
+      membersOnly: false,
+      sourceShop: {
+        id: "store_1",
+        slug: "west",
+        name: "West Shop",
+        location: "Westlands, Nairobi",
+        locationUrl: "",
+        pickupAddress: "Pickup counter",
+      },
+    },
+    { companyName: "Customs Kenya", location: "Nairobi", pickupAddress: "Nairobi" },
+  );
+  assert.ok(copy.title.length <= 65);
+  assert.match(copy.title, /KES1,500 • Westlands, Nairobi$/);
+  assert.match(copy.description, /^📍 Location: Westlands, Nairobi \| Price: KES1,500 /);
+  assert.ok(copy.description.length <= 160);
+  const pickup = productShareCopy(
+    {
+      name: "P-6000",
+      subtitle: "Women's Lifestyle Shoes",
+      description: "",
+      priceCents: 1000000,
+      compareAtPriceCents: null,
+      membersOnly: false,
+      sourceShop: {
+        id: "store_nike",
+        slug: "nike",
+        name: "Nike Nairobi Store",
+        location: "",
+        locationUrl: "",
+        pickupAddress: "Nike Store, Sarit Center",
+      },
+    },
+    { companyName: "Customs Kenya", location: "Nairobi, Kenya", pickupAddress: "Collect from the shop" },
+  );
+  assert.match(pickup.title, /Nike Store, Sarit Center$/);
+  assert.match(pickup.description, /^📍 Location: Nike Store, Sarit Center \| Price: KES10,000 /);
+});
+
 test("help answers use the live delivery fee, pickup, and refund window", async () => {
   const { helpGuide } = await import("./help");
   const guide = helpGuide({
@@ -196,6 +244,7 @@ test("help answers use the live delivery fee, pickup, and refund window", async 
     phone: "",
     email: "",
     location: "",
+    locationUrl: "",
     hoursDays: "mon,tue,wed,thu,fri,sat",
     hoursOpen: "09:00",
     hoursClose: "18:00",

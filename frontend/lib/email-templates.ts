@@ -308,3 +308,44 @@ export function placedOrderNotificationEmail(input: {
   );
   return { subject, html, text };
 }
+
+export function enquiryEmail(input: { productName: string; productUrl: string; storeName: string; message: string }) {
+  const subject = `Enquiry · ${input.productName}`;
+  const text = [`Shop: ${input.storeName}`, `Product: ${input.productName}`, input.productUrl, "", input.message].join("\n");
+  const html = wrapEmail(
+    subject,
+    [
+      heading("Product enquiry"),
+      paragraph(`<strong>${escapeHtml(input.productName)}</strong><br />${escapeHtml(input.storeName)}`),
+      paragraph(`<a href="${escapeHtml(input.productUrl)}">${escapeHtml(input.productUrl)}</a>`),
+      paragraph(escapeHtml(input.message).replaceAll("\n", "<br />")),
+    ].join(""),
+  );
+  return { subject, html, text };
+}
+
+export function staffAccessEmail(input: { fullName: string; link: string }) {
+  const subject = "Set your studio password";
+  const first = input.fullName.trim().split(/\s+/)[0] || "there";
+  const text = [
+    `Hi ${first},`,
+    "",
+    "An owner created a studio account for this email. Set a password to sign in.",
+    "A Google account does not create access on its own.",
+    "",
+    input.link,
+    "",
+    "This link expires in one hour.",
+  ].join("\n");
+  const html = wrapEmail(
+    subject,
+    [
+      heading("Set your studio password"),
+      paragraph(`Hi ${escapeHtml(first)},`),
+      paragraph("An owner created a studio account for this email. Set a password to sign in. A Google account does not create access on its own."),
+      button(input.link, "Set password"),
+      paragraph("This link expires in one hour."),
+    ].join(""),
+  );
+  return { subject, html, text };
+}

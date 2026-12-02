@@ -28,20 +28,21 @@ import {
 } from "@/app/admin/actions";
 import { OrdersPanel } from "@/app/admin/orders-panel";
 import { Accordion, ApplicationsPanel, DashboardPanel, FooterEditor, OnboardingPanel, SeenDot, StudioPush } from "@/components/admin/studio-extra";
+import { AiStudioPanel } from "@/components/admin/ai-studio-panel";
 import { uploadImageFile } from "@/components/image-field";
 import type { StockAlert } from "@/lib/types";
 import { ImageField } from "@/components/image-field";
 import { MediaImage } from "@/components/media-image";
 import type { ManagedStore } from "@/lib/db/queries";
 import { DEMO_DELIVERY_RETURNS } from "@/lib/policy";
-import { MAX_DEPARTMENTS, MAX_PRODUCT_IMAGES } from "@/lib/stores";
+import { CUSTOMS_SLUG, MAX_DEPARTMENTS, MAX_PRODUCT_IMAGES } from "@/lib/stores";
 import { stockCombinations } from "@/lib/stock";
-import { departmentLabel, type Department, type Gender, type Hero, type Product, type StorefrontPayload } from "@/lib/types";
+import { departmentLabel, type Department, type Gender, type Hero, type Product, type SourceShop, type StorefrontPayload } from "@/lib/types";
 
 type StudioMode = "platform" | "store";
-type Tab = "platform" | "stores" | "all-orders" | "dashboard" | "store" | "orders" | "catalogue" | "products" | "notifications" | "alerts" | "onboarding";
+type Tab = "platform" | "stores" | "all-orders" | "dashboard" | "store" | "orders" | "catalogue" | "products" | "notifications" | "alerts" | "onboarding" | "ai-studio";
 type TabItem = [Tab, string, number];
-const TAB_IDS: Tab[] = ["platform", "stores", "all-orders", "dashboard", "store", "orders", "catalogue", "products", "notifications", "alerts", "onboarding"];
+const TAB_IDS: Tab[] = ["platform", "stores", "all-orders", "dashboard", "store", "orders", "catalogue", "products", "notifications", "alerts", "onboarding", "ai-studio"];
 
 function isTab(value: string): value is Tab {
   return (TAB_IDS as string[]).includes(value);
@@ -59,12 +60,12 @@ function rememberTab(id: Tab) {
 
 function allowedTabs(mode: StudioMode, hasData: boolean): Tab[] {
   if (mode === "platform") {
-    const base: Tab[] = ["notifications", "platform", "stores", "all-orders", "onboarding"];
+    const base: Tab[] = ["notifications", "platform", "stores", "all-orders", "onboarding", "ai-studio"];
     if (!hasData) return base;
     return [...base, "dashboard", "orders", "catalogue", "products", "store", "alerts"];
   }
-  if (!hasData) return ["onboarding", "store"];
-  return ["onboarding", "dashboard", "orders", "catalogue", "products", "store", "notifications"];
+  if (!hasData) return ["onboarding", "store", "ai-studio"];
+  return ["onboarding", "dashboard", "orders", "catalogue", "products", "store", "notifications", "ai-studio"];
 }
 
 export function Studio({
@@ -136,15 +137,20 @@ export function Studio({
         ["products", "Products", alerts.length],
         ["store", "Settings", 0],
         ["notifications", "Alerts", alerts.length],
+        ["ai-studio", "AI Product Studio", 0],
       ]
-    : [["onboarding", "Onboarding", 0]];
+    : [
+        ["onboarding", "Onboarding", 0],
+        ["ai-studio", "AI Product Studio", 0],
+      ];
   const alertTab: TabItem = ["alerts", "Alerts", alerts.length];
   const platformMenu: TabItem[] = [
     ["notifications", "Applications", applications.length],
     ["platform", "Platform", 0],
     ["stores", "Stores", 0],
     ["all-orders", "Orders", orderCount],
-    ...(data ? [...storeTabs.filter(([id]) => id !== "notifications"), alertTab] : [["onboarding", "Onboarding", 0] satisfies TabItem]),
+    ["ai-studio", "AI Product Studio", 0],
+    ...(data ? [...storeTabs.filter(([id]) => id !== "notifications" && id !== "ai-studio"), alertTab] : [["onboarding", "Onboarding", 0] satisfies TabItem]),
   ];
   const menuTabs = mode === "platform" ? platformMenu : storeTabs;
   function openTab(id: Tab) {
@@ -246,6 +252,13 @@ export function Studio({
             </div>
           ) : null}
           {data && tab === "products" ? <Products data={data} alerts={alerts} /> : null}
+          {tab === "ai-studio" ? (
+            <AiStudioPanel
+              mode={mode}
+              storeId={data?.storeId ?? null}
+              stores={mode === "platform" ? stores.filter((store) => store.slug !== CUSTOMS_SLUG).map((store) => ({ id: store.id, name: store.companyName })) : data && data.settings.slug !== CUSTOMS_SLUG ? [{ id: data.storeId, name: data.settings.companyName }] : []}
+            />
+          ) : null}
           {tab === "onboarding" ? <OnboardingPanel /> : null}
           <footer className="mt-10 border-t border-line pt-4 text-sm text-muted">
             Need any assistance? Contact us at our{" "}
@@ -290,6 +303,7 @@ function AnnouncementForm({ data }: { data: StorefrontPayload }) {
           phone: data.settings.phone,
           email: data.settings.email,
           location: data.settings.location,
+          locationUrl: data.settings.locationUrl,
           hoursDays: data.settings.hoursDays,
           hoursOpen: data.settings.hoursOpen,
           hoursClose: data.settings.hoursClose,
@@ -459,6 +473,7 @@ function StoreForm({ data, allowPassword }: { data: StorefrontPayload; allowPass
     phone: data.settings.phone,
     email: data.settings.email,
     location: data.settings.location,
+    locationUrl: data.settings.locationUrl,
     hoursDays: data.settings.hoursDays,
     hoursOpen: data.settings.hoursOpen,
     hoursClose: data.settings.hoursClose,
@@ -496,6 +511,7 @@ function StoreForm({ data, allowPassword }: { data: StorefrontPayload; allowPass
           <label className="block text-sm">Phone<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label>
           <label className="block text-sm">Email<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label>
           <label className="block text-sm">Location<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={2} value={form.location} onChange={(event) => setForm({ ...form, location: event.target.value })} /></label>
+          <label className="block text-sm">Google Maps link<span className="mt-1 block text-xs font-normal text-muted">The location on a product opens this link.</span><input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.locationUrl} onChange={(event) => setForm({ ...form, locationUrl: event.target.value })} placeholder="https://maps.google.com/..." /></label>
           <label className="block text-sm">Working days<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.hoursDays} onChange={(event) => setForm({ ...form, hoursDays: event.target.value })} placeholder="mon,tue,wed,thu,fri,sat" /></label>
           <div className="grid grid-cols-2 gap-3">
             <label className="block text-sm">Opens<input type="time" className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.hoursOpen} onChange={(event) => setForm({ ...form, hoursOpen: event.target.value })} /></label>
@@ -765,14 +781,16 @@ function moveIds(ids: string[], index: number, direction: -1 | 1) {
 
 function Categories({ data }: { data: StorefrontPayload }) {
   const router = useRouter();
-  const [department, setDepartment] = useState<Department>(data.departments[0]?.slug ?? "");
+  const [department, setDepartment] = useState<Department>(data.departments.find((entry) => !entry.shared)?.slug ?? "");
   const [name, setName] = useState("");
   const [mainName, setMainName] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const atCap = data.departments.length >= MAX_DEPARTMENTS;
-  const departmentIds = data.departments.map((entry) => entry.id);
+  const customs = data.settings.slug === CUSTOMS_SLUG;
+  const ownDepartments = data.departments.filter((entry) => !entry.shared);
+  const atCap = !customs && ownDepartments.length >= MAX_DEPARTMENTS;
+  const departmentIds = ownDepartments.map((entry) => entry.id);
   async function shift(ids: string[] | null, move: (storeId: string, next: string[]) => Promise<unknown>) {
     if (!ids || busyRef.current) return;
     busyRef.current = true;
@@ -784,8 +802,8 @@ function Categories({ data }: { data: StorefrontPayload }) {
   }
   return (
     <div className={`min-w-0 ${busy ? "opacity-70" : ""}`}>
-      <p className="mt-1 text-sm text-muted">{data.departments.length} of {MAX_DEPARTMENTS}. Drag a row up or down to set the order on the shop. Subcategories stay under their main category. The shop only shows a category that has products.</p>
-      {data.departments.map((entry, index) => {
+      <p className="mt-1 text-sm text-muted">{customs ? `${ownDepartments.length} main categories. The desktop header and the phone catalogue row show 5. The rest stay in the menu.` : `${ownDepartments.length} of ${MAX_DEPARTMENTS}. Drag a row up or down to set the order on the shop. Subcategories stay under their main category. The shop only shows a category that has products.`}</p>
+      {ownDepartments.map((entry, index) => {
         const subs = data.categories.filter((category) => category.department === entry.slug).sort((left, right) => left.sort - right.sort);
         const subIds = subs.map((category) => category.id);
         return (
@@ -826,6 +844,16 @@ function Categories({ data }: { data: StorefrontPayload }) {
         </div>
         );
       })}
+      {data.departments.some((entry) => entry.shared) ? (
+        <div className="mt-6">
+          <h3 className="text-sm font-medium">Departments from other shops</h3>
+          <ul className="mt-2 space-y-1 text-sm text-muted">
+            {data.departments.filter((entry) => entry.shared).map((entry) => (
+              <li key={entry.id}>{entry.name}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <div className="mt-4 flex gap-2">
         <input className="min-w-0 flex-1 rounded-lg border border-line px-3 py-2" value={mainName} onChange={(event) => setMainName(event.target.value)} placeholder="Main category name" disabled={atCap} />
         <button
@@ -845,7 +873,7 @@ function Categories({ data }: { data: StorefrontPayload }) {
       <h2 className="mt-8 text-lg font-medium">Subcategories</h2>
       <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
         <select className="rounded-lg border border-line px-3 py-2" value={department} onChange={(event) => setDepartment(event.target.value)}>
-          {data.departments.map((entry) => (
+          {ownDepartments.map((entry) => (
             <option key={entry.id} value={entry.slug}>{entry.name}</option>
           ))}
         </select>
@@ -892,6 +920,7 @@ function blankProduct(data: StorefrontPayload): ProductDraft {
     sizes: [{ label: "M" }],
     stock: [{ colorName: "Black", sizeLabel: "M", quantity: 4 }],
     images: [{ image: "", alt: "", colorName: "Black" }],
+    sourceShop: null,
   };
 }
 
@@ -913,6 +942,7 @@ type ProductDraft = {
   sizes: { label: string }[];
   stock: { colorName: string; sizeLabel: string; quantity: number }[];
   images: { image: string; alt: string; colorName: string }[];
+  sourceShop: SourceShop | null;
 };
 
 function fromProduct(product: Product): ProductDraft {
@@ -938,6 +968,7 @@ function fromProduct(product: Product): ProductDraft {
       alt: image.alt,
       colorName: product.colors.find((color) => color.id === image.colorId)?.name ?? "",
     })),
+    sourceShop: product.sourceShop,
   };
 }
 
@@ -954,9 +985,11 @@ function Products({ data, alerts }: { data: StorefrontPayload; alerts: StockAler
     <div className="min-w-0 overflow-hidden rounded-2xl bg-white p-4 sm:p-5">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-medium">Products</h2>
-        <button type="button" className="rounded-full bg-ink px-4 py-2 text-sm text-white" onClick={() => setEditing(blankProduct(data))}>
-          New product
-        </button>
+        {data.settings.slug === CUSTOMS_SLUG ? null : (
+          <button type="button" className="rounded-full bg-ink px-4 py-2 text-sm text-white" onClick={() => setEditing(blankProduct(data))}>
+            New product
+          </button>
+        )}
       </div>
       <label className="mt-4 block text-sm">
         Search products
@@ -994,6 +1027,9 @@ function Products({ data, alerts }: { data: StorefrontPayload; alerts: StockAler
                   Visible on the storefront
                 </label>
                 <p className="text-muted">{product.membersOnly ? "Members only · " : ""}KES {product.priceCents / 100}</p>
+                {data.settings.slug === CUSTOMS_SLUG ? (
+                  <p className="text-muted">Shop: {product.sourceShop.name}{product.sourceShop.location ? ` · ${product.sourceShop.location}` : ""}</p>
+                ) : null}
               </div>
               <div className="flex shrink-0 gap-3">
                 <button type="button" className="underline" onClick={() => setEditing(fromProduct(product))}>Edit</button>
@@ -1095,6 +1131,11 @@ function ProductForm({ data, initial, alerts, onDone }: { data: StorefrontPayloa
     >
       <button type="button" className="text-sm underline" onClick={onDone}>Back to products</button>
       <h2 className="text-lg font-medium">{form.id ? "Edit product" : "New product"}</h2>
+      {form.sourceShop ? (
+        <label className="block text-sm">Shop
+          <input readOnly className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2" value={`${form.sourceShop.name}${form.sourceShop.location ? ` · ${form.sourceShop.location}` : ""}`} />
+        </label>
+      ) : null}
       <label className="block text-sm">Name<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.name} onChange={(event) => {
         const name = event.target.value;
         const previous = form.name;

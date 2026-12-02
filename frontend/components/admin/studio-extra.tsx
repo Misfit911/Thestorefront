@@ -6,6 +6,7 @@ import { createStoreFromApplicationAction, saveFooterAction, saveHelpAction } fr
 import type { FooterItem, HelpItem, StockAlert, StorefrontPayload } from "@/lib/types";
 import { formatKes } from "@/lib/money";
 import { planOffer } from "@/lib/plans";
+import { CUSTOMS_SLUG } from "@/lib/stores";
 
 export function Accordion({ title, children, inset = false }: { title: string; children: React.ReactNode; inset?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -286,7 +287,7 @@ export function FooterEditor({ data, embedded = false }: { data: StorefrontPaylo
             <button type="button" className="text-left text-sm underline" onClick={() => setHelp(help.filter((_, itemIndex) => itemIndex !== index))}>Remove</button>
           </div>
         ))}
-        <button type="button" className="text-sm underline" onClick={() => setHelp([...help, { id: crypto.randomUUID(), question: "", answer: "", sort: help.length }])}>Add question</button>
+        <button type="button" className="text-sm underline disabled:opacity-40" disabled={data.settings.slug === CUSTOMS_SLUG && help.length >= 6} onClick={() => setHelp([...help, { id: crypto.randomUUID(), question: "", answer: "", sort: help.length }])}>Add question</button>
         <button className="rounded-full bg-ink px-4 py-2 text-sm text-white" type="submit">Save help</button>
       </form>
       </Accordion>

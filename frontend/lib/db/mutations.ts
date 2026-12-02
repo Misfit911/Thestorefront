@@ -20,7 +20,8 @@ import {
   subscribers,
 } from "@/lib/db/schema";
 import { planOffer, productCap, trialEndFrom } from "@/lib/plans";
-import { hasDepartmentRoom, isValidStoreSlug, slugifyName } from "@/lib/stores";
+import { ensureCustomsStore } from "@/lib/db/customs-store";
+import { CUSTOMS_SLUG, hasDepartmentRoom, isValidStoreSlug, slugifyName } from "@/lib/stores";
 import { deleteThemeFile, renameThemeFile, writeThemeFile } from "@/lib/theme-file";
 import type { ProductInput } from "@/lib/validators";
 
@@ -193,6 +194,7 @@ export async function saveSettings(
     phone: string;
     email: string;
     location: string;
+    locationUrl: string;
     hoursDays: string;
     hoursOpen: string;
     hoursClose: string;
@@ -222,6 +224,7 @@ export async function saveSettings(
       phone: input.phone,
       email: input.email,
       location: input.location,
+      locationUrl: input.locationUrl,
       hoursDays: input.hoursDays,
       hoursOpen: input.hoursOpen,
       hoursClose: input.hoursClose,
@@ -241,8 +244,9 @@ export async function saveSettings(
 }
 
 export async function addDepartment(storeId: string, name: string) {
+  const [store] = await db.select({ slug: stores.slug }).from(stores).where(eq(stores.id, storeId)).limit(1);
   const rows = await db.select().from(departments).where(eq(departments.storeId, storeId));
-  if (!hasDepartmentRoom(rows.length)) throw new StoreEditError("A store can have at most 5 main categories");
+  if (store?.slug !== CUSTOMS_SLUG && !hasDepartmentRoom(rows.length)) throw new StoreEditError("A store can have at most 5 main categories");
   const base = slugifyName(name);
   if (!base) throw new StoreEditError("Use a category name with letters or numbers");
   let slug = base;
@@ -410,23 +414,23 @@ async function assertProductRoom(storeId: string, productId: string) {
   }
 }
 
+async function editorOwns(storeId: string, productStoreId: string) {
+  if (storeId === productStoreId) return true;
+  const [store] = await db.select({ slug: stores.slug }).from(stores).where(eq(stores.id, storeId)).limit(1);
+  return store?.slug === CUSTOMS_SLUG;
+}
+
 export async function setProductActive(storeId: string, id: string, active: boolean) {
-  if (active) await assertProductRoom(storeId, id);
-  const updated = await db
-    .update(products)
-    .set({ active })
-    .where(and(eq(products.id, id), eq(products.storeId, storeId)))
-    .returning({ id: products.id });
+  const [product] = await db.select().from(products).where(eq(products.id, id)).limit(1);
+  if (!product || !(await editorOwns(storeId, product.storeId))) return false;
+  if (active) await assertProductRoom(product.storeId, id);
+  const updated = await db.update(products).set({ active }).where(eq(products.id, id)).returning({ id: products.id });
   return updated.length > 0;
 }
 
 export async function deleteProduct(storeId: string, id: string) {
-  const [existing] = await db
-    .select({ id: products.id })
-    .from(products)
-    .where(and(eq(products.id, id), eq(products.storeId, storeId)))
-    .limit(1);
-  if (!existing) return;
+  const [existing] = await db.select().from(products).where(eq(products.id, id)).limit(1);
+  if (!existing || !(await editorOwns(storeId, existing.storeId))) return;
   await db.transaction(async (tx) => {
     await tx.delete(productImages).where(eq(productImages.productId, id));
     await tx.delete(productSizes).where(eq(productSizes.productId, id));
@@ -438,13 +442,19 @@ export async function deleteProduct(storeId: string, id: string) {
 }
 
 export async function upsertProduct(storeId: string, input: ProductInput) {
+  const id = input.id ?? crypto.randomUUID();
+  const [existing] = await db.select().from(products).where(eq(products.id, id)).limit(1);
+  const [editor] = await db.select({ slug: stores.slug }).from(stores).where(eq(stores.id, storeId)).limit(1);
+  const customs = editor?.slug === CUSTOMS_SLUG;
+  if (existing && existing.storeId !== storeId && !customs) throw new StoreEditError("Product was not found");
+  if (!existing && customs) throw new StoreEditError("Add this product from the shop that sells it");
+  const ownerId = existing?.storeId ?? storeId;
   for (const entry of input.departments) {
-    if (!(await storeDepartment(storeId, entry.department))) {
+    if (!(await storeDepartment(ownerId, entry.department))) {
       throw new StoreEditError("Assign the product to a main category this store has");
     }
   }
-  const id = input.id ?? crypto.randomUUID();
-  if (input.active) await assertProductRoom(storeId, id);
+  if (input.active) await assertProductRoom(ownerId, id);
   await db.transaction(async (tx) => {
     const values = {
       name: input.name,
@@ -459,9 +469,8 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
       kids: input.kids,
       active: input.active,
     };
-    const [existing] = await tx.select().from(products).where(eq(products.id, id));
-    if (existing && existing.storeId !== storeId) throw new StoreEditError("Product was not found");
-    if (existing) {
+    const [row] = await tx.select().from(products).where(eq(products.id, id));
+    if (row) {
       await tx.delete(productImages).where(eq(productImages.productId, id));
       await tx.delete(productSizes).where(eq(productSizes.productId, id));
       await tx.delete(productInventory).where(eq(productInventory.productId, id));
@@ -469,7 +478,7 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
       await tx.delete(productColors).where(eq(productColors.productId, id));
       await tx.update(products).set(values).where(eq(products.id, id));
     } else {
-      await tx.insert(products).values({ id, storeId, ...values });
+      await tx.insert(products).values({ id, storeId: ownerId, ...values });
     }
 
     const colorIds = new Map<string, string>();
@@ -542,4 +551,6 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
       })),
     );
   });
+  await ensureCustomsStore();
+  return { storeId: ownerId };
 }

@@ -10,6 +10,7 @@ import { unitPriceCents } from "@/lib/pricing";
 import { sortSizes } from "@/lib/sizes";
 import { selectionQuantity, variantQuantity } from "@/lib/stock";
 import { shopDepartments } from "@/lib/catalog";
+import { placeOf } from "@/lib/place";
 import { departmentLabel, type OrderReceipt, type Product } from "@/lib/types";
 import { MediaImage } from "@/components/media-image";
 import { CheckoutSheet } from "@/components/storefront/checkout";
@@ -47,8 +48,9 @@ export function Overlays() {
   );
 }
 
-function variantFor(overlay: Overlay): "full" | "third" | "side" {
+function variantFor(overlay: Overlay): "full" | "half" | "third" | "side" {
   if (overlay.type === "menu") return "side";
+  if (overlay.type === "enquire") return "half";
   if (overlay.type === "added" || (overlay.type === "filter" && overlay.chip)) return "third";
   return "full";
 }
@@ -59,6 +61,10 @@ function labelFor(overlay: Overlay) {
       return "Menu";
     case "product":
       return "Product";
+    case "enquire":
+      return "Enquire";
+    case "legal":
+      return overlay.title;
     case "added":
       return "Added to bag";
     case "bag":
@@ -86,6 +92,10 @@ function OverlayBody({ overlay }: { overlay: Overlay }) {
       return <MenuSheet />;
     case "product":
       return <ProductSheet productId={overlay.productId} />;
+    case "enquire":
+      return <EnquireSheet productId={overlay.productId} />;
+    case "legal":
+      return <LegalSheet title={overlay.title} body={overlay.body} />;
     case "added":
       return <AddedSheet productId={overlay.productId} size={overlay.size} color={overlay.color} />;
     case "bag":
@@ -107,8 +117,21 @@ function OverlayBody({ overlay }: { overlay: Overlay }) {
   }
 }
 
+function categoriesFor(data: ReturnType<typeof useStore>["data"], department: string) {
+  return data.categories
+    .filter(
+      (category) =>
+        category.department === department &&
+        data.products.some((product) =>
+          product.departments.some((entry) => entry.department === department && entry.category === category.name),
+        ),
+    )
+    .sort((left, right) => left.sort - right.sort);
+}
+
 function MenuSheet() {
-  const { data, chooseDepartment, push, back, toggleBag, navDepartments } = useStore();
+  const { data, chooseDepartment, chooseCategory, push, back, toggleBag, navDepartments } = useStore();
+  const [openDepartment, setOpenDepartment] = useState<string | null>(null);
   const drawerDepartments = shopDepartments(data)
     .map((department) => department.slug)
     .filter((department) => !navDepartments.includes(department));
@@ -119,12 +142,42 @@ function MenuSheet() {
       </div>
       {drawerDepartments.length > 0 ? (
         <nav className="mt-8 space-y-5">
-          {drawerDepartments.map((department) => (
-            <button key={department} type="button" onClick={() => chooseDepartment(department)} className="flex w-full items-center justify-between text-2xl">
-              {departmentLabel(department, data.departments)}
-              <IconChevron className="-rotate-90" />
-            </button>
-          ))}
+          {drawerDepartments.map((department) => {
+            const categories = categoriesFor(data, department);
+            const open = openDepartment === department;
+            return (
+              <div key={department}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (categories.length === 0) {
+                      chooseDepartment(department);
+                      return;
+                    }
+                    setOpenDepartment(open ? null : department);
+                  }}
+                  className="flex w-full items-center justify-between text-2xl"
+                >
+                  {departmentLabel(department, data.departments)}
+                  <IconChevron className={open ? "rotate-180" : "-rotate-90"} />
+                </button>
+                {open ? (
+                  <div className="mt-3 space-y-3 pl-1">
+                    {categories.map((category) => (
+                      <button
+                        key={category.id}
+                        type="button"
+                        className="block text-left text-base text-muted"
+                        onClick={() => chooseCategory(department, category.name)}
+                      >
+                        {category.name}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
         </nav>
       ) : null}
       <div className={`${drawerDepartments.length > 0 ? "mt-10 border-t border-line pt-6" : "mt-8"} space-y-4 text-base`}>
@@ -133,6 +186,104 @@ function MenuSheet() {
         <button type="button" className="block" onClick={() => push({ type: "help" })}>Help</button>
         <button type="button" className="block" onClick={() => push({ type: "favourites" })}>Favourites</button>
         <CopyrightLine settings={data.settings} className="pt-4 text-sm text-muted" />
+      </div>
+    </div>
+  );
+}
+
+function LocationAccordion({ product }: { product: Product }) {
+  const { data } = useStore();
+  const { location, href } = placeOf(product.sourceShop, data.settings);
+  if (!location) return null;
+  return (
+    <details className="group mx-5 mt-4 border-t border-line">
+      <summary className="flex cursor-pointer list-none items-center justify-between py-4 font-medium">
+        Location
+        <IconChevron className="transition group-open:rotate-180" />
+      </summary>
+      <p className="pb-4 text-sm leading-6">
+        {href ? (
+          <a href={href} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline underline-offset-4">
+            {location}
+          </a>
+        ) : (
+          location
+        )}
+      </p>
+    </details>
+  );
+}
+
+function EnquireSheet({ productId }: { productId: string }) {
+  const { data, back } = useStore();
+  const product = data.products.find((item) => item.id === productId);
+  const [message, setMessage] = useState("");
+  const [status, setStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [error, setError] = useState("");
+
+  async function submit() {
+    if (message.trim().length < 2 || status === "sending") return;
+    setStatus("sending");
+    setError("");
+    try {
+      const response = await fetch("/api/enquire", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ storeSlug: data.settings.slug, productId, message }),
+      });
+      const json = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        setStatus("error");
+        setError(json?.error || "The enquiry could not be sent.");
+        return;
+      }
+      setStatus("sent");
+    } catch {
+      setStatus("error");
+      setError("The enquiry could not be sent.");
+    }
+  }
+
+  return (
+    <div className="flex h-full flex-col px-5 py-5">
+      <BackLink onClick={back} />
+      <h2 className="mt-4 text-2xl font-medium">Enquire</h2>
+      {product ? <p className="mt-1 text-sm text-muted">{product.name}</p> : null}
+      {status === "sent" ? (
+        <p className="mt-6 text-sm leading-6">Your message has been sent. The shop will reply by email.</p>
+      ) : (
+        <>
+          <textarea
+            value={message}
+            onChange={(event) => setMessage(event.target.value)}
+            placeholder="Ask about availability, dimensions, or anything else you want to know about this product."
+            className="mt-4 min-h-24 w-full flex-1 resize-y rounded-xl border border-line px-3 py-3 text-sm leading-6 outline-none"
+          />
+          <a href="https://www.sizemarker.com/blog/international-size-conversion-charts" target="_blank" rel="noopener noreferrer" className="mt-3 inline-block text-sm text-blue-600 underline underline-offset-4">
+            Size guide
+          </a>
+          {error ? <p className="mt-2 text-sm text-sale">{error}</p> : null}
+          <button type="button" disabled={status === "sending" || message.trim().length < 2} onClick={() => void submit()} className="mt-4 w-full rounded-full bg-ink py-3 text-sm text-white disabled:bg-[#cfcfcf]">
+            {status === "sending" ? "Sending" : "Send enquiry"}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function LegalSheet({ title, body }: { title: string; body: string }) {
+  const { back } = useStore();
+  return (
+    <div className="px-5 py-5">
+      <BackLink onClick={back} />
+      <h2 className="mt-6 text-3xl font-medium">{title}</h2>
+      <div className="mt-6 max-w-2xl space-y-4 text-sm leading-6">
+        {body.split("\n\n").map((paragraph) => (
+          <p key={paragraph.slice(0, 40)} className="whitespace-pre-line">
+            {paragraph}
+          </p>
+        ))}
       </div>
     </div>
   );
@@ -267,9 +418,15 @@ function ProductSheet({ productId }: { productId: string }) {
           ))}
         </div>
       ) : null}
+      <div className="px-5 pt-5">
+        <div className="flex items-center justify-between gap-3">
+          {product.sizes.length > 0 ? <p className="text-base font-medium">Select Size</p> : <span />}
+          <button type="button" className="ml-auto text-base font-medium text-blue-600" onClick={() => store.push({ type: "enquire", productId: product.id })}>
+            Enquire
+          </button>
+        </div>
       {product.sizes.length > 0 ? (
-        <div className="px-5 pt-5">
-          <p className="text-base font-medium">Select Size</p>
+        <div>
           <div className="mt-3 grid grid-cols-2 gap-2">
             {sortSizes(product.sizes).map((entry) => {
               const available = variantQuantity(product.stock, color, entry.label);
@@ -295,6 +452,7 @@ function ProductSheet({ productId }: { productId: string }) {
           {stockError ? <p className="mt-2 text-sm text-sale">{stockError}</p> : null}
         </div>
       ) : null}
+      </div>
       <div className="px-5 pt-4">
         <button type="button" onClick={add} className="w-full rounded-full bg-ink py-3.5 text-white">
           Add to Bag
@@ -308,6 +466,7 @@ function ProductSheet({ productId }: { productId: string }) {
         <h3 className="text-base font-medium">Description</h3>
         <p className="mt-2 whitespace-pre-line">{product.description}</p>
       </div>
+      <LocationAccordion product={product} />
       {/* <details className="group mx-5 mt-4 border-t border-line">
         <summary className="flex cursor-pointer list-none items-center justify-between py-4 font-medium">
           Delivery and returns

@@ -1,0 +1,563 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { AiStudioCreate, AiStudioDrafts } from "@/components/admin/ai-studio-create";
+import { DEFAULT_SYSTEM_PROMPT } from "@/lib/ai-studio/generation";
+
+type Role = "owner" | "administrator" | "content_editor";
+type Staff = { id: string; email: string; fullName: string; role: Role; storeId: string | null };
+type Session = {
+  studio: "platform" | "store";
+  storeId: string | null;
+  needsOwner: boolean;
+  google: boolean;
+  staff: Staff | null;
+};
+type Provider = {
+  id: string;
+  kind: string;
+  label: string;
+  endpoint: string;
+  model: string;
+  enabled: boolean;
+  isDefault: boolean;
+  isFallback: boolean;
+  hasKey: boolean;
+};
+type Limits = {
+  maxColours: number;
+  maxPhotosPerColour: number;
+  maxPhotosPerProduct: number;
+  maxImageBytes: number;
+  maxConcurrentUploads: number;
+  maxMonthlyUploadBytes: number;
+  maxStorageBytes: number;
+  maxGenerationsPerHour: number;
+  maxRegenerationsPerHour: number;
+};
+type Generation = { id: string; status: string; model: string; fallbackUsed: boolean; errorCategory: string; errorMessage?: string; createdAt: string };
+
+const sections = [
+  ["create", "Create Product"],
+  ["drafts", "Draft Products"],
+  ["history", "Generation History"],
+  ["settings", "AI Settings"],
+] as const;
+
+async function send<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init);
+  const json = (await response.json().catch(() => ({}))) as T & { error?: string };
+  if (!response.ok) throw new Error(json.error || "Request failed");
+  return json;
+}
+
+export function AiStudioPanel({
+  mode,
+  storeId,
+  stores,
+}: {
+  mode: "platform" | "store";
+  storeId: string | null;
+  stores: { id: string; name: string }[];
+}) {
+  const [session, setSession] = useState<Session | null>(null);
+  const [section, setSection] = useState<(typeof sections)[number][0]>("create");
+  const [draftId, setDraftId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function load() {
+    const next = await send<Session>("/api/admin/ai-studio/session");
+    setSession(next);
+  }
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const staffError = params.get("staffError");
+    if (staffError === "unknown") setError("That Google account is not a studio user. An owner has to create the email first.");
+    else if (staffError === "denied") setError("This account cannot be used in this studio.");
+    else if (staffError) setError("Google sign-in did not finish. Sign in to Studio and try again.");
+    void load().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Studio could not be opened"));
+  }, []);
+
+  return (
+    <section className="rounded-2xl bg-white p-4 sm:p-5">
+      <h2 className="text-lg font-medium">AI Product Studio</h2>
+      <p className="mt-1 text-sm text-muted">
+        {mode === "platform" ? "Platform" : "Store"}
+      </p>
+      {error ? <p className="mt-3 text-sm text-sale">{error}</p> : null}
+      {notice ? <p className="mt-3 text-sm">{notice}</p> : null}
+      {!session ? <p className="mt-4 text-sm text-muted">Loading…</p> : null}
+      {session && !session.staff && session.needsOwner ? (
+        <BootstrapForm onDone={() => void load().then(() => setNotice("Owner account created"))} onError={setError} />
+      ) : null}
+      {session && !session.staff && !session.needsOwner ? (
+        <LoginForm google={session.google} onDone={() => void load()} onError={setError} />
+      ) : null}
+      {session?.staff ? (
+        <>
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+            <span>{session.staff.fullName} · {session.staff.role.replaceAll("_", " ")}</span>
+            <button
+              type="button"
+              className="underline"
+              onClick={async () => {
+                await send("/api/admin/ai-studio/logout", { method: "POST" });
+                setNotice(null);
+                await load();
+              }}
+            >
+              Sign out of AI Studio
+            </button>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {sections.map(([id, label]) => (
+              <button key={id} type="button" onClick={() => setSection(id)} className={`rounded-full px-4 py-2 text-sm ${section === id ? "bg-ink text-white" : "bg-[#f6f6f6]"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {section === "create" ? (
+            <AiStudioCreate
+              key={draftId ?? "new"}
+              mode={mode}
+              storeId={storeId}
+              stores={stores}
+              initialId={draftId}
+              canSave={session.staff.role === "owner" || session.staff.role === "administrator"}
+              onError={setError}
+            />
+          ) : null}
+          {section === "drafts" ? (
+            <AiStudioDrafts
+              mode={mode}
+              storeId={storeId}
+              stores={stores}
+              onError={setError}
+              onOpen={(id) => {
+                setDraftId(id);
+                setSection("create");
+              }}
+            />
+          ) : null}
+          {section === "history" ? <History storeId={storeId} /> : null}
+          {section === "settings" ? (
+            session.staff.role === "owner" ? (
+              <Settings stores={stores} onError={setError} onNotice={setNotice} />
+            ) : (
+              <p className="mt-4 text-sm text-muted">Only the owner can change providers, prompts, limits, and staff accounts.</p>
+            )
+          ) : null}
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+function BootstrapForm({ onDone, onError }: { onDone: () => void; onError: (message: string) => void }) {
+  const [pending, setPending] = useState(false);
+  return (
+    <form
+      className="mt-4 max-w-md space-y-3"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        setPending(true);
+        const form = new FormData(event.currentTarget);
+        try {
+          await send("/api/admin/ai-studio/bootstrap", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              fullName: form.get("fullName"),
+              email: form.get("email"),
+              password: form.get("password"),
+            }),
+          });
+          onDone();
+        } catch (reason) {
+          onError(reason instanceof Error ? reason.message : "Could not create the owner");
+        } finally {
+          setPending(false);
+        }
+      }}
+    >
+      <p className="text-sm">Create the first owner. This account manages provider keys and the system prompt.</p>
+      <label className="block text-sm">Name<input name="fullName" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
+      <label className="block text-sm">Email<input name="email" type="email" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
+      <label className="block text-sm">Password<input name="password" type="password" required minLength={8} className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
+      <button type="submit" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-sm text-white disabled:opacity-50">{pending ? "Creating…" : "Create owner"}</button>
+    </form>
+  );
+}
+
+function LoginForm({ google, onDone, onError }: { google: boolean; onDone: () => void; onError: (message: string) => void }) {
+  const [pending, setPending] = useState(false);
+  const [resetNote, setResetNote] = useState<string | null>(null);
+  const [googleHref, setGoogleHref] = useState("/api/auth/staff/google?return=%2Fadmin%3Ftab%3Dai-studio");
+  useEffect(() => {
+    const params = window.location.search || "?tab=ai-studio";
+    setGoogleHref(`/api/auth/staff/google?return=${encodeURIComponent(`${window.location.pathname}${params}`)}`);
+  }, []);
+  return (
+    <form
+      className="mt-4 max-w-md space-y-3"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        setPending(true);
+        const form = new FormData(event.currentTarget);
+        try {
+          await send("/api/admin/ai-studio/login", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
+          });
+          onDone();
+        } catch (reason) {
+          onError(reason instanceof Error ? reason.message : "Sign-in failed");
+        } finally {
+          setPending(false);
+        }
+      }}
+    >
+      <label className="block text-sm">Email<input name="email" type="email" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
+      <label className="block text-sm">Password<input name="password" type="password" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
+      <button type="submit" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-sm text-white disabled:opacity-50">{pending ? "Signing in…" : "Sign in"}</button>
+      <button
+        type="button"
+        className="block text-sm underline"
+        onClick={async (event) => {
+          const form = new FormData((event.currentTarget.form as HTMLFormElement));
+          await send("/api/auth/staff/password-reset", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email: form.get("email") || "missing@example.com" }),
+          }).catch(() => undefined);
+          setResetNote("If that email has an account, a password link is on its way.");
+        }}
+      >
+        Email a password link
+      </button>
+      {resetNote ? <p className="text-sm text-muted">{resetNote}</p> : null}
+      {google ? (
+        <a className="inline-block text-sm underline" href={googleHref}>
+          Continue with Google
+        </a>
+      ) : null}
+    </form>
+  );
+}
+
+function History({ storeId }: { storeId: string | null }) {
+  const [rows, setRows] = useState<Generation[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const query = storeId ? `?storeId=${encodeURIComponent(storeId)}` : "";
+    void send<{ generations: Generation[] }>(`/api/admin/ai-studio/generations${query}`)
+      .then((json) => setRows(json.generations))
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "History could not be loaded"));
+  }, [storeId]);
+  if (error) return <p className="mt-4 text-sm text-sale">{error}</p>;
+  if (!rows) return <p className="mt-4 text-sm text-muted">Loading history…</p>;
+  if (rows.length === 0) return <p className="mt-4 text-sm text-muted">No generations yet.</p>;
+  return (
+    <ul className="mt-4 divide-y divide-line text-sm">
+      {rows.map((row) => (
+        <li key={row.id} className="py-2">
+          {row.status} · {row.model || "model pending"} · {new Date(row.createdAt).toLocaleString()}
+          {row.fallbackUsed ? " · fallback" : ""}
+          {row.errorMessage ? ` · ${row.errorMessage}` : row.errorCategory ? ` · ${row.errorCategory}` : ""}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Settings({
+  stores,
+  onError,
+  onNotice,
+}: {
+  stores: { id: string; name: string }[];
+  onError: (message: string) => void;
+  onNotice: (message: string) => void;
+}) {
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [prompt, setPrompt] = useState(DEFAULT_SYSTEM_PROMPT);
+  const [limits, setLimits] = useState<Limits | null>(null);
+  const [staff, setStaff] = useState<{ id: string; email: string; fullName: string; role: string; disabled: boolean }[]>([]);
+
+  async function reload() {
+    const [providerJson, promptJson, limitsJson, staffJson] = await Promise.all([
+      send<{ providers: Provider[] }>("/api/admin/ai-studio/providers"),
+      send<{ prompt: { body: string } | null }>("/api/admin/ai-studio/prompts"),
+      send<{ limits: Limits }>("/api/admin/ai-studio/limits"),
+      send<{ staff: { id: string; email: string; fullName: string; role: string; disabled: boolean }[] }>("/api/admin/ai-studio/staff"),
+    ]);
+    setProviders(providerJson.providers);
+    if (promptJson.prompt?.body) setPrompt(promptJson.prompt.body);
+    setLimits(limitsJson.limits);
+    setStaff(staffJson.staff);
+  }
+
+  useEffect(() => {
+    void reload().catch((reason: unknown) => onError(reason instanceof Error ? reason.message : "Settings could not be loaded"));
+  }, [onError]);
+
+  return (
+    <div className="mt-4 space-y-8">
+      <ProviderForm
+        onSaved={async () => {
+          await reload();
+          onNotice("Provider saved");
+        }}
+        onError={onError}
+      />
+      <ul className="space-y-3 text-sm">
+        {providers.map((provider) => (
+          <li key={provider.id} className="rounded-xl border border-line p-3">
+            <p className="font-medium">{provider.label}</p>
+            <p className="text-muted">{provider.kind} · {provider.model}{provider.hasKey ? " · key saved" : " · no key"}{provider.isDefault ? " · default" : ""}{provider.isFallback ? " · fallback" : ""}{provider.enabled ? "" : " · disabled"}</p>
+            <div className="mt-2 flex gap-3">
+              <button
+                type="button"
+                className="underline"
+                onClick={async () => {
+                  try {
+                    const result = await send<{ ok: boolean; error?: string }>("/api/admin/ai-studio/providers/test", {
+                      method: "POST",
+                      headers: { "content-type": "application/json" },
+                      body: JSON.stringify({ providerId: provider.id }),
+                    });
+                    onNotice(result.ok ? `${provider.label} is connected` : result.error || "Connection failed");
+                  } catch (reason) {
+                    onError(reason instanceof Error ? reason.message : "Connection failed");
+                  }
+                }}
+              >
+                Test connection
+              </button>
+              <button
+                type="button"
+                className="underline"
+                onClick={async () => {
+                  await send(`/api/admin/ai-studio/providers/${provider.id}`, { method: "DELETE" });
+                  await reload();
+                }}
+              >
+                Remove
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <form
+        className="space-y-2"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          try {
+            await send("/api/admin/ai-studio/prompts", {
+              method: "PUT",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ body: prompt }),
+            });
+            onNotice("System prompt saved");
+          } catch (reason) {
+            onError(reason instanceof Error ? reason.message : "Prompt could not be saved");
+          }
+        }}
+      >
+        <label className="block text-sm">Permanent system prompt
+          <textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={6} value={prompt} onChange={(event) => setPrompt(event.target.value)} />
+        </label>
+        <button type="button" className="text-sm underline" onClick={() => setPrompt(DEFAULT_SYSTEM_PROMPT)}>Use the suggested prompt</button>
+        <button type="submit" className="ml-3 rounded-full bg-ink px-4 py-2 text-sm text-white">Save prompt</button>
+      </form>
+      {limits ? (
+        <form
+          className="grid gap-2 sm:grid-cols-2"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            try {
+              await send("/api/admin/ai-studio/limits", {
+                method: "PUT",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(limits),
+              });
+              onNotice("Limits saved");
+            } catch (reason) {
+              onError(reason instanceof Error ? reason.message : "Limits could not be saved");
+            }
+          }}
+        >
+          {(
+            [
+              ["maxColours", "Colours per product"],
+              ["maxPhotosPerColour", "Photographs per colour"],
+              ["maxPhotosPerProduct", "Photographs per product"],
+              ["maxImageBytes", "Maximum original bytes"],
+              ["maxConcurrentUploads", "Concurrent uploads"],
+              ["maxMonthlyUploadBytes", "Monthly original bytes"],
+              ["maxStorageBytes", "Managed storage bytes"],
+              ["maxGenerationsPerHour", "Generations per hour"],
+              ["maxRegenerationsPerHour", "Regenerations per hour"],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key} className="block text-sm">{label}
+              <input
+                type="number"
+                className="mt-1 w-full rounded-lg border border-line px-3 py-2"
+                value={limits[key]}
+                onChange={(event) => setLimits({ ...limits, [key]: Number(event.target.value) })}
+              />
+            </label>
+          ))}
+          <button type="submit" className="rounded-full bg-ink px-4 py-2 text-sm text-white sm:col-span-2">Save limits</button>
+        </form>
+      ) : null}
+      <StaffInvite stores={stores} staff={staff} onChanged={reload} onError={onError} onNotice={onNotice} />
+    </div>
+  );
+}
+
+function ProviderForm({ onSaved, onError }: { onSaved: () => Promise<void>; onError: (message: string) => void }) {
+  const [pending, setPending] = useState(false);
+  return (
+    <form
+      className="grid gap-2 sm:grid-cols-2"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const formElement = event.currentTarget;
+        setPending(true);
+        const form = new FormData(formElement);
+        try {
+          await send("/api/admin/ai-studio/providers", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              kind: form.get("kind"),
+              label: form.get("label"),
+              endpoint: form.get("endpoint") || "",
+              model: form.get("model"),
+              apiKey: form.get("apiKey"),
+              enabled: form.get("enabled") === "on",
+              isDefault: form.get("isDefault") === "on",
+              isFallback: form.get("isFallback") === "on",
+            }),
+          });
+          formElement.reset();
+          await onSaved();
+        } catch (reason) {
+          onError(reason instanceof Error ? reason.message : "Provider could not be saved");
+        } finally {
+          setPending(false);
+        }
+      }}
+    >
+      <label className="block text-sm">Label<input name="label" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
+      <label className="block text-sm">Provider
+        <select name="kind" className="mt-1 w-full rounded-lg border border-line px-3 py-2">
+          <option value="gemini">Gemini</option>
+          <option value="openai">OpenAI</option>
+          <option value="openai_compatible">OpenAI-compatible</option>
+        </select>
+      </label>
+      <label className="block text-sm">Model<input name="model" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" placeholder="Configured per provider" /></label>
+      <label className="block text-sm">Endpoint<input name="endpoint" className="mt-1 w-full rounded-lg border border-line px-3 py-2" placeholder="Leave empty for Gemini and OpenAI" /></label>
+      <label className="block text-sm sm:col-span-2">API key<input name="apiKey" type="password" required minLength={8} autoComplete="off" className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
+      <label className="flex items-center gap-2 text-sm"><input name="enabled" type="checkbox" defaultChecked /> Enabled</label>
+      <label className="flex items-center gap-2 text-sm"><input name="isDefault" type="checkbox" defaultChecked /> Default</label>
+      <label className="flex items-center gap-2 text-sm"><input name="isFallback" type="checkbox" /> Fallback</label>
+      <button type="submit" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-sm text-white disabled:opacity-50">{pending ? "Saving…" : "Add provider"}</button>
+    </form>
+  );
+}
+
+function StaffInvite({
+  stores,
+  staff,
+  onChanged,
+  onError,
+  onNotice,
+}: {
+  stores: { id: string; name: string }[];
+  staff: { id: string; email: string; fullName: string; role: string; disabled: boolean }[];
+  onChanged: () => Promise<void>;
+  onError: (message: string) => void;
+  onNotice: (message: string) => void;
+}) {
+  return (
+    <div>
+      <h3 className="text-sm font-medium">Staff</h3>
+      <ul className="mt-2 divide-y divide-line text-sm">
+        {staff.map((person) => (
+          <li key={person.id} className="flex items-center justify-between gap-3 py-2">
+            <span>{person.fullName} · {person.email} · {person.role}{person.disabled ? " · disabled" : ""}</span>
+            <button
+              type="button"
+              className="underline"
+              onClick={async () => {
+                try {
+                  await send("/api/admin/ai-studio/staff", {
+                    method: "PATCH",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ id: person.id, disabled: !person.disabled }),
+                  });
+                  await onChanged();
+                } catch (reason) {
+                  onError(reason instanceof Error ? reason.message : "The account could not be updated");
+                }
+              }}
+            >
+              {person.disabled ? "Enable" : "Disable"}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <form
+        className="mt-3 grid gap-2 sm:grid-cols-2"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          const formElement = event.currentTarget;
+          const form = new FormData(formElement);
+          try {
+            const result = await send<{ mailed: boolean; link?: string }>("/api/admin/ai-studio/staff", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                fullName: form.get("fullName"),
+                email: form.get("email"),
+                role: form.get("role"),
+                storeId: form.get("storeId") || "",
+              }),
+            });
+            formElement.reset();
+            await onChanged();
+            onNotice(result.mailed ? "Invitation email sent" : `Mail is not configured. Password link: ${result.link ?? ""}`);
+          } catch (reason) {
+            onError(reason instanceof Error ? reason.message : "The account could not be created");
+          }
+        }}
+      >
+        <label className="block text-sm">Name<input name="fullName" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
+        <label className="block text-sm">Email<input name="email" type="email" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
+        <label className="block text-sm">Role
+          <select name="role" className="mt-1 w-full rounded-lg border border-line px-3 py-2">
+            <option value="administrator">Administrator</option>
+            <option value="content_editor">Content editor</option>
+            <option value="owner">Owner</option>
+          </select>
+        </label>
+        <label className="block text-sm">Store
+          <select name="storeId" className="mt-1 w-full rounded-lg border border-line px-3 py-2">
+            <option value="">Platform owner</option>
+            {stores.map((store) => (
+              <option key={store.id} value={store.id}>{store.name}</option>
+            ))}
+          </select>
+        </label>
+        <button type="submit" className="rounded-full bg-ink px-4 py-2 text-sm text-white">Invite</button>
+      </form>
+    </div>
+  );
+}

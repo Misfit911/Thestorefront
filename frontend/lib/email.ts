@@ -1,4 +1,4 @@
-import { orderReceiptEmail, orderStatusEmail, placedOrderNotificationEmail, welcomeEmail } from "@/lib/email-templates";
+import { enquiryEmail, orderReceiptEmail, orderStatusEmail, placedOrderNotificationEmail, staffAccessEmail, welcomeEmail } from "@/lib/email-templates";
 import type { OrderReceipt } from "@/lib/types";
 
 export async function sendMail(input: { to: string; subject: string; text: string; html: string }) {
@@ -45,6 +45,11 @@ export async function sendOrderStatusEmail(input: {
   await sendMail({ to: input.to, ...message });
 }
 
+export async function sendEnquiryEmail(input: { productName: string; productUrl: string; storeName: string; message: string }) {
+  const message = enquiryEmail(input);
+  await sendMail({ to: "customsnairobi@gmail.com", ...message });
+}
+
 export async function sendPlacedOrderNotification(input: {
   to: string;
   storeName: string;
@@ -53,5 +58,10 @@ export async function sendPlacedOrderNotification(input: {
 }) {
   if (!input.to) return;
   const message = placedOrderNotificationEmail(input);
+  await sendMail({ to: input.to, ...message });
+}
+
+export async function sendStaffAccessEmail(input: { to: string; fullName: string; link: string }) {
+  const message = staffAccessEmail(input);
   await sendMail({ to: input.to, ...message });
 }

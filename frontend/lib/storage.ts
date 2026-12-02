@@ -1,4 +1,4 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 function storageValue(name: string) {
   const value = process.env[name]?.trim().replace(/^["']|["']$/g, "");
@@ -55,6 +55,15 @@ export async function putObject(key: string, body: Buffer, contentType: string) 
     if (!transientStorageError(error)) throw error;
     await client().send(command());
   }
+}
+
+export async function deleteObject(key: string) {
+  await client().send(
+    new DeleteObjectCommand({
+      Bucket: storageValue("NEON_STORAGE_BUCKET"),
+      Key: key,
+    }),
+  );
 }
 
 export async function getObject(key: string) {
