@@ -2,8 +2,14 @@ import { z } from "zod";
 import { STAFF_ROLES } from "@/lib/ai-studio/roles";
 import { missingStockRows } from "@/lib/ai-studio/uploads";
 
-export const providerKinds = ["gemini", "openai", "openai_compatible"] as const;
+export const providerKinds = ["gemini", "openai", "openai_compatible", "local"] as const;
 export type ProviderKind = (typeof providerKinds)[number];
+
+export const LOCAL_MODEL_ID = "HuggingFaceTB/SmolVLM-500M-Instruct";
+
+export function providerReady(provider: { kind: string; hasKey: boolean }) {
+  return provider.kind === "local" || provider.hasKey;
+}
 
 const endpointSchema = z
   .string()
@@ -11,9 +17,12 @@ const endpointSchema = z
   .max(300)
   .refine((value) => value === "" || /^https:\/\/[^\s]+$/.test(value), "Enter an https endpoint");
 
-function refineProvider(value: { kind: string; endpoint?: string }, context: z.RefinementCtx) {
+function refineProvider(value: { kind: string; endpoint?: string; apiKey?: string }, context: z.RefinementCtx, requireKey: boolean) {
   if (value.kind === "openai_compatible" && !value.endpoint) {
     context.addIssue({ code: "custom", path: ["endpoint"], message: "A compatible provider needs an https endpoint" });
+  }
+  if (requireKey && value.kind !== "local" && (value.apiKey ?? "").trim().length < 8) {
+    context.addIssue({ code: "custom", path: ["apiKey"], message: "Enter an API key" });
   }
 }
 
@@ -30,16 +39,16 @@ const providerShape = {
 export const providerInputSchema = z
   .object({
     ...providerShape,
-    apiKey: z.string().min(8).max(500),
+    apiKey: z.string().max(500).optional().or(z.literal("")),
   })
-  .superRefine(refineProvider);
+  .superRefine((value, context) => refineProvider(value, context, true));
 
 export const providerPatchSchema = z
   .object({
     ...providerShape,
-    apiKey: z.string().min(8).max(500).optional().or(z.literal("")),
+    apiKey: z.string().max(500).optional().or(z.literal("")),
   })
-  .superRefine(refineProvider);
+  .superRefine((value, context) => refineProvider(value, context, false));
 
 export const promptInputSchema = z.object({
   body: z.string().trim().min(20).max(8000),

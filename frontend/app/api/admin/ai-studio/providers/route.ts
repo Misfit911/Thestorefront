@@ -20,10 +20,10 @@ export async function POST(request: Request) {
   if (!gate.ok) return gate.response;
   const parsed = providerInputSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return denied(parsed.error.issues[0]?.message ?? "Check the provider details", 400);
-  if (!parsed.data.apiKey) return denied("Enter an API key", 400);
   if (parsed.data.isDefault && parsed.data.isFallback) return denied("Choose a default or a fallback, not both on one provider", 400);
   try {
-    const id = await saveProvider({ actorId: gate.staff.userId, ...parsed.data, apiKey: parsed.data.apiKey });
+    const apiKey = parsed.data.kind === "local" ? undefined : parsed.data.apiKey?.trim() || undefined;
+    const id = await saveProvider({ actorId: gate.staff.userId, ...parsed.data, apiKey });
     return Response.json({ ok: true, id });
   } catch (error) {
     if (uniqueConflict(error)) return denied("Only one default and one fallback can be selected", 409);

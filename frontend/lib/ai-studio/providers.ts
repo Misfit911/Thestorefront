@@ -34,6 +34,7 @@ type Completion = {
 export async function createAiProvider(config: ProviderConfig) {
   return {
     async testConnection() {
+      if (config.kind === "local") return { ok: true as const };
       try {
         if (config.kind === "gemini") await geminiTest(config);
         else await openAiTest(config);
@@ -44,6 +45,7 @@ export async function createAiProvider(config: ProviderConfig) {
       }
     },
     async generateProductDetails(input: GenerationInput): Promise<GeneratedProductCopy & { usage: Completion }> {
+      if (config.kind === "local") throw new ProviderRequestError("unavailable", "local");
       const request = buildGenerationRequest(input);
       const completion =
         config.kind === "gemini" ? await geminiComplete(config, input, request) : await openAiComplete(config, input, request);

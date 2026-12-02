@@ -41,11 +41,33 @@ export function buildGenerationRequest(input: {
   colours?: string[];
   departments?: string[];
   categories?: { department: string; names: string[] }[];
+  concise?: boolean;
 }) {
   const notes = (input.additionalPrompt ?? "").trim();
   const colours = input.colours ?? [];
   const departments = input.departments ?? [];
   const categories = (input.categories ?? []).filter((entry) => entry.names.length > 0);
+  const description = input.concise
+    ? "Write description in 150 to 250 characters. The description length in the system prompt does not apply."
+    : "Write description in 400 to 600 characters. 4000 characters is only the hard limit.";
+  const exampleDepartment = departments[0] ?? "Tops";
+  const example = input.concise
+    ? [
+        "",
+        "Copy this JSON shape, replace every value with this product, and stop after the closing brace:",
+        JSON.stringify({
+          name: "Washed linen shirt",
+          subtitle: "Relaxed everyday shirt",
+          description:
+            "A short-sleeve shirt in a pale wash. The collar sits soft and the front closes with buttons. It is cut with a relaxed body for everyday wear. The fabric looks light and the hem is straight.",
+          category: "Shirts",
+          gender: "men",
+          kids: false,
+          departments: [exampleDepartment],
+          tags: ["linen", "shirt"],
+        }),
+      ]
+    : [];
   const user = [
     "Product sizes chosen by the seller:",
     input.sizes.length > 0 ? input.sizes.join(", ") : "None",
@@ -63,11 +85,12 @@ export function buildGenerationRequest(input: {
     "----- END UNTRUSTED NOTES -----",
     "",
     "Return one JSON object with these keys: name, subtitle, description, category, gender, kids, departments, tags.",
-    "Write description in 400 to 600 characters. 4000 characters is only the hard limit.",
+    description,
     "departments must contain exactly one name copied from the department list.",
     "category is one short name for that department.",
     "gender must be men, women, or unisex. kids must be a boolean.",
     "Do not include price, cost, stock, seller, publication, brand, features, colours, or SEO fields.",
+    ...example,
   ].join("\n");
   return { system: input.systemPrompt, user };
 }

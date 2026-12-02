@@ -171,11 +171,16 @@ export async function failGenerationJob(id: string, category: string, message: s
       finishedAt,
       durationMs: startedAt ? finishedAt.getTime() - startedAt.getTime() : null,
     })
-    .where(eq(aiGenerationJobs.id, id));
+    .where(and(eq(aiGenerationJobs.id, id), inArray(aiGenerationJobs.status, ["pending", "processing"])));
+}
+
+export async function readGenerationJob(id: string) {
+  const [job] = await db.select().from(aiGenerationJobs).where(eq(aiGenerationJobs.id, id)).limit(1);
+  return job ?? null;
 }
 
 export async function readGeneration(id: string) {
-  const [job] = await db.select().from(aiGenerationJobs).where(eq(aiGenerationJobs.id, id)).limit(1);
+  const job = await readGenerationJob(id);
   if (!job) return null;
   const [result] = await db.select().from(aiGenerationResults).where(eq(aiGenerationResults.jobId, id)).limit(1);
   return {

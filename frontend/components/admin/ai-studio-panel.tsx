@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { AiStudioCreate, AiStudioDrafts } from "@/components/admin/ai-studio-create";
 import { DEFAULT_SYSTEM_PROMPT } from "@/lib/ai-studio/generation";
+import { LOCAL_MODEL_ID } from "@/lib/ai-studio/validators";
 
 type Role = "owner" | "administrator" | "content_editor";
 type Staff = { id: string; email: string; fullName: string; role: Role; storeId: string | null };
@@ -317,7 +318,7 @@ function Settings({
         {providers.map((provider) => (
           <li key={provider.id} className="rounded-xl border border-line p-3">
             <p className="font-medium">{provider.label}</p>
-            <p className="text-muted">{provider.kind} · {provider.model}{provider.hasKey ? " · key saved" : " · no key"}{provider.isDefault ? " · default" : ""}{provider.isFallback ? " · fallback" : ""}{provider.enabled ? "" : " · disabled"}</p>
+            <p className="text-muted">{provider.kind} · {provider.model}{provider.kind === "local" ? " · on this computer" : provider.hasKey ? " · key saved" : " · no key"}{provider.isDefault ? " · default" : ""}{provider.isFallback ? " · fallback" : ""}{provider.enabled ? "" : " · disabled"}</p>
             <div className="mt-2 flex gap-3">
               <button
                 type="button"
@@ -422,6 +423,9 @@ function Settings({
 
 function ProviderForm({ onSaved, onError }: { onSaved: () => Promise<void>; onError: (message: string) => void }) {
   const [pending, setPending] = useState(false);
+  const [kind, setKind] = useState("gemini");
+  const [model, setModel] = useState("");
+  const local = kind === "local";
   return (
     <form
       className="grid gap-2 sm:grid-cols-2"
@@ -435,17 +439,19 @@ function ProviderForm({ onSaved, onError }: { onSaved: () => Promise<void>; onEr
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
-              kind: form.get("kind"),
+              kind,
               label: form.get("label"),
-              endpoint: form.get("endpoint") || "",
-              model: form.get("model"),
-              apiKey: form.get("apiKey"),
+              endpoint: local ? "" : form.get("endpoint") || "",
+              model: local ? model || LOCAL_MODEL_ID : model,
+              apiKey: local ? "" : form.get("apiKey"),
               enabled: form.get("enabled") === "on",
               isDefault: form.get("isDefault") === "on",
               isFallback: form.get("isFallback") === "on",
             }),
           });
           formElement.reset();
+          setKind("gemini");
+          setModel("");
           await onSaved();
         } catch (reason) {
           onError(reason instanceof Error ? reason.message : "Provider could not be saved");
@@ -456,15 +462,32 @@ function ProviderForm({ onSaved, onError }: { onSaved: () => Promise<void>; onEr
     >
       <label className="block text-sm">Label<input name="label" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
       <label className="block text-sm">Provider
-        <select name="kind" className="mt-1 w-full rounded-lg border border-line px-3 py-2">
+        <select
+          name="kind"
+          value={kind}
+          className="mt-1 w-full rounded-lg border border-line px-3 py-2"
+          onChange={(event) => {
+            const next = event.target.value;
+            setKind(next);
+            if (next === "local") setModel(LOCAL_MODEL_ID);
+            else if (model === LOCAL_MODEL_ID) setModel("");
+          }}
+        >
           <option value="gemini">Gemini</option>
           <option value="openai">OpenAI</option>
           <option value="openai_compatible">OpenAI-compatible</option>
+          <option value="local">On this computer</option>
         </select>
       </label>
-      <label className="block text-sm">Model<input name="model" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" placeholder="Configured per provider" /></label>
-      <label className="block text-sm">Endpoint<input name="endpoint" className="mt-1 w-full rounded-lg border border-line px-3 py-2" placeholder="Leave empty for Gemini and OpenAI" /></label>
-      <label className="block text-sm sm:col-span-2">API key<input name="apiKey" type="password" required minLength={8} autoComplete="off" className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
+      <label className="block text-sm">Model<input name="model" required value={model} onChange={(event) => setModel(event.target.value)} className="mt-1 w-full rounded-lg border border-line px-3 py-2" placeholder="Configured per provider" /></label>
+      {local ? (
+        <p className="text-sm text-muted sm:col-span-2">This model runs in the browser and does not use an API key. The first run downloads it.</p>
+      ) : (
+        <>
+          <label className="block text-sm">Endpoint<input name="endpoint" className="mt-1 w-full rounded-lg border border-line px-3 py-2" placeholder="Leave empty for Gemini and OpenAI" /></label>
+          <label className="block text-sm sm:col-span-2">API key<input name="apiKey" type="password" required minLength={8} autoComplete="off" className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
+        </>
+      )}
       <label className="flex items-center gap-2 text-sm"><input name="enabled" type="checkbox" defaultChecked /> Enabled</label>
       <label className="flex items-center gap-2 text-sm"><input name="isDefault" type="checkbox" defaultChecked /> Default</label>
       <label className="flex items-center gap-2 text-sm"><input name="isFallback" type="checkbox" /> Fallback</label>

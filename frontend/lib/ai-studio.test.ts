@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { decryptSecret, encryptSecret, randomToken, sha256Hex } from "./ai-studio/crypto";
-import { classifyProviderStatus, fallbackAllowed } from "./ai-studio/fallback";
+import { classifyProviderStatus, fallbackAllowed, localFailureFallsBack } from "./ai-studio/fallback";
 import { catalogueProductInput, checkedDepartments } from "./ai-studio/catalogue-product";
 import { buildGenerationRequest, keepKnownDepartments, parseProductGeneration, GenerationParseError } from "./ai-studio/generation";
 import { acceptGoogleIdentity, googleLinkDecision } from "./ai-studio/google-claims";
@@ -10,6 +10,7 @@ import sharp from "sharp";
 import { beginUpload, endUpload } from "./ai-studio/inflight";
 import { ImageProcessError, processStudioImage } from "./ai-studio/process-image";
 import { isPrivateStudioKey, missingStockRows, sniffImage, validateUploadBatch } from "./ai-studio/uploads";
+import { providerInputSchema, providerReady } from "./ai-studio/validators";
 
 const limits = {
   maxColours: 5,
@@ -41,6 +42,30 @@ test("provider keys round-trip and a changed tag does not decrypt", () => {
   else process.env.AI_CREDENTIALS_KEY = previous;
 });
 
+test("a local provider is ready without an API key", () => {
+  assert.equal(providerReady({ kind: "local", hasKey: false }), true);
+  assert.equal(providerReady({ kind: "gemini", hasKey: false }), false);
+  assert.equal(providerReady({ kind: "gemini", hasKey: true }), true);
+  const local = providerInputSchema.safeParse({
+    kind: "local",
+    label: "On this computer",
+    model: "HuggingFaceTB/SmolVLM-500M-Instruct",
+    enabled: true,
+    isDefault: false,
+    isFallback: true,
+  });
+  assert.equal(local.success, true);
+  const gemini = providerInputSchema.safeParse({
+    kind: "gemini",
+    label: "Baseline",
+    model: "gemini-3.6-flash",
+    enabled: true,
+    isDefault: true,
+    isFallback: false,
+  });
+  assert.equal(gemini.success, false);
+});
+
 test("fallback is limited to temporary provider failures", () => {
   assert.equal(fallbackAllowed(classifyProviderStatus(503)), true);
   assert.equal(fallbackAllowed(classifyProviderStatus(429, "slow down")), true);
@@ -70,8 +95,28 @@ test("generation keeps the system rules around untrusted notes and rejects a bad
   assert.match(scoped.user, /Tops/);
   assert.match(scoped.user, /Choose exactly one name from this list/);
   assert.match(scoped.user, /400 to 600 characters/);
+  assert.equal(scoped.user.includes("150 to 250"), false);
   assert.match(scoped.user, /keys: name, subtitle, description, category, gender, kids, departments, tags/);
   assert.equal(scoped.user.includes("seoTitle"), false);
+  const concise = buildGenerationRequest({
+    systemPrompt: "Return valid JSON only.",
+    sizes: ["M"],
+    departments: ["Tops"],
+    concise: true,
+  });
+  assert.match(concise.user, /150 to 250 characters/);
+  assert.equal(concise.user.includes("400 to 600"), false);
+  assert.match(concise.user, /"departments":\["Tops"\]/);
+  assert.match(concise.user, /stop after the closing brace/i);
+  const exampleLine = concise.user.split("\n").find((line) => line.startsWith("{"));
+  const example = JSON.parse(exampleLine ?? "{}") as { description?: string };
+  assert.ok((example.description ?? "").length >= 150 && (example.description ?? "").length <= 250);
+  assert.equal(fallbackAllowed("malformed"), false);
+  assert.equal(localFailureFallsBack("malformed"), true);
+  assert.equal(localFailureFallsBack("invalid_input"), true);
+  assert.equal(localFailureFallsBack("unavailable"), true);
+  assert.equal(localFailureFallsBack("invalid_credentials"), false);
+  assert.equal(localFailureFallsBack("quota"), false);
   const copy = parseProductGeneration(
     JSON.stringify({
       name: "Linen shirt",

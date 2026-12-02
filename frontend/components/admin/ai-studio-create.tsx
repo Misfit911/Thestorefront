@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { runLocalModel } from "@/components/admin/ai-studio-local";
 
 type Colour = { id?: string; name: string; hex: string };
 type Size = { label: string };
@@ -54,6 +55,7 @@ type GenerationJob = {
   fallbackUsed: boolean;
   errorCategory: string;
   errorMessage: string;
+  localPrompt?: string | null;
   output?: DraftCopy | null;
 };
 
@@ -100,6 +102,7 @@ export function AiStudioCreate({
   const [catalogue, setCatalogue] = useState<StoreDepartment[]>([]);
   const [assignments, setAssignments] = useState<{ department: string; category: string }[]>([]);
   const [savedProductId, setSavedProductId] = useState<string | null>(null);
+  const localStarted = useRef<string | null>(null);
 
   useEffect(() => {
     if (!initialId) return;
@@ -122,14 +125,10 @@ export function AiStudioCreate({
       .then(async (result) => {
         const latest = result.generations[0];
         if (!latest) return;
-        if (latest.status === "completed" || latest.status === "failed") {
-          const detail = await send<{ generation: GenerationJob & { output: DraftCopy | null } }>(`/api/admin/ai-studio/generations/${latest.id}`);
-          setJob(detail.generation);
-          const copy = draftFrom(detail.generation.output);
-          if (copy) setDraft(copy);
-          return;
-        }
-        setJob(latest);
+        const detail = await send<{ generation: GenerationJob & { output: DraftCopy | null } }>(`/api/admin/ai-studio/generations/${latest.id}`);
+        setJob(detail.generation);
+        const copy = draftFrom(detail.generation.output);
+        if (copy) setDraft(copy);
       })
       .catch(() => undefined);
   }, [session?.id]);
@@ -141,12 +140,30 @@ export function AiStudioCreate({
         .then((result) => {
           setJob(result.generation);
           const copy = draftFrom(result.generation.output);
-          if (copy) setDraft(copy);
+          if (copy) {
+            setDraft(copy);
+            setMessage(null);
+          }
         })
         .catch((reason: unknown) => onError(reason instanceof Error ? reason.message : "Generation could not be read"));
     }, 2000);
     return () => window.clearInterval(timer);
   }, [job?.id, job?.status, onError]);
+
+  useEffect(() => {
+    if (!job?.localPrompt || (job.status !== "pending" && job.status !== "processing")) return;
+    if (localStarted.current === job.id) return;
+    localStarted.current = job.id;
+    const prompt = job.localPrompt;
+    void runLocalModel(job.id, prompt, job.model, {
+      onProgress: (text) => setMessage(text),
+      onDone: (kind) => setMessage(kind === "error" ? "The on-device model could not finish. Trying the backup provider." : "Checking the on-device result."),
+    }).catch((reason: unknown) => {
+      const text = reason instanceof Error ? reason.message : "The on-device model could not finish";
+      setGenerationError(text);
+      onError(text);
+    });
+  }, [job?.id, job?.localPrompt, job?.model, job?.status, onError]);
 
   useEffect(() => {
     if (!session || job?.status !== "completed") return;
@@ -460,7 +477,7 @@ export function AiStudioCreate({
             {job?.status === "pending" || job?.status === "processing" ? "Generating…" : "GO"}
           </button>
           {generationError ? <p className="text-sale">{generationError}</p> : null}
-          <p className="text-muted">GO sends only the baseline photograph. The selling price and stock stay as you entered them. A default provider with a saved key is required.</p>
+          <p className="text-muted">GO sends only the baseline photograph. The selling price and stock stay as you entered them. The first attempt runs on this computer. If that result cannot be used, the backup provider runs.</p>
           {job?.status === "failed" ? <p className="text-sale">{job.errorMessage || "Generation failed."}</p> : null}
           {draft && job?.status === "completed" ? (
             <CopyForm

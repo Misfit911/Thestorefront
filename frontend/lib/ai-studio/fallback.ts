@@ -48,6 +48,10 @@ export function fallbackAllowed(category: ProviderFailure) {
   return category === "timeout" || category === "unavailable" || category === "rate_limited";
 }
 
+export function localFailureFallsBack(category: ProviderFailure) {
+  return category === "malformed" || category === "invalid_input" || category === "timeout" || category === "unavailable" || category === "unknown";
+}
+
 export function providerFailureMessage(category: ProviderFailure) {
   if (category === "invalid_credentials") return "The provider rejected the key.";
   if (category === "quota") return "The provider quota is exhausted.";

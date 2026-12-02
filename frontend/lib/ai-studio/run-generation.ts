@@ -1,14 +1,17 @@
 import { decryptSecret } from "@/lib/ai-studio/crypto";
-import { fallbackAllowed, ProviderRequestError, providerFailureMessage, type ProviderFailure } from "@/lib/ai-studio/fallback";
+import { fallbackAllowed, localFailureFallsBack, ProviderRequestError, providerFailureMessage, type ProviderFailure } from "@/lib/ai-studio/fallback";
 import {
+  buildGenerationRequest,
   DEFAULT_SYSTEM_PROMPT,
   GenerationParseError,
   keepKnownDepartments,
+  parseProductGeneration,
   type GeneratedProductCopy,
 } from "@/lib/ai-studio/generation";
 import { createAiProvider, type ProviderConfig } from "@/lib/ai-studio/providers";
 import { canReadSession } from "@/lib/ai-studio/upload-actions";
 import type { StaffContext, StudioContext } from "@/lib/ai-studio/guard";
+import { providerReady } from "@/lib/ai-studio/validators";
 import { activePrompt, listProviders, providerSecret, studioLimits } from "@/lib/db/ai-studio";
 import {
   activeGeneration,
@@ -19,6 +22,7 @@ import {
   generationByKey,
   generationQuota,
   readGeneration,
+  readGenerationJob,
   saveGenerationEdits,
   storeCatalogue,
   storeDepartmentNames,
@@ -46,7 +50,7 @@ export function generationFailure(error: unknown) {
 
 type ListedProvider = Awaited<ReturnType<typeof listProviders>>[number];
 
-function publicJob(job: { id: string; status: string; model: string; fallbackUsed: boolean; errorCategory: string; errorMessage: string }) {
+function publicJob(job: { id: string; status: string; model: string; fallbackUsed: boolean; errorCategory: string; errorMessage: string }, localPrompt: string | null = null) {
   return {
     id: job.id,
     status: job.status,
@@ -54,6 +58,39 @@ function publicJob(job: { id: string; status: string; model: string; fallbackUse
     fallbackUsed: job.fallbackUsed,
     errorCategory: job.errorCategory,
     errorMessage: job.errorMessage,
+    localPrompt,
+  };
+}
+
+const LOCAL_STALE_MS = 10 * 60 * 1000;
+
+type UploadSession = NonNullable<Awaited<ReturnType<typeof readUploadSession>>>;
+
+async function localPromptFor(session: UploadSession) {
+  const prompt = await activePrompt();
+  const catalogue = await storeCatalogue(session.storeId);
+  const request = buildGenerationRequest({
+    systemPrompt: prompt?.body || DEFAULT_SYSTEM_PROMPT,
+    additionalPrompt: session.additionalPrompt,
+    sizes: session.sizes.map((size) => size.label),
+    colours: session.colours.map((colour) => colour.name),
+    departments: catalogue.map((department) => department.name),
+    categories: catalogue.map((department) => ({ department: department.name, names: department.categories })),
+    concise: true,
+  });
+  return `${request.system}\n\n${request.user}`;
+}
+
+async function handoff(job: { id: string; status: string; model: string; fallbackUsed: boolean; errorCategory: string; errorMessage: string; requestedProviderId: string | null }, session: UploadSession, providers: ListedProvider[]) {
+  const provider = providers.find((item) => item.id === job.requestedProviderId);
+  const local = provider?.kind === "local" && (job.status === "pending" || job.status === "processing");
+  if (local && job.status === "pending") await claimGenerationJob(job.id);
+  const fresh = local ? await readGeneration(job.id) : null;
+  const status = fresh?.status ?? job.status;
+  const stillLocal = Boolean(provider?.kind === "local" && (status === "pending" || status === "processing"));
+  return {
+    job: publicJob({ ...job, status }, stillLocal ? await localPromptFor(session) : null),
+    run: !stillLocal && status === "pending",
   };
 }
 
@@ -64,19 +101,21 @@ export async function startGeneration(gate: Gate, sessionId: string, idempotency
   const baselines = session.images.filter((image) => image.isBaseline);
   if (baselines.length !== 1) throw new GenerationActionError("Select exactly one baseline photograph.", 400);
   if (session.sellingPriceCents <= 0) throw new GenerationActionError("Enter the selling price first.", 400);
+  const providers = await listProviders();
   const existingKey = await generationByKey(idempotencyKey);
   if (existingKey) {
     if (existingKey.sessionId !== session.id || !canReadSession(gate, existingKey.storeId)) throw new GenerationActionError("Draft was not found", 404);
-    return { job: publicJob(existingKey), run: existingKey.status === "pending" };
+    return handoff(existingKey, session, providers);
   }
   const running = await activeGeneration(session.id);
   if (running) {
+    const runningProvider = providers.find((provider) => provider.id === running.requestedProviderId);
+    const staleMs = runningProvider?.kind === "local" ? LOCAL_STALE_MS : 120_000;
     const age = Date.now() - (running.startedAt ?? running.createdAt).getTime();
-    if (age < 120_000) return { job: publicJob(running), run: running.status === "pending" };
+    if (age < staleMs) return handoff(running, session, providers);
     await failGenerationJob(running.id, "timeout", providerFailureMessage("timeout"), running.startedAt);
   }
-  const providers = await listProviders();
-  const primary = providers.find((provider) => provider.enabled && provider.isDefault && provider.hasKey);
+  const primary = providers.find((provider) => provider.enabled && provider.isDefault && providerReady(provider));
   if (!primary) throw new GenerationActionError("Add a default provider before generating.", 400);
   const limits = await studioLimits();
   const quota = await generationQuota(session.storeId, session.id);
@@ -100,13 +139,16 @@ export async function startGeneration(gate: Gate, sessionId: string, idempotency
     additionalPrompt: session.additionalPrompt,
     idempotencyKey,
   });
-  return { job: publicJob(created.job), run: created.created || created.job.status === "pending" };
+  return handoff(created.job, session, providers);
 }
 
 export async function processGeneration(jobId: string) {
   const claimed = await claimGenerationJob(jobId);
   if (!claimed) return;
   try {
+    const providers = await listProviders();
+    const primary = providers.find((provider) => provider.id === claimed.requestedProviderId) ?? providers.find((provider) => provider.enabled && provider.isDefault && providerReady(provider));
+    if (primary?.kind === "local") return;
     const session = await readUploadSession(claimed.sessionId);
     const baseline = session?.images.find((image) => image.id === claimed.baselineImageId);
     if (!session || !baseline) {
@@ -118,9 +160,7 @@ export async function processGeneration(jobId: string) {
       await failGenerationJob(claimed.id, "invalid_input", "The baseline photograph could not be read.", claimed.startedAt);
       return;
     }
-    const providers = await listProviders();
-    const primary = providers.find((provider) => provider.id === claimed.requestedProviderId) ?? providers.find((provider) => provider.enabled && provider.isDefault && provider.hasKey);
-    const fallback = providers.find((provider) => provider.enabled && provider.isFallback && provider.hasKey && provider.id !== primary?.id);
+    const fallback = providers.find((provider) => provider.enabled && provider.isFallback && providerReady(provider) && provider.kind !== "local" && provider.id !== primary?.id);
     if (!primary) {
       await failGenerationJob(claimed.id, "invalid_credentials", "Add a default provider before generating.", claimed.startedAt);
       return;
@@ -222,10 +262,126 @@ function categoryOf(error: unknown): ProviderFailure {
   return "unknown";
 }
 
+type GenerationRow = NonNullable<Awaited<ReturnType<typeof readGenerationJob>>>;
+
+const LOCAL_CLIENT_ERRORS = {
+  no_webgpu: { category: "unavailable" as const, message: "This browser cannot run the on-device model." },
+  timeout: { category: "timeout" as const, message: "The on-device model took too long." },
+  unavailable: { category: "unavailable" as const, message: "The on-device model could not run." },
+};
+
+export async function localModelImage(gate: Gate, jobId: string) {
+  const job = await readGenerationJob(jobId);
+  if (!job || !canReadSession(gate, job.storeId)) throw new GenerationActionError("Generation was not found", 404);
+  const session = await readUploadSession(job.sessionId);
+  const baseline = session?.images.find((image) => image.id === job.baselineImageId);
+  if (!baseline) throw new GenerationActionError("The baseline photograph is no longer on this draft.", 404);
+  const bytes = await modelImage(baseline);
+  if (!bytes) throw new GenerationActionError("The baseline photograph could not be read.", 404);
+  return bytes;
+}
+
+export async function acceptLocalResult(gate: Gate, jobId: string, body: { text?: string; error?: keyof typeof LOCAL_CLIENT_ERRORS }) {
+  const job = await readGenerationJob(jobId);
+  if (!job || !canReadSession(gate, job.storeId)) throw new GenerationActionError("Generation was not found", 404);
+  if (job.status !== "pending" && job.status !== "processing") return generationForStaff(gate, jobId);
+  if (job.status === "pending") await claimGenerationJob(job.id);
+  const current = await readGenerationJob(job.id);
+  if (!current || current.status !== "processing") return generationForStaff(gate, jobId);
+  const providers = await listProviders();
+  const primary = providers.find((provider) => provider.id === current.requestedProviderId);
+  if (!primary || primary.kind !== "local") throw new GenerationActionError("This generation is not running on this computer.", 409);
+  const session = await readUploadSession(current.sessionId);
+  if (!session) {
+    await failGenerationJob(current.id, "invalid_input", "The baseline photograph is no longer on this draft.", current.startedAt);
+    return generationForStaff(gate, jobId);
+  }
+  if (body.text) {
+    try {
+      const fields = parseProductGeneration(body.text);
+      const known = (await storeCatalogue(session.storeId)).map((department) => department.name);
+      await completeGenerationJob({
+        id: current.id,
+        providerId: primary.id,
+        model: primary.model,
+        fallbackUsed: false,
+        attempt: 1,
+        output: keepKnownDepartments(fields, known),
+        startedAt: current.startedAt,
+      });
+      return generationForStaff(gate, jobId);
+    } catch (error) {
+      const category = categoryOf(error);
+      if (!localFailureFallsBack(category)) {
+        await failGenerationJob(current.id, category, providerFailureMessage(category), current.startedAt);
+        return generationForStaff(gate, jobId);
+      }
+      await runCloudFallback(current, session, providers, primary.id, { category, message: providerFailureMessage(category) });
+      return generationForStaff(gate, jobId);
+    }
+  }
+  const mapped = LOCAL_CLIENT_ERRORS[body.error ?? "unavailable"];
+  await runCloudFallback(current, session, providers, primary.id, mapped);
+  return generationForStaff(gate, jobId);
+}
+
+async function runCloudFallback(job: GenerationRow, session: UploadSession, providers: ListedProvider[], localId: string, localFailure: { category: ProviderFailure; message: string }) {
+  const fallback = providers.find((provider) => provider.enabled && provider.isFallback && providerReady(provider) && provider.kind !== "local" && provider.id !== localId);
+  if (!fallback) {
+    await failGenerationJob(job.id, localFailure.category, localFailure.message, job.startedAt);
+    return;
+  }
+  const stillRunning = await readGenerationJob(job.id);
+  if (!stillRunning || stillRunning.status !== "processing") return;
+  try {
+    const baseline = session.images.find((image) => image.id === job.baselineImageId);
+    const image = baseline ? await modelImage(baseline) : null;
+    if (!image) {
+      await failGenerationJob(job.id, "invalid_input", "The baseline photograph could not be read.", job.startedAt);
+      return;
+    }
+    const prompt = await activePrompt();
+    const catalogue = await storeCatalogue(session.storeId);
+    const knownDepartments = catalogue.map((department) => department.name);
+    const { usage, ...fields } = await generateWith(fallback, {
+      image,
+      systemPrompt: prompt?.body || DEFAULT_SYSTEM_PROMPT,
+      additionalPrompt: session.additionalPrompt,
+      sizes: session.sizes.map((size) => size.label),
+      colours: session.colours.map((colour) => colour.name),
+      departments: knownDepartments,
+      categories: catalogue.map((department) => ({ department: department.name, names: department.categories })),
+    });
+    await completeGenerationJob({
+      id: job.id,
+      providerId: fallback.id,
+      model: fallback.model,
+      fallbackUsed: true,
+      attempt: 2,
+      output: keepKnownDepartments(fields, knownDepartments),
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      startedAt: job.startedAt,
+    });
+  } catch (error) {
+    const category = categoryOf(error);
+    await failGenerationJob(job.id, category, providerFailureMessage(category), job.startedAt);
+  }
+}
+
 export async function generationForStaff(gate: Gate, id: string) {
   const job = await readGeneration(id);
   if (!job || !canReadSession(gate, job.storeId)) throw new GenerationActionError("Generation was not found", 404);
-  return job;
+  const row = await readGenerationJob(id);
+  let localPrompt: string | null = null;
+  if (row && (row.status === "pending" || row.status === "processing")) {
+    const provider = (await listProviders()).find((item) => item.id === row.requestedProviderId);
+    if (provider?.kind === "local") {
+      const session = await readUploadSession(row.sessionId);
+      if (session) localPrompt = await localPromptFor(session);
+    }
+  }
+  return { ...job, localPrompt };
 }
 
 export async function editGeneration(gate: Gate, id: string, output: GeneratedProductCopy) {
