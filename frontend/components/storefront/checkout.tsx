@@ -242,7 +242,7 @@ export function CheckoutSheet() {
                 setSaved(true);
                 setError(null);
               }}
-              className="w-full rounded-full bg-ink py-3.5 text-white disabled:bg-[#cfcfcf]"
+              className="w-full rounded-full bg-ink py-3.5 text-canvas disabled:bg-[#cfcfcf]"
             >
               Save and Continue
             </button>
@@ -322,7 +322,7 @@ function PickupPlaces({
         <p key={`${stop.name}-${stop.location}`}>
           {grouped ? `${stop.name}: ` : "Pick up at "}
           {stop.href ? (
-            <a href={stop.href} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-600 underline underline-offset-4">
+            <a href={stop.href} target="_blank" rel="noopener noreferrer" className="font-medium text-link-600 underline underline-offset-4">
               {stop.location}
             </a>
           ) : (
@@ -399,7 +399,7 @@ function Review({
         <p className="flex justify-between"><span>Delivery</span><span>{delivery === 0 ? "Free" : formatKes(delivery)}</span></p>
         <p className="flex justify-between text-base font-medium"><span>Total</span><span>{formatKes(total)}</span></p>
       </div>
-      <button type="button" disabled={busy} onClick={onBuy} className="mt-5 w-full rounded-full bg-ink py-3.5 text-white disabled:opacity-50">
+      <button type="button" disabled={busy} onClick={onBuy} className="mt-5 w-full rounded-full bg-ink py-3.5 text-canvas disabled:opacity-50">
         {busy ? "Placing order…" : "Place order"}
       </button>
       {onMpesa ? (

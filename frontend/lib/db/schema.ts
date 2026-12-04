@@ -108,6 +108,7 @@ export const stockAlerts = pgTable(
 export const pushSubscriptions = pgTable("push_subscriptions", {
   id: text("id").primaryKey(),
   storeId: text("store_id").references(() => stores.id, { onDelete: "cascade" }),
+  orderId: text("order_id"),
   endpoint: text("endpoint").notNull().unique(),
   p256dh: text("p256dh").notNull(),
   auth: text("auth").notNull(),

@@ -43,7 +43,7 @@ export default async function StorePage({ params }: { params: Promise<{ slug: st
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-6 text-center">
         <h1 className="text-2xl font-medium">Store</h1>
-        <p className="mt-3 text-sm text-muted">This store is not available yet.</p>
+        <p className="mt-3 text-sm text-muted">This shop could not be opened.</p>
       </main>
     );
   }

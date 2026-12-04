@@ -2,9 +2,41 @@
 
 import { useEffect, useRef, useState } from "react";
 import { runLocalModel } from "@/components/admin/ai-studio-local";
+import { nameWithoutColour, colourHexFromValue } from "@/lib/ai-studio/generation";
+import { colourStockMatrix } from "@/lib/ai-studio/uploads";
 
-type Colour = { id?: string; name: string; hex: string };
-type Size = { label: string };
+const POPULAR_COLOURS = ["beige", "black", "blue", "brown", "burgundy", "charcoal", "cream", "gold", "green", "grey", "khaki", "navy", "olive", "orange", "pink", "purple", "red", "silver", "white", "yellow"];
+const COLOUR_KEY = "studio-colour-names";
+const PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+function displayColour(name: string) {
+  const trimmed = name.trim().toLowerCase();
+  return trimmed ? trimmed.charAt(0).toUpperCase() + trimmed.slice(1) : "";
+}
+
+function storedColour(name: string) {
+  return name.trim().toLowerCase();
+}
+
+function savedColours() {
+  if (typeof window === "undefined") return [];
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(COLOUR_KEY) || "[]") as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberColour(name: string) {
+  const stored = storedColour(name);
+  if (!stored) return;
+  const next = [...new Set([...savedColours(), stored])];
+  window.localStorage.setItem(COLOUR_KEY, JSON.stringify(next));
+}
+
+type ColourSize = { label: string; quantity: string };
+type Colour = { id?: string; name: string; hex: string; sizes: ColourSize[] };
 type Stock = { colourName: string; sizeLabel: string; quantity: number; hidden: boolean };
 type StudioImage = {
   id: string;
@@ -19,11 +51,44 @@ type UploadSession = {
   status: string;
   sellingPriceCents: number;
   additionalPrompt: string;
-  colours: Colour[];
-  sizes: Size[];
+  colours: { id?: string; name: string; hex: string }[];
+  sizes: { label: string }[];
   stock: Stock[];
   images: StudioImage[];
 };
+
+function coloursFromSession(session: Pick<UploadSession, "colours" | "sizes" | "stock">): Colour[] {
+  return session.colours.map((colour) => ({
+    id: colour.id,
+    name: colour.name,
+    hex: colour.hex,
+    sizes: session.sizes.flatMap((size) => {
+      const row = session.stock.find(
+        (item) =>
+          storedColour(item.colourName) === storedColour(colour.name) &&
+          item.sizeLabel.toLowerCase() === size.label.toLowerCase() &&
+          !item.hidden,
+      );
+      return row ? [{ label: size.label, quantity: String(row.quantity) }] : [];
+    }),
+  }));
+}
+
+function mergeSessionColours(local: Colour[], session: Pick<UploadSession, "colours" | "sizes" | "stock">): Colour[] {
+  const restored = coloursFromSession(session);
+  const merged = restored.map((colour) => {
+    const previous = local.find((item) => (colour.id && item.id === colour.id) || storedColour(item.name) === storedColour(colour.name));
+    if (!previous) return colour;
+    const extras = previous.sizes.filter((size) => {
+      const label = size.label.trim().toLowerCase();
+      if (!label) return true;
+      return !colour.sizes.some((saved) => saved.label.toLowerCase() === label);
+    });
+    return extras.length ? { ...colour, sizes: [...colour.sizes, ...extras] } : colour;
+  });
+  const pending = local.filter((colour) => !colour.name.trim() && !colour.id);
+  return [...merged, ...pending];
+}
 type DraftCopy = {
   name: string;
   subtitle: string;
@@ -34,6 +99,13 @@ type DraftCopy = {
   departments: string[];
   tags: string[];
 };
+
+function presentCopy(copy: DraftCopy, colours: string[]): DraftCopy {
+  return {
+    ...copy,
+    name: nameWithoutColour(copy.name, colours),
+  };
+}
 
 function draftFrom(value: Partial<DraftCopy> | null | undefined): DraftCopy | null {
   if (!value?.name || !value.subtitle || !value.description || !value.gender) return null;
@@ -66,10 +138,6 @@ async function send<T>(url: string, init?: RequestInit): Promise<T> {
   return json;
 }
 
-function quantityFor(stock: Stock[], colourName: string, sizeLabel: string) {
-  return stock.find((row) => row.colourName.toLowerCase() === colourName.toLowerCase() && row.sizeLabel.toLowerCase() === sizeLabel.toLowerCase())?.quantity ?? 0;
-}
-
 type StoreDepartment = { slug: string; name: string; categories: string[] };
 
 export function AiStudioCreate({
@@ -90,9 +158,8 @@ export function AiStudioCreate({
   const [chosenStore, setChosenStore] = useState(storeId ?? stores[0]?.id ?? "");
   const [price, setPrice] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [colours, setColours] = useState<Colour[]>([{ name: "", hex: "#111111" }]);
-  const [sizes, setSizes] = useState<Size[]>([{ label: "" }]);
-  const [stock, setStock] = useState<Stock[]>([]);
+  const [colours, setColours] = useState<Colour[]>([]);
+  const [copyDirty, setCopyDirty] = useState(false);
   const [session, setSession] = useState<UploadSession | null>(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -102,7 +169,14 @@ export function AiStudioCreate({
   const [catalogue, setCatalogue] = useState<StoreDepartment[]>([]);
   const [assignments, setAssignments] = useState<{ department: string; category: string }[]>([]);
   const [savedProductId, setSavedProductId] = useState<string | null>(null);
+  const [photoErrors, setPhotoErrors] = useState<Record<string, string>>({});
+  const [colourChoices, setColourChoices] = useState<string[]>(POPULAR_COLOURS);
+  const [actionNote, setActionNote] = useState<string | null>(null);
   const localStarted = useRef<string | null>(null);
+
+  useEffect(() => {
+    setColourChoices([...new Set([...POPULAR_COLOURS, ...savedColours()])].sort());
+  }, []);
 
   useEffect(() => {
     if (!initialId) return;
@@ -112,9 +186,8 @@ export function AiStudioCreate({
         setChosenStore(result.session.storeId);
         setPrice(String(result.session.sellingPriceCents / 100));
         setPrompt(result.session.additionalPrompt);
-        setColours(result.session.colours);
-        setSizes(result.session.sizes);
-        setStock(result.session.stock);
+        setColours(coloursFromSession(result.session));
+        setCopyDirty(false);
       })
       .catch((reason: unknown) => onError(reason instanceof Error ? reason.message : "Draft could not be opened"));
   }, [initialId, onError]);
@@ -128,7 +201,11 @@ export function AiStudioCreate({
         const detail = await send<{ generation: GenerationJob & { output: DraftCopy | null } }>(`/api/admin/ai-studio/generations/${latest.id}`);
         setJob(detail.generation);
         const copy = draftFrom(detail.generation.output);
-        if (copy) setDraft(copy);
+        if (copy) {
+          setDraft(presentCopy(copy, session.colours.map((colour) => colour.name)));
+          setCopyDirty(false);
+        }
+        paintHex(detail.generation.output);
       })
       .catch(() => undefined);
   }, [session?.id]);
@@ -141,9 +218,11 @@ export function AiStudioCreate({
           setJob(result.generation);
           const copy = draftFrom(result.generation.output);
           if (copy) {
-            setDraft(copy);
+            setDraft(presentCopy(copy, session?.colours.map((colour) => colour.name) ?? []));
+            setCopyDirty(false);
             setMessage(null);
           }
+          paintHex(result.generation.output);
         })
         .catch((reason: unknown) => onError(reason instanceof Error ? reason.message : "Generation could not be read"));
     }, 2000);
@@ -182,90 +261,111 @@ export function AiStudioCreate({
 
   function payload() {
     const namedColours = colours.filter((colour) => colour.name.trim());
-    const namedSizes = sizes.filter((size) => size.label.trim());
-    const rows = namedColours.flatMap((colour) =>
-      namedSizes.map((size) => ({
-        colourName: colour.name.trim(),
-        sizeLabel: size.label.trim(),
-        quantity: quantityFor(stock, colour.name, size.label),
-        hidden: false,
-      })),
-    );
+    const matrix = colourStockMatrix(namedColours.map((colour) => ({ name: storedColour(colour.name), sizes: colour.sizes })));
     return {
       storeId: mode === "platform" ? chosenStore : undefined,
       sellingPriceKes: Number(price),
       additionalPrompt: prompt,
-      colours: namedColours.map((colour) => ({ id: colour.id, name: colour.name.trim(), hex: colour.hex })),
-      sizes: namedSizes.map((size) => ({ label: size.label.trim() })),
-      stock: rows,
+      colours: namedColours.map((colour) => ({ id: colour.id, name: storedColour(colour.name), hex: colour.hex })),
+      sizes: matrix.sizes,
+      stock: matrix.stock,
     };
   }
 
-  async function saveDetails() {
-    setPending(true);
-    onError(null);
-    try {
-      const body = JSON.stringify(payload());
-      const result = session
-        ? await send<{ session: UploadSession }>(`/api/admin/ai-studio/uploads/${session.id}`, {
-            method: "PATCH",
-            headers: { "content-type": "application/json" },
-            body,
-          })
-        : await send<{ session: UploadSession }>("/api/admin/ai-studio/uploads/initiate", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body,
-          });
-      setSession(result.session);
-      setColours(result.session.colours);
-      setSizes(result.session.sizes);
-      setStock(result.session.stock);
-      setMessage("Details saved. Add photographs, then choose one baseline.");
-    } catch (reason) {
-      onError(reason instanceof Error ? reason.message : "Details could not be saved");
-    } finally {
-      setPending(false);
-    }
+  function paintHex(output: unknown) {
+    const pairs = colourHexFromValue(output);
+    if (pairs.length === 0) return;
+    setColours((current) =>
+      current.map((colour) => {
+        const match = pairs.find((item) => storedColour(item.name) === storedColour(colour.name));
+        return match ? { ...colour, hex: match.hex } : colour;
+      }),
+    );
+  }
+
+  async function persistDetails() {
+    const body = JSON.stringify(payload());
+    const result = session
+      ? await send<{ session: UploadSession }>(`/api/admin/ai-studio/uploads/${session.id}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body,
+        })
+      : await send<{ session: UploadSession }>("/api/admin/ai-studio/uploads/initiate", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        });
+    setSession(result.session);
+    setColours((current) => mergeSessionColours(current, result.session));
+    return result.session;
   }
 
   async function upload(colourName: string, files: FileList | null) {
-    if (!session || !files?.length) return;
+    const key = storedColour(colourName);
+    if (!files?.length) return;
+    const existing = (session?.images ?? []).filter((image) => storedColour(image.colourName) === key).length;
+    const incoming = [...files];
+    if (incoming.some((file) => !PHOTO_TYPES.has(file.type))) {
+      setPhotoErrors((current) => ({ ...current, [key]: "Use a JPEG, PNG, or WebP photograph." }));
+      return;
+    }
+    if (existing + incoming.length > 7) {
+      setPhotoErrors((current) => ({ ...current, [key]: "This colour can have 7 photographs." }));
+      return;
+    }
+    if (!Number(price)) {
+      setPhotoErrors((current) => ({ ...current, [key]: "Enter the selling price before adding photographs." }));
+      return;
+    }
     setPending(true);
-    onError(null);
-    const queue = [...files];
-    const workers = Array.from({ length: Math.min(5, queue.length) }, async () => {
-      while (queue.length) {
-        const file = queue.shift();
-        if (!file) return;
+    setPhotoErrors((current) => ({ ...current, [key]: "" }));
+    try {
+      const current = await persistDetails();
+      if (!current) return;
+      for (const file of incoming) {
         const body = new FormData();
         body.set("file", file);
-        body.set("colourName", colourName);
-        const result = await send<{ session: UploadSession }>(`/api/admin/ai-studio/uploads/${session.id}/images`, { method: "POST", body });
+        body.set("colourName", key);
+        const result = await send<{ session: UploadSession }>(`/api/admin/ai-studio/uploads/${current.id}/images`, { method: "POST", body });
         setSession(result.session);
       }
-    });
-    try {
-      await Promise.all(workers);
     } catch (reason) {
-      onError(reason instanceof Error ? reason.message : "Photograph could not be uploaded");
-      const fresh = await send<{ session: UploadSession }>(`/api/admin/ai-studio/uploads/${session.id}`).catch(() => null);
-      if (fresh) setSession(fresh.session);
+      setPhotoErrors((current) => ({ ...current, [key]: reason instanceof Error ? reason.message : "Photograph could not be uploaded" }));
     } finally {
       setPending(false);
     }
   }
 
+  function resetProduct(note: string) {
+    setActionNote(note);
+    setJob(null);
+    setDraft(null);
+    setSession(null);
+    setSavedProductId(null);
+    setAssignments([]);
+    setColours([]);
+    setCopyDirty(false);
+    setPrompt("");
+    setPrice("");
+    setGenerationError(null);
+    setMessage(null);
+    localStarted.current = null;
+  }
+
   async function go() {
-    if (!session) return;
+    if (pending) return;
     setPending(true);
     onError(null);
     setGenerationError(null);
+    setActionNote(null);
+    setCopyDirty(false);
     try {
+      const current = await persistDetails();
       const result = await send<{ job: GenerationJob }>("/api/admin/ai-studio/generations", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ sessionId: session.id, idempotencyKey: crypto.randomUUID() }),
+        body: JSON.stringify({ sessionId: current.id, idempotencyKey: crypto.randomUUID() }),
       });
       setJob(result.job);
       if (result.job.status === "failed") {
@@ -282,12 +382,14 @@ export function AiStudioCreate({
     }
   }
 
-  async function saveCatalogue() {
-    if (!job || !draft) return;
+  async function saveCatalogue(publish: boolean) {
+    if (pending || !job || !draft) return;
     setPending(true);
     onError(null);
+    setActionNote(null);
     try {
-      const result = await send<{ productId: string; alreadySaved: boolean }>(`/api/admin/ai-studio/generations/${job.id}/save`, {
+      await persistDetails();
+      await send<{ productId: string; alreadySaved: boolean }>(`/api/admin/ai-studio/generations/${job.id}/save`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -297,44 +399,19 @@ export function AiStudioCreate({
             tags: draft.tags.filter(Boolean),
           },
           departments: assignments,
+          publish,
         }),
       });
-      setSavedProductId(result.productId);
-      setMessage(result.alreadySaved ? "This draft is already in the catalogue. It stays inactive until you publish it from Products." : "Added to the catalogue. It stays inactive until you publish it from Products.");
+      resetProduct(publish ? "Published on the shop." : "Saved as a draft. It stays off the shop.");
     } catch (reason) {
-      onError(reason instanceof Error ? reason.message : "The product could not be added to the catalogue");
-    } finally {
-      setPending(false);
-    }
-  }
-
-  async function saveCopy() {
-    if (!job || !draft) return;
-    setPending(true);
-    onError(null);
-    try {
-      const result = await send<{ generation: GenerationJob & { output: DraftCopy | null } }>(`/api/admin/ai-studio/generations/${job.id}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ...draft,
-          departments: draft.departments.filter(Boolean),
-          tags: draft.tags.filter(Boolean),
-        }),
-      });
-      setJob(result.generation);
-      const copy = draftFrom(result.generation.output);
-      if (copy) setDraft(copy);
-      setMessage("Draft copy saved. Adding it to the catalogue is the next step.");
-    } catch (reason) {
-      onError(reason instanceof Error ? reason.message : "The draft copy could not be saved");
+      setActionNote(reason instanceof Error ? reason.message : "The product could not be saved");
     } finally {
       setPending(false);
     }
   }
 
   async function act(url: string, body: unknown) {
-    if (!session) return;
+    if (!session || pending) return;
     setPending(true);
     onError(null);
     try {
@@ -352,11 +429,16 @@ export function AiStudioCreate({
   }
 
   const namedColours = colours.filter((colour) => colour.name.trim());
-  const namedSizes = sizes.filter((size) => size.label.trim());
+  const photosReady = namedColours.every((colour) => (session?.images ?? []).some((image) => storedColour(image.colourName) === storedColour(colour.name)));
+  const stockReady = namedColours.every((colour) => {
+    const labeled = colour.sizes.filter((size) => size.label.trim());
+    return labeled.length > 0 && labeled.every((size) => size.quantity.trim() !== "" && Number.isFinite(Number(size.quantity)));
+  });
+  const canGenerate = !pending && job?.status !== "pending" && job?.status !== "processing" && namedColours.length > 0 && photosReady && stockReady && Boolean(session?.images.some((image) => image.isBaseline)) && Number(price) > 0;
 
   return (
     <div className="mt-4 space-y-4 text-sm">
-      <p>Enter the selling price, sizes, stock, and photographs. The model is not called from this screen.</p>
+      <p>Add a colour, set its sizes and stock, then add its photographs. Select one baseline photo. Generate uses that photograph only.</p>
       {mode === "platform" ? (
         <label className="block max-w-sm">
           Store
@@ -371,130 +453,172 @@ export function AiStudioCreate({
         Selling price (KES)
         <input className="mt-1 w-full rounded-lg border border-line px-3 py-2" inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} />
       </label>
-      <div className="space-y-2">
-        <p>Colours</p>
-        {colours.map((colour, index) => (
-          <div key={colour.id ?? index} className="flex flex-wrap gap-2">
-            <input className="rounded-lg border border-line px-3 py-2" placeholder="Name" value={colour.name} onChange={(event) => setColours(colours.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} />
-            <input className="h-10 w-14 rounded-lg border border-line" type="color" value={colour.hex} onChange={(event) => setColours(colours.map((item, itemIndex) => itemIndex === index ? { ...item, hex: event.target.value } : item))} />
-            <button type="button" className="underline" onClick={() => setColours(colours.filter((_, itemIndex) => itemIndex !== index))}>Remove</button>
-          </div>
-        ))}
-        <button type="button" className="underline" disabled={colours.length >= 5} onClick={() => setColours([...colours, { name: "", hex: "#111111" }])}>Add colour</button>
-      </div>
-      <div className="space-y-2">
-        <p>Sizes</p>
-        {sizes.map((size, index) => (
-          <div key={index} className="flex gap-2">
-            <input className="rounded-lg border border-line px-3 py-2" placeholder="Label" value={size.label} onChange={(event) => setSizes(sizes.map((item, itemIndex) => itemIndex === index ? { label: event.target.value } : item))} />
-            <button type="button" className="underline" onClick={() => setSizes(sizes.filter((_, itemIndex) => itemIndex !== index))}>Remove</button>
-          </div>
-        ))}
-        <button type="button" className="underline" onClick={() => setSizes([...sizes, { label: "" }])}>Add size</button>
-      </div>
-      {namedColours.length && namedSizes.length ? (
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-left">
-            <thead>
-              <tr>
-                <th className="py-1 pr-3">Colour</th>
-                {namedSizes.map((size) => <th key={size.label} className="py-1 pr-3">{size.label}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {namedColours.map((colour) => (
-                <tr key={colour.name}>
-                  <td className="py-1 pr-3">{colour.name}</td>
-                  {namedSizes.map((size) => (
-                    <td key={size.label} className="py-1 pr-3">
+      <div className="space-y-3">
+        {colours.map((colour, index) => {
+          const key = storedColour(colour.name) || `colour-${index}`;
+          const images = (session?.images ?? []).filter((image) => storedColour(image.colourName) === storedColour(colour.name)).sort((left, right) => left.sort - right.sort);
+          const isLast = index === colours.length - 1;
+          return (
+            <div key={colour.id ?? index} className="space-y-2">
+              <div className="space-y-3 rounded-lg border border-line p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <ColourField
+                    value={colour.name}
+                    choices={colourChoices}
+                    onChange={(name) => {
+                      rememberColour(name);
+                      setColourChoices([...new Set([...POPULAR_COLOURS, ...savedColours()])].sort());
+                      setColours(colours.map((item, itemIndex) => itemIndex === index ? { ...item, name } : item));
+                    }}
+                  />
+                  {colour.hex && colour.hex !== "#111111" ? (
+                    <span className="inline-flex items-center gap-2 text-muted">
+                      <span className="inline-block h-4 w-4 rounded-full border border-line" style={{ background: colour.hex }} />
+                      {displayColour(colour.name)} {colour.hex}
+                    </span>
+                  ) : null}
+                  <button type="button" className="underline" onClick={() => setColours(colours.filter((_, itemIndex) => itemIndex !== index))}>Remove</button>
+                </div>
+                <p className="text-muted">Maximum 7 photographs for this colour.</p>
+                <div className="space-y-2">
+                  <p>sizes</p>
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={() => setColours(colours.map((item, itemIndex) => itemIndex === index ? { ...item, sizes: [...item.sizes, { label: "", quantity: "" }] } : item))}
+                  >
+                    add size
+                  </button>
+                  {colour.sizes.map((size, sizeIndex) => (
+                    <div key={sizeIndex} className="flex flex-wrap items-center gap-2">
                       <input
-                        className="w-20 rounded-lg border border-line px-2 py-1"
-                        inputMode="numeric"
-                        value={quantityFor(stock, colour.name, size.label)}
+                        className="rounded-lg border border-line px-3 py-2"
+                        placeholder="label"
+                        value={size.label}
                         onChange={(event) => {
-                          const quantity = Number(event.target.value || 0);
-                          const next = stock.filter((row) => !(row.colourName.toLowerCase() === colour.name.toLowerCase() && row.sizeLabel.toLowerCase() === size.label.toLowerCase()));
-                          setStock([...next, { colourName: colour.name, sizeLabel: size.label, quantity: Number.isFinite(quantity) ? quantity : 0, hidden: false }]);
+                          const label = event.target.value;
+                          setColours(colours.map((item, itemIndex) => itemIndex === index ? { ...item, sizes: item.sizes.map((entry, entryIndex) => entryIndex === sizeIndex ? { ...entry, label } : entry) } : item));
                         }}
                       />
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-      <label className="block">
-        Additional notes
-        <textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} maxLength={2000} value={prompt} onChange={(event) => setPrompt(event.target.value)} />
-      </label>
-      <button type="button" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-white" onClick={() => void saveDetails()}>
-        {session ? "Update details" : "Save details"}
-      </button>
-      {message ? <p>{message}</p> : null}
-      {session ? (
-        <div className="space-y-4">
-          {session.colours.map((colour) => {
-            const images = session.images.filter((image) => image.colourName === colour.name).sort((a, b) => a.sort - b.sort);
-            return (
-              <div key={colour.id ?? colour.name} className="rounded-lg border border-line p-3">
-                <p>{colour.name}</p>
-                <input className="mt-2 block" type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={pending} onChange={(event) => void upload(colour.name, event.target.files)} />
-                <div className="mt-3 flex flex-wrap gap-3">
-                  {images.map((image, index) => (
-                    <div key={image.id} className="w-28">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img className="h-28 w-28 rounded-lg object-cover" alt="" src={`/api/admin/ai-studio/uploads/file?key=${encodeURIComponent(image.thumbKey)}`} />
-                      <label className="mt-1 flex items-center gap-1">
-                        <input type="radio" name="baseline" checked={image.isBaseline} onChange={() => void act(`/api/admin/ai-studio/uploads/${session.id}/baseline`, { imageId: image.id })} />
-                        Baseline
-                      </label>
-                      <div className="mt-1 flex gap-2">
-                        <button type="button" className="underline" disabled={index === 0} onClick={() => void act(`/api/admin/ai-studio/uploads/${session.id}/reorder`, { colourName: colour.name, imageIds: images.map((item) => item.id).map((id, itemIndex, ids) => itemIndex === index - 1 ? ids[index] : itemIndex === index ? ids[index - 1] : id) })}>Up</button>
-                        <button type="button" className="underline" onClick={() => void act(`/api/admin/ai-studio/uploads/${session.id}/images/${image.id}`, null)}>Remove</button>
-                      </div>
+                      <input
+                        className="w-24 rounded-lg border border-line px-3 py-2"
+                        inputMode="numeric"
+                        placeholder="stock"
+                        value={size.quantity}
+                        onChange={(event) => {
+                          const quantity = event.target.value.replace(/[^\d]/g, "");
+                          setColours(colours.map((item, itemIndex) => itemIndex === index ? { ...item, sizes: item.sizes.map((entry, entryIndex) => entryIndex === sizeIndex ? { ...entry, quantity } : entry) } : item));
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="underline"
+                        onClick={() => setColours(colours.map((item, itemIndex) => itemIndex === index ? { ...item, sizes: item.sizes.filter((_, entryIndex) => entryIndex !== sizeIndex) } : item))}
+                      >
+                        Remove
+                      </button>
                     </div>
                   ))}
                 </div>
+                <div className="space-y-2">
+                  <p>choose or take a photo</p>
+                  <div className="flex flex-wrap gap-3">
+                    <label className="underline">
+                      from device
+                      <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={pending || !colour.name.trim()} onChange={(event) => { void upload(colour.name, event.target.files); event.target.value = ""; }} />
+                    </label>
+                    <label className="underline">
+                      camera
+                      <input
+                        className="sr-only"
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        capture="environment"
+                        disabled={pending || !colour.name.trim()}
+                        onClick={() => {
+                          void navigator.mediaDevices?.getUserMedia({ video: true }).then((stream) => stream.getTracks().forEach((track) => track.stop())).catch(() => setPhotoErrors((current) => ({ ...current, [key]: "Camera permission was denied." })));
+                        }}
+                        onChange={(event) => { void upload(colour.name, event.target.files); event.target.value = ""; }}
+                      />
+                    </label>
+                  </div>
+                  {photoErrors[key] ? <p className="text-sale">{photoErrors[key]}</p> : null}
+                  <div className="flex flex-wrap gap-3">
+                    {images.map((image) => (
+                      <div key={image.id} className="w-28">
+                        <button
+                          type="button"
+                          className="block"
+                          disabled={pending || !session}
+                          onClick={() => session ? void act(`/api/admin/ai-studio/uploads/${session.id}/baseline`, { imageId: image.id }) : undefined}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img className={`h-28 w-28 rounded-lg object-cover ${image.isBaseline ? "ring-2 ring-member ring-offset-2" : ""}`} alt="" src={`/api/admin/ai-studio/uploads/file?key=${encodeURIComponent(image.thumbKey)}`} />
+                        </button>
+                        <button type="button" className="underline" disabled={pending || !session} onClick={() => session ? void act(`/api/admin/ai-studio/uploads/${session.id}/images/${image.id}`, null) : undefined}>Remove</button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
-            );
-          })}
-          <button
-            type="button"
-            disabled={pending}
-            className="rounded-full bg-ink px-4 py-2 text-white"
-            onClick={() => void act("/api/admin/ai-studio/uploads/complete", { sessionId: session.id })}
-          >
-            Mark photographs ready
-          </button>
-          <button
-            type="button"
-            disabled={pending || job?.status === "pending" || job?.status === "processing" || !session.images.some((image) => image.isBaseline)}
-            className="rounded-full bg-ink px-4 py-2 text-white disabled:bg-[#f6f6f6] disabled:text-muted"
-            onClick={() => void go()}
-          >
-            {job?.status === "pending" || job?.status === "processing" ? "Generating…" : "GO"}
-          </button>
-          {generationError ? <p className="text-sale">{generationError}</p> : null}
-          <p className="text-muted">GO sends only the baseline photograph. The selling price and stock stay as you entered them. The first attempt runs on this computer. If that result cannot be used, the backup provider runs.</p>
-          {job?.status === "failed" ? <p className="text-sale">{job.errorMessage || "Generation failed."}</p> : null}
-          {draft && job?.status === "completed" ? (
-            <CopyForm
-              draft={draft}
-              priceCents={session.sellingPriceCents}
-              pending={pending}
-              canSave={canSave}
-              catalogue={catalogue}
-              assignments={assignments}
-              savedProductId={savedProductId}
-              onChange={setDraft}
-              onAssignments={setAssignments}
-              onSave={() => void saveCopy()}
-              onCatalogue={() => void saveCatalogue()}
-            />
-          ) : null}
-        </div>
+              {isLast && images.length > 0 ? <p>select one baseline photo</p> : null}
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          className="underline disabled:opacity-40"
+          disabled={colours.length >= 5}
+          onClick={() => {
+            if (colours.length >= 5) {
+              setPhotoErrors((current) => ({ ...current, colour: "A product can have 5 colours." }));
+              return;
+            }
+            setColours([...colours, { name: "", hex: "#111111", sizes: [] }]);
+          }}
+        >
+          Add colour
+        </button>
+        {photoErrors.colour ? <p className="text-sale">{photoErrors.colour}</p> : null}
+      </div>
+      <label className="block">
+        <span className="sr-only">Additional notes</span>
+        <textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} maxLength={2000} placeholder="optional short note describing your selected product" value={prompt} onChange={(event) => setPrompt(event.target.value)} />
+      </label>
+      {message ? <p>{message}</p> : null}
+      <button
+        type="button"
+        disabled={!canGenerate}
+        className="rounded-full bg-ink px-4 py-2 text-canvas disabled:bg-[#f6f6f6] disabled:text-muted"
+        onClick={() => void go()}
+      >
+        {job?.status === "pending" || job?.status === "processing" ? "Generating…" : "Generate"}
+      </button>
+      {generationError ? <p className="text-sale">{generationError}</p> : null}
+      {job?.status === "failed" ? <p className="text-sale">{job.errorMessage || "Generation failed."}</p> : null}
+      {actionNote ? <p>{actionNote}</p> : null}
+      {draft && job?.status === "completed" && session ? (
+        <CopyForm
+          draft={draft}
+          priceCents={session.sellingPriceCents}
+          pending={pending}
+          canSave={canSave}
+          catalogue={catalogue}
+          assignments={assignments}
+          dirty={copyDirty}
+          onChange={(next) => {
+            setCopyDirty(true);
+            setDraft(next);
+          }}
+          onAssignments={(next) => {
+            setCopyDirty(true);
+            setAssignments(next);
+          }}
+          onRegenerate={() => void go()}
+          onDraft={() => void saveCatalogue(false)}
+          onPublish={() => void saveCatalogue(true)}
+          note={actionNote}
+        />
       ) : null}
     </div>
   );
@@ -505,25 +629,29 @@ function CopyForm({
   priceCents,
   pending,
   canSave,
+  dirty,
   catalogue,
   assignments,
-  savedProductId,
   onChange,
   onAssignments,
-  onSave,
-  onCatalogue,
+  onRegenerate,
+  onDraft,
+  onPublish,
+  note,
 }: {
   draft: DraftCopy;
   priceCents: number;
   pending: boolean;
   canSave: boolean;
+  dirty: boolean;
   catalogue: StoreDepartment[];
   assignments: { department: string; category: string }[];
-  savedProductId: string | null;
   onChange: (next: DraftCopy) => void;
   onAssignments: (next: { department: string; category: string }[]) => void;
-  onSave: () => void;
-  onCatalogue: () => void;
+  onRegenerate: () => void;
+  onDraft: () => void;
+  onPublish: () => void;
+  note: string | null;
 }) {
   function lines(value: string[], key: "departments" | "tags") {
     return (
@@ -562,7 +690,13 @@ function CopyForm({
       {lines(draft.tags, "tags")}
       <div className="space-y-2">
         <p>Catalogue department</p>
-        {catalogue.length === 0 ? <p className="text-muted">Add a main category in Catalogue before saving this product.</p> : null}
+        {catalogue.length === 0 ? <p className="text-muted">Add a main category in Storefront before saving this product.</p> : null}
+        {(() => {
+          const fresh = draft.departments.find((name) => !catalogue.some((department) => department.name.toLowerCase() === name.toLowerCase() || department.slug === name));
+          const chosenNew = assignments.some((entry) => !catalogue.some((department) => department.slug === entry.department));
+          if (fresh && catalogue.length >= 10 && chosenNew) return <p className="text-sale">This shop already has 10 main categories. Choose an existing one.</p>;
+          return null;
+        })()}
         {assignments.map((entry, index) => {
           const choices = catalogue.find((department) => department.slug === entry.department)?.categories ?? [];
           return (
@@ -573,6 +707,7 @@ function CopyForm({
                 onChange={(event) => onAssignments(assignments.map((item, itemIndex) => itemIndex === index ? { ...item, department: event.target.value } : item))}
               >
                 {catalogue.map((department) => <option key={department.slug} value={department.slug}>{department.name}</option>)}
+                {catalogue.length < 10 ? draft.departments.filter((name) => !catalogue.some((department) => department.name.toLowerCase() === name.toLowerCase())).map((name) => <option key={name} value={name}>{name}</option>) : null}
               </select>
               <input
                 className="rounded-lg border border-line px-3 py-2"
@@ -601,11 +736,67 @@ function CopyForm({
           </button>
         ) : null}
       </div>
-      <button type="button" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-white" onClick={onSave}>Save draft copy</button>
-      <button type="button" disabled={pending || !canSave || Boolean(savedProductId) || assignments.length === 0 || assignments.some((entry) => !entry.category.trim())} className="rounded-full bg-ink px-4 py-2 text-white disabled:bg-[#f6f6f6] disabled:text-muted" onClick={onCatalogue}>
-        {savedProductId ? "In the catalogue" : "Add to catalogue"}
-      </button>
-      {canSave ? <p className="text-muted">The product stays inactive until you publish it from Products. A new category name is added to the department you pick. Tags become filters on the shop.</p> : <p className="text-muted">An owner or administrator adds this to the catalogue.</p>}
+      {(() => {
+        const blocked = assignments.some((entry) => !catalogue.some((department) => department.slug === entry.department)) && catalogue.length >= 10;
+        const ready = !pending && canSave && assignments.length > 0 && assignments.every((entry) => entry.category.trim()) && !blocked;
+        return (
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-canvas disabled:bg-[#f6f6f6] disabled:text-muted" onClick={onRegenerate}>Regenerate</button>
+            <button type="button" disabled={!ready || !dirty} className="rounded-full bg-ink px-4 py-2 text-canvas disabled:bg-[#f6f6f6] disabled:text-muted" onClick={onDraft}>Save draft</button>
+            <button type="button" disabled={!ready} className="rounded-full bg-ink px-4 py-2 text-canvas disabled:bg-[#f6f6f6] disabled:text-muted" onClick={onPublish}>Save</button>
+          </div>
+        );
+      })()}
+      {note ? <p>{note}</p> : null}
+      {canSave ? <p className="text-muted">Save puts the product on the shop. Save draft keeps it off the shop.</p> : <p className="text-muted">An owner or administrator publishes this product.</p>}
+    </div>
+  );
+}
+
+function ColourField({ value, choices, onChange }: { value: string; choices: string[]; onChange: (name: string) => void }) {
+  const [text, setText] = useState(displayColour(value));
+  const [open, setOpen] = useState(false);
+  useEffect(() => setText(displayColour(value)), [value]);
+  const query = text.trim().toLowerCase();
+  const matches = choices.filter((name) => name.includes(query)).slice(0, 8);
+  return (
+    <div className="relative">
+      <input
+        className="rounded-lg border border-line px-3 py-2"
+        placeholder="Colour"
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+          setOpen(true);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => {
+          const name = storedColour(text);
+          onChange(name);
+          setText(displayColour(name));
+          setOpen(false);
+        }}
+      />
+      {open && matches.length ? (
+        <ul className="absolute z-10 mt-1 max-h-40 w-full overflow-auto rounded-lg border border-line bg-white">
+          {matches.map((name) => (
+            <li key={name}>
+              <button
+                type="button"
+                className="block w-full px-3 py-2 text-left"
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  onChange(name);
+                  setText(displayColour(name));
+                  setOpen(false);
+                }}
+              >
+                {displayColour(name)}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }
@@ -624,13 +815,13 @@ export function AiStudioDrafts({
   onError: (message: string | null) => void;
 }) {
   const [chosenStore, setChosenStore] = useState(storeId ?? stores[0]?.id ?? "");
-  const [rows, setRows] = useState<{ id: string; status: string; sellingPriceCents: number; imageCount: number; hasBaseline: boolean }[]>([]);
+  const [rows, setRows] = useState<{ id: string; status: string; sellingPriceCents: number; imageCount: number; hasBaseline: boolean; createdAt: string }[]>([]);
 
   useEffect(() => {
     const id = mode === "platform" ? chosenStore : storeId;
     if (!id) return;
     void send<{ sessions: typeof rows }>(`/api/admin/ai-studio/uploads?storeId=${encodeURIComponent(id)}`)
-      .then((result) => setRows(result.sessions))
+      .then((result) => setRows([...result.sessions].sort((left, right) => right.createdAt.localeCompare(left.createdAt))))
       .catch((reason: unknown) => onError(reason instanceof Error ? reason.message : "Drafts could not be loaded"));
   }, [chosenStore, mode, onError, storeId]);
 
@@ -643,10 +834,9 @@ export function AiStudioDrafts({
       ) : null}
       {rows.length === 0 ? <p className="text-muted">No open drafts for this store.</p> : null}
       {rows.map((row) => (
-        <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3">
+        <button key={row.id} type="button" className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3 text-left" onClick={() => onOpen(row.id)}>
           <span>KES {row.sellingPriceCents / 100} · {row.imageCount} photographs · {row.hasBaseline ? "baseline set" : "baseline missing"} · {row.status}</span>
-          <button type="button" className="underline" onClick={() => onOpen(row.id)}>Continue</button>
-        </div>
+        </button>
       ))}
     </div>
   );

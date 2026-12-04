@@ -1,7 +1,7 @@
 export const NIKE_STORE_ID = "store_nike";
 export const CUSTOMS_STORE_ID = "store_customs";
 export const CUSTOMS_SLUG = "shop";
-export const MAX_DEPARTMENTS = 5;
+export const MAX_DEPARTMENTS = 10;
 export const MAX_PRODUCT_IMAGES = 7;
 
 const RESERVED_SLUGS = new Set([

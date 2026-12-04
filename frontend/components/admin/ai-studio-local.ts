@@ -1,5 +1,6 @@
-const WORKER_URL = "/ai-studio-local-worker.js";
+const WORKER_URL = "/ai-studio-local-worker.js?v=5";
 const LOCAL_TIMEOUT_MS = 180_000;
+const LOCAL_LIMIT_MS = 15 * 60 * 1000;
 
 type LocalError = "no_webgpu" | "timeout" | "unavailable";
 type WorkerMessage = { type?: string; message?: string; text?: string; error?: LocalError };
@@ -54,7 +55,7 @@ export async function runLocalModel(
   };
   const arm = () => {
     window.clearTimeout(timer);
-    const remaining = 10 * 60 * 1000 - (Date.now() - startedAt);
+    const remaining = LOCAL_LIMIT_MS - (Date.now() - startedAt);
     if (remaining <= 0) {
       current.postMessage({ type: "cancel" });
       void finish({ error: "timeout" }, "error");
@@ -84,6 +85,6 @@ export async function runLocalModel(
   };
   current.addEventListener("message", onMessage);
   arm();
-  hooks.onProgress("Running on this computer. The first time downloads the model.");
+  hooks.onProgress("Running on this computer. The first time downloads about 1.2 GB.");
   current.postMessage({ type: "generate", model, prompt, image });
 }

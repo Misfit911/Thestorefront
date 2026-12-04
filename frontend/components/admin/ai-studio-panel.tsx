@@ -36,7 +36,7 @@ type Limits = {
   maxGenerationsPerHour: number;
   maxRegenerationsPerHour: number;
 };
-type Generation = { id: string; status: string; model: string; fallbackUsed: boolean; errorCategory: string; errorMessage?: string; createdAt: string };
+type Generation = { id: string; status: string; model: string; productName?: string; fallbackUsed: boolean; errorCategory: string; errorMessage?: string; createdAt: string };
 
 const sections = [
   ["create", "Create Product"],
@@ -112,13 +112,18 @@ export function AiStudioPanel({
               Sign out of AI Studio
             </button>
           </div>
-          <div className="mt-4 flex flex-wrap gap-2">
-            {sections.map(([id, label]) => (
-              <button key={id} type="button" onClick={() => setSection(id)} className={`rounded-full px-4 py-2 text-sm ${section === id ? "bg-ink text-white" : "bg-[#f6f6f6]"}`}>
-                {label}
-              </button>
-            ))}
-          </div>
+            <div className="mt-4 flex gap-2 overflow-x-auto whitespace-nowrap pb-3 [&::-webkit-scrollbar]:h-0.5 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-[#f6f6f6] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-gray-300">
+    {sections.filter(([id]) => id !== "settings" || session.staff?.role === "owner").map(([id, label]) => (
+      <button
+        key={id}
+        type="button"
+        onClick={() => setSection(id)}
+        className={`shrink-0 rounded-full px-4 py-2 text-sm ${section === id ? "bg-ink text-canvas" : "bg-[#f6f6f6]"}`}
+      >
+        {label}
+      </button>
+    ))}
+  </div>
           {section === "create" ? (
             <AiStudioCreate
               key={draftId ?? "new"}
@@ -187,7 +192,7 @@ function BootstrapForm({ onDone, onError }: { onDone: () => void; onError: (mess
       <label className="block text-sm">Name<input name="fullName" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
       <label className="block text-sm">Email<input name="email" type="email" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
       <label className="block text-sm">Password<input name="password" type="password" required minLength={8} className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
-      <button type="submit" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-sm text-white disabled:opacity-50">{pending ? "Creating…" : "Create owner"}</button>
+      <button type="submit" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-sm text-canvas disabled:opacity-50">{pending ? "Creating…" : "Create owner"}</button>
     </form>
   );
 }
@@ -223,7 +228,7 @@ function LoginForm({ google, onDone, onError }: { google: boolean; onDone: () =>
     >
       <label className="block text-sm">Email<input name="email" type="email" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
       <label className="block text-sm">Password<input name="password" type="password" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
-      <button type="submit" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-sm text-white disabled:opacity-50">{pending ? "Signing in…" : "Sign in"}</button>
+      <button type="submit" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-sm text-canvas disabled:opacity-50">{pending ? "Signing in…" : "Sign in"}</button>
       <button
         type="button"
         className="block text-sm underline"
@@ -265,7 +270,7 @@ function History({ storeId }: { storeId: string | null }) {
     <ul className="mt-4 divide-y divide-line text-sm">
       {rows.map((row) => (
         <li key={row.id} className="py-2">
-          {row.status} · {row.model || "model pending"} · {new Date(row.createdAt).toLocaleString()}
+          {row.productName || "Untitled product"} · {row.status} · {new Date(row.createdAt).toLocaleString()}
           {row.fallbackUsed ? " · fallback" : ""}
           {row.errorMessage ? ` · ${row.errorMessage}` : row.errorCategory ? ` · ${row.errorCategory}` : ""}
         </li>
@@ -287,16 +292,17 @@ function Settings({
   const [prompt, setPrompt] = useState(DEFAULT_SYSTEM_PROMPT);
   const [limits, setLimits] = useState<Limits | null>(null);
   const [staff, setStaff] = useState<{ id: string; email: string; fullName: string; role: string; disabled: boolean }[]>([]);
+  const [promptStore, setPromptStore] = useState(stores[0]?.id ?? "");
 
-  async function reload() {
+  async function reload(storeForPrompt = promptStore) {
     const [providerJson, promptJson, limitsJson, staffJson] = await Promise.all([
       send<{ providers: Provider[] }>("/api/admin/ai-studio/providers"),
-      send<{ prompt: { body: string } | null }>("/api/admin/ai-studio/prompts"),
+      send<{ prompt: { body: string } | null }>(`/api/admin/ai-studio/prompts${storeForPrompt ? `?storeId=${encodeURIComponent(storeForPrompt)}` : ""}`),
       send<{ limits: Limits }>("/api/admin/ai-studio/limits"),
       send<{ staff: { id: string; email: string; fullName: string; role: string; disabled: boolean }[] }>("/api/admin/ai-studio/staff"),
     ]);
     setProviders(providerJson.providers);
-    if (promptJson.prompt?.body) setPrompt(promptJson.prompt.body);
+    setPrompt(promptJson.prompt?.body || DEFAULT_SYSTEM_PROMPT);
     setLimits(limitsJson.limits);
     setStaff(staffJson.staff);
   }
@@ -360,19 +366,33 @@ function Settings({
             await send("/api/admin/ai-studio/prompts", {
               method: "PUT",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ body: prompt }),
+              body: JSON.stringify({ body: prompt, storeId: promptStore }),
             });
-            onNotice("System prompt saved");
+            onNotice("Store prompt saved");
           } catch (reason) {
             onError(reason instanceof Error ? reason.message : "Prompt could not be saved");
           }
         }}
       >
-        <label className="block text-sm">Permanent system prompt
+        <label className="block text-sm">Store
+          <select
+            className="mt-1 w-full rounded-lg border border-line px-3 py-2"
+            value={promptStore}
+            onChange={(event) => {
+              const next = event.target.value;
+              setPromptStore(next);
+              void reload(next).catch((reason: unknown) => onError(reason instanceof Error ? reason.message : "Settings could not be loaded"));
+            }}
+          >
+            <option value="">Platform fallback</option>
+            {stores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}
+          </select>
+        </label>
+        <label className="block text-sm">Store prompt
           <textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={6} value={prompt} onChange={(event) => setPrompt(event.target.value)} />
         </label>
         <button type="button" className="text-sm underline" onClick={() => setPrompt(DEFAULT_SYSTEM_PROMPT)}>Use the suggested prompt</button>
-        <button type="submit" className="ml-3 rounded-full bg-ink px-4 py-2 text-sm text-white">Save prompt</button>
+        <button type="submit" className="ml-3 rounded-full bg-ink px-4 py-2 text-sm text-canvas">Save prompt</button>
       </form>
       {limits ? (
         <form
@@ -413,7 +433,7 @@ function Settings({
               />
             </label>
           ))}
-          <button type="submit" className="rounded-full bg-ink px-4 py-2 text-sm text-white sm:col-span-2">Save limits</button>
+          <button type="submit" className="rounded-full bg-ink px-4 py-2 text-sm text-canvas sm:col-span-2">Save limits</button>
         </form>
       ) : null}
       <StaffInvite stores={stores} staff={staff} onChanged={reload} onError={onError} onNotice={onNotice} />
@@ -491,7 +511,7 @@ function ProviderForm({ onSaved, onError }: { onSaved: () => Promise<void>; onEr
       <label className="flex items-center gap-2 text-sm"><input name="enabled" type="checkbox" defaultChecked /> Enabled</label>
       <label className="flex items-center gap-2 text-sm"><input name="isDefault" type="checkbox" defaultChecked /> Default</label>
       <label className="flex items-center gap-2 text-sm"><input name="isFallback" type="checkbox" /> Fallback</label>
-      <button type="submit" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-sm text-white disabled:opacity-50">{pending ? "Saving…" : "Add provider"}</button>
+      <button type="submit" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-sm text-canvas disabled:opacity-50">{pending ? "Saving…" : "Add provider"}</button>
     </form>
   );
 }
@@ -579,7 +599,7 @@ function StaffInvite({
             ))}
           </select>
         </label>
-        <button type="submit" className="rounded-full bg-ink px-4 py-2 text-sm text-white">Invite</button>
+        <button type="submit" className="rounded-full bg-ink px-4 py-2 text-sm text-canvas">Invite</button>
       </form>
     </div>
   );

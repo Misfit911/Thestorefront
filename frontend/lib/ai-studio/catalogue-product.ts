@@ -11,6 +11,7 @@ export function catalogueProductInput(input: {
   stock: { colourName: string; sizeLabel: string; quantity: number; hidden: boolean }[];
   images: { key: string; colourName: string }[];
   departments: { department: string; category: string }[];
+  active?: boolean;
 }): ProductInput {
   return {
     id: input.id,
@@ -24,7 +25,7 @@ export function catalogueProductInput(input: {
     badge: null,
     gender: input.copy.gender,
     kids: input.copy.kids,
-    active: false,
+    active: input.active === true,
     departments: input.departments,
     colors: input.colours.map((colour) => ({ name: colour.name, hex: colour.hex })),
     sizes: input.sizes.map((size) => ({ label: size.label })),

@@ -135,7 +135,7 @@ export function ApplyForm() {
           <Field label="Tax details" value={form.taxDetails} onChange={(taxDetails) => setForm({ ...form, taxDetails })} />
         </div>
       ) : null}
-      <button type="submit" disabled={busy} className="mt-6 block rounded-full bg-ink px-5 py-3 text-sm text-white disabled:opacity-50">
+      <button type="submit" disabled={busy} className="mt-6 block rounded-full bg-ink px-5 py-3 text-sm text-canvas disabled:opacity-50">
         {busy ? "Sending…" : "Apply"}
       </button>
       {message ? <p className="mt-3 text-sm">{message}</p> : null}

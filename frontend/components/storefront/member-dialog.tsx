@@ -82,7 +82,7 @@ export function MemberDialog() {
           <div className="mt-5">
             <p className="text-lg">{member.fullName}</p>
             <p className="text-sm text-muted">{member.email}</p>
-            <button type="button" disabled={busy} onClick={() => void signOut()} className="mt-6 w-full rounded-full bg-ink py-3 text-white disabled:opacity-50">
+            <button type="button" disabled={busy} onClick={() => void signOut()} className="mt-6 w-full rounded-full bg-ink py-3 text-canvas disabled:opacity-50">
               {busy ? "Signing out…" : "Sign out"}
             </button>
             {error ? <p className="mt-3 text-sm text-sale">{error}</p> : null}
@@ -135,7 +135,7 @@ export function MemberDialog() {
               Remember me
             </label>
             {error ? <p className="text-sm text-sale">{error}</p> : null}
-            <button type="submit" disabled={busy} className="w-full rounded-full bg-ink py-3 text-white disabled:opacity-50">
+            <button type="submit" disabled={busy} className="w-full rounded-full bg-ink py-3 text-canvas disabled:opacity-50">
               {busy ? "Please wait…" : mode === "signup" ? "Join" : "Sign in"}
             </button>
             <button

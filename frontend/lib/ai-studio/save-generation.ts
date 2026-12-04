@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { catalogueProductInput, checkedDepartments } from "@/lib/ai-studio/catalogue-product";
-import { generationSchema, keepKnownDepartments, type GeneratedProductCopy } from "@/lib/ai-studio/generation";
+import { generationSchema, keepKnownDepartments, nameWithoutColour, type GeneratedProductCopy } from "@/lib/ai-studio/generation";
 import { canSaveGeneratedProduct } from "@/lib/ai-studio/roles";
 import { GenerationActionError } from "@/lib/ai-studio/run-generation";
 import { canReadSession } from "@/lib/ai-studio/upload-actions";
@@ -16,19 +16,38 @@ import {
   storeDepartmentNames,
 } from "@/lib/db/ai-generations";
 import { readUploadSession } from "@/lib/db/ai-uploads";
-import { deleteProduct, ensureCategory, StoreEditError, upsertProduct } from "@/lib/db/mutations";
+import { addDepartment, deleteProduct, ensureCategory, StoreEditError, upsertProduct } from "@/lib/db/mutations";
 import { getStoreById } from "@/lib/db/queries";
 import { aiStorageLedger } from "@/lib/db/schema";
 import { deleteObject, getObject, putObject, storageConfigured } from "@/lib/storage";
-import { CUSTOMS_SLUG } from "@/lib/stores";
+import { CUSTOMS_SLUG, hasDepartmentRoom } from "@/lib/stores";
 import { productInputSchema } from "@/lib/validators";
 
 type Gate = { studio: StudioContext; staff: StaffContext };
 
+async function resolveCatalogue(storeId: string, chosen: { department: string; category: string }[]) {
+  let catalogue = await storeCatalogue(storeId);
+  for (const entry of chosen) {
+    const known = catalogue.find((item) => item.slug === entry.department || item.name.toLowerCase() === entry.department.toLowerCase());
+    if (known) continue;
+    if (!hasDepartmentRoom(catalogue.length)) {
+      throw new GenerationActionError("This shop already has 10 main categories. Choose an existing one.", 400);
+    }
+    try {
+      await addDepartment(storeId, entry.department);
+    } catch (error) {
+      if (error instanceof StoreEditError) throw new GenerationActionError(error.message, 400);
+      throw error;
+    }
+    catalogue = await storeCatalogue(storeId);
+  }
+  return catalogue;
+}
+
 export async function saveGeneratedCatalogue(
   gate: Gate,
   jobId: string,
-  body: { copy: GeneratedProductCopy; departments: { department: string; category: string }[] },
+  body: { copy: GeneratedProductCopy; departments: { department: string; category: string }[]; publish?: boolean },
 ) {
   if (!canSaveGeneratedProduct(gate.staff.role)) {
     throw new GenerationActionError("Only an owner or administrator can add this product to the catalogue.", 403);
@@ -46,15 +65,22 @@ export async function saveGeneratedCatalogue(
   if (!store || store.slug === CUSTOMS_SLUG) throw new GenerationActionError("Add this product from the shop that sells it.", 400);
   if (!storageConfigured()) throw new GenerationActionError("Image storage is not configured", 503);
 
-  const catalogue = await storeCatalogue(session.storeId);
+  const catalogue = await resolveCatalogue(session.storeId, body.departments);
   let departments: { department: string; category: string }[];
   try {
-    departments = checkedDepartments(body.departments, catalogue);
+    departments = checkedDepartments(body.departments.map((entry) => ({
+      department: catalogue.find((item) => item.slug === entry.department || item.name.toLowerCase() === entry.department.toLowerCase())?.slug ?? entry.department,
+      category: entry.category,
+    })), catalogue);
   } catch (error) {
     throw new GenerationActionError(error instanceof Error ? error.message : "Choose a department", 400);
   }
   const known = await storeDepartmentNames(session.storeId);
-  const parsedCopy = generationSchema.safeParse(keepKnownDepartments(body.copy, known));
+  const colourNames = session.colours.map((colour) => colour.name);
+  const parsedCopy = generationSchema.safeParse(keepKnownDepartments({
+    ...body.copy,
+    name: nameWithoutColour(body.copy.name, colourNames),
+  }, known));
   if (!parsedCopy.success) throw new GenerationActionError(parsedCopy.error.issues[0]?.message ?? "Check the generated copy", 400);
   await saveGenerationEdits(job.id, parsedCopy.data);
 
@@ -76,6 +102,7 @@ export async function saveGeneratedCatalogue(
       stock: session.stock,
       images,
       departments: assigned,
+      active: body.publish === true,
     });
     const product = productInputSchema.safeParse(input);
     if (!product.success) throw new GenerationActionError(product.error.issues[0]?.message ?? "Check the product details", 400);

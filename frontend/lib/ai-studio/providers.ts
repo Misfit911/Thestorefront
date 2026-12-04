@@ -1,4 +1,4 @@
-import { buildGenerationRequest, parseProductGeneration, type GeneratedProductCopy } from "@/lib/ai-studio/generation";
+import { buildGenerationRequest, colourHexFromGeneration, parseProductGeneration, type GeneratedProductCopy } from "@/lib/ai-studio/generation";
 import {
   classifyProviderException,
   classifyProviderStatus,
@@ -44,12 +44,12 @@ export async function createAiProvider(config: ProviderConfig) {
         return { ok: false as const, category, error: category };
       }
     },
-    async generateProductDetails(input: GenerationInput): Promise<GeneratedProductCopy & { usage: Completion }> {
+    async generateProductDetails(input: GenerationInput): Promise<GeneratedProductCopy & { colourHex: { name: string; hex: string }[]; usage: Completion }> {
       if (config.kind === "local") throw new ProviderRequestError("unavailable", "local");
       const request = buildGenerationRequest(input);
       const completion =
         config.kind === "gemini" ? await geminiComplete(config, input, request) : await openAiComplete(config, input, request);
-      return { ...parseProductGeneration(completion.text), usage: completion };
+      return { ...parseProductGeneration(completion.text), colourHex: colourHexFromGeneration(completion.text), usage: completion };
     },
   };
 }

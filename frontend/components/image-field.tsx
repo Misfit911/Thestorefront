@@ -79,7 +79,7 @@ export function ImageField({
       </label>
       {uploading ? <span className="mt-1 block text-xs text-muted">Compressing and uploading…</span> : null}
       {error ? <span className="mt-1 block text-xs text-sale">{error}</span> : null}
-      {value ? <MediaImage src={value} alt="" className="mt-2 h-24 w-24 object-cover" /> : null}
+      {value ? <MediaImage src={value} alt="" className="mt-2 h-24 w-24 object-contain" /> : null}
     </div>
   );
 }

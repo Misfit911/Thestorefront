@@ -2,10 +2,12 @@ import { decryptSecret } from "@/lib/ai-studio/crypto";
 import { fallbackAllowed, localFailureFallsBack, ProviderRequestError, providerFailureMessage, type ProviderFailure } from "@/lib/ai-studio/fallback";
 import {
   buildGenerationRequest,
+  buildLocalModelPrompt,
   DEFAULT_SYSTEM_PROMPT,
   GenerationParseError,
+  colourHexFromGeneration,
   keepKnownDepartments,
-  parseProductGeneration,
+  productCopyFromLocalText,
   type GeneratedProductCopy,
 } from "@/lib/ai-studio/generation";
 import { createAiProvider, type ProviderConfig } from "@/lib/ai-studio/providers";
@@ -27,7 +29,7 @@ import {
   storeCatalogue,
   storeDepartmentNames,
 } from "@/lib/db/ai-generations";
-import { readUploadSession } from "@/lib/db/ai-uploads";
+import { applyColourHex, readUploadSession } from "@/lib/db/ai-uploads";
 import { getObject } from "@/lib/storage";
 import sharp from "sharp";
 
@@ -62,23 +64,21 @@ function publicJob(job: { id: string; status: string; model: string; fallbackUse
   };
 }
 
-const LOCAL_STALE_MS = 10 * 60 * 1000;
+const LOCAL_STALE_MS = 100 * 60 * 1000;
 
 type UploadSession = NonNullable<Awaited<ReturnType<typeof readUploadSession>>>;
 
 async function localPromptFor(session: UploadSession) {
-  const prompt = await activePrompt();
+  const prompt = await activePrompt(session.storeId);
   const catalogue = await storeCatalogue(session.storeId);
-  const request = buildGenerationRequest({
-    systemPrompt: prompt?.body || DEFAULT_SYSTEM_PROMPT,
+  const request = buildLocalModelPrompt({
     additionalPrompt: session.additionalPrompt,
     sizes: session.sizes.map((size) => size.label),
     colours: session.colours.map((colour) => colour.name),
     departments: catalogue.map((department) => department.name),
     categories: catalogue.map((department) => ({ department: department.name, names: department.categories })),
-    concise: true,
   });
-  return `${request.system}\n\n${request.user}`;
+  return `${prompt?.body || DEFAULT_SYSTEM_PROMPT}\n\n${request}`;
 }
 
 async function handoff(job: { id: string; status: string; model: string; fallbackUsed: boolean; errorCategory: string; errorMessage: string; requestedProviderId: string | null }, session: UploadSession, providers: ListedProvider[]) {
@@ -127,7 +127,7 @@ export async function startGeneration(gate: Gate, sessionId: string, idempotency
   if (!quota.regeneration && quota.generations >= generationLimit) {
     throw new GenerationActionError("The generation limit for this hour has been reached.", 429);
   }
-  const prompt = await activePrompt();
+  const prompt = await activePrompt(session.storeId);
   const created = await createGenerationJob({
     sessionId: session.id,
     storeId: session.storeId,
@@ -165,14 +165,14 @@ export async function processGeneration(jobId: string) {
       await failGenerationJob(claimed.id, "invalid_credentials", "Add a default provider before generating.", claimed.startedAt);
       return;
     }
-    const prompt = await activePrompt();
+    const prompt = await activePrompt(session.storeId);
     const catalogue = await storeCatalogue(session.storeId);
     const knownDepartments = catalogue.map((department) => department.name);
     let usedFallback = false;
     const sequence = [primary, fallback].filter((provider): provider is ListedProvider => Boolean(provider));
     for (const [index, provider] of sequence.entries()) {
       try {
-        const { usage, ...fields } = await generateWith(provider, {
+        const { usage, colourHex, ...fields } = await generateWith(provider, {
           image,
           systemPrompt: prompt?.body || DEFAULT_SYSTEM_PROMPT,
           additionalPrompt: session.additionalPrompt,
@@ -181,13 +181,16 @@ export async function processGeneration(jobId: string) {
           departments: knownDepartments,
           categories: catalogue.map((department) => ({ department: department.name, names: department.categories })),
         });
-        await completeGenerationJob({
+        await finishCopy({
           id: claimed.id,
+          sessionId: session.id,
           providerId: provider.id,
           model: provider.model,
           fallbackUsed: usedFallback,
           attempt: index + 1,
-          output: keepKnownDepartments(fields, knownDepartments),
+          fields,
+          colourHex,
+          known: knownDepartments,
           inputTokens: usage.inputTokens,
           outputTokens: usage.outputTokens,
           startedAt: claimed.startedAt,
@@ -208,6 +211,37 @@ export async function processGeneration(jobId: string) {
     console.error("generation", error instanceof Error ? error.name : "error");
     await failGenerationJob(jobId, "unknown", providerFailureMessage("unknown"), claimed.startedAt).catch(() => undefined);
   }
+}
+
+async function finishCopy(input: {
+  id: string;
+  sessionId: string;
+  providerId: string;
+  model: string;
+  fallbackUsed: boolean;
+  attempt: number;
+  fields: GeneratedProductCopy;
+  colourHex: { name: string; hex: string }[];
+  known: string[];
+  inputTokens?: number;
+  outputTokens?: number;
+  startedAt: Date | null;
+}) {
+  await completeGenerationJob({
+    id: input.id,
+    providerId: input.providerId,
+    model: input.model,
+    fallbackUsed: input.fallbackUsed,
+    attempt: input.attempt,
+    output: {
+      ...keepKnownDepartments(input.fields, input.known),
+      ...(input.colourHex.length > 0 ? { colours: input.colourHex } : {}),
+    },
+    inputTokens: input.inputTokens,
+    outputTokens: input.outputTokens,
+    startedAt: input.startedAt,
+  });
+  await applyColourHex(input.sessionId, input.colourHex);
 }
 
 async function modelImage(image: { storageKey: string; modelKey: string | null }) {
@@ -298,15 +332,23 @@ export async function acceptLocalResult(gate: Gate, jobId: string, body: { text?
   }
   if (body.text) {
     try {
-      const fields = parseProductGeneration(body.text);
-      const known = (await storeCatalogue(session.storeId)).map((department) => department.name);
-      await completeGenerationJob({
+      const catalogue = await storeCatalogue(session.storeId);
+      const known = catalogue.map((department) => department.name);
+      const colourHex = colourHexFromGeneration(body.text);
+      const fields = productCopyFromLocalText(body.text, {
+        departments: known,
+        categories: catalogue.flatMap((department) => department.categories),
+      });
+      await finishCopy({
         id: current.id,
+        sessionId: session.id,
         providerId: primary.id,
         model: primary.model,
         fallbackUsed: false,
         attempt: 1,
-        output: keepKnownDepartments(fields, known),
+        fields,
+        colourHex,
+        known,
         startedAt: current.startedAt,
       });
       return generationForStaff(gate, jobId);
@@ -340,10 +382,10 @@ async function runCloudFallback(job: GenerationRow, session: UploadSession, prov
       await failGenerationJob(job.id, "invalid_input", "The baseline photograph could not be read.", job.startedAt);
       return;
     }
-    const prompt = await activePrompt();
+    const prompt = await activePrompt(session.storeId);
     const catalogue = await storeCatalogue(session.storeId);
     const knownDepartments = catalogue.map((department) => department.name);
-    const { usage, ...fields } = await generateWith(fallback, {
+    const { usage, colourHex, ...fields } = await generateWith(fallback, {
       image,
       systemPrompt: prompt?.body || DEFAULT_SYSTEM_PROMPT,
       additionalPrompt: session.additionalPrompt,
@@ -352,13 +394,16 @@ async function runCloudFallback(job: GenerationRow, session: UploadSession, prov
       departments: knownDepartments,
       categories: catalogue.map((department) => ({ department: department.name, names: department.categories })),
     });
-    await completeGenerationJob({
+    await finishCopy({
       id: job.id,
+      sessionId: session.id,
       providerId: fallback.id,
       model: fallback.model,
       fallbackUsed: true,
       attempt: 2,
-      output: keepKnownDepartments(fields, knownDepartments),
+      fields,
+      colourHex,
+      known: knownDepartments,
       inputTokens: usage.inputTokens,
       outputTokens: usage.outputTokens,
       startedAt: job.startedAt,

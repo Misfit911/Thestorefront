@@ -3,6 +3,7 @@ import { db } from "@/lib/db/index";
 import { orderItems, orders, products, productColors, productImages, productSizes, stores } from "@/lib/db/schema";
 import { ensureStock, releaseStock, takeStock } from "@/lib/inventory";
 import { recordNewOrder, recordSoldOut } from "@/lib/alerts";
+import { sendOrderPush } from "@/lib/alerts";
 import { sendOrderReceipt, sendOrderStatusEmail, sendPlacedOrderNotification } from "@/lib/email";
 import { deliveryFeeFor, shillingsFromCents } from "@/lib/money";
 import { pickupLines, shopLocationText } from "@/lib/place";
@@ -546,7 +547,7 @@ export async function updateOrderStatus(orderId: string, next: string) {
   } catch (error) {
     console.error("Sold-out alert failed", error);
   }
-  const [shop] = await db.select({ plan: stores.plan }).from(stores).where(eq(stores.id, notice.storeId)).limit(1);
+  const [shop] = await db.select({ plan: stores.plan, slug: stores.slug }).from(stores).where(eq(stores.id, notice.storeId)).limit(1);
   if (shop?.plan === "link") return;
   await sendOrderStatusEmail({
     to: notice.email,
@@ -556,6 +557,12 @@ export async function updateOrderStatus(orderId: string, next: string) {
     fulfillment: notice.fulfillment,
     totalCents: notice.totalCents,
   });
+  await sendOrderPush(orderId, {
+    title: "Order update",
+    body: `${notice.orderNumber} is now ${next.replaceAll("_", " ")}`,
+    url: shop?.slug ? `/${shop.slug}` : "/",
+    storeId: notice.storeId,
+  }).catch((error) => console.error("Order push failed", error));
 }
 
 export function mpesaAmount(totalCents: number) {

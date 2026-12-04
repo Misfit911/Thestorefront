@@ -4,9 +4,11 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createStoreFromApplicationAction, saveFooterAction, saveHelpAction } from "@/app/admin/actions";
 import type { FooterItem, HelpItem, StockAlert, StorefrontPayload } from "@/lib/types";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { formatKes } from "@/lib/money";
 import { planOffer } from "@/lib/plans";
 import { CUSTOMS_SLUG } from "@/lib/stores";
+import { IconDownload } from "@/components/storefront/icons";
 
 export function Accordion({ title, children, inset = false }: { title: string; children: React.ReactNode; inset?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -111,6 +113,8 @@ export function DashboardPanel({
   return (
     <div className="space-y-4">
       <section className="rounded-2xl bg-white p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
         <p className="text-sm text-muted">Welcome back</p>
         <h2 className="text-2xl font-medium">{data.settings.companyName}</h2>
         <p className="mt-1 text-sm text-muted">
@@ -120,6 +124,9 @@ export function DashboardPanel({
             : ` · ${data.settings.subscriptionStatus}`}
           {offer.setupOptional ? " · setup optional" : " · setup required"}
         </p>
+          </div>
+          <ThemeToggle />
+        </div>
       </section>
       <section className="grid gap-3 sm:grid-cols-3">
         <article className="rounded-2xl bg-white p-4"><p className="text-sm text-muted">Orders today</p><p className="text-2xl font-medium">{formatKes(orderStats.todayCents)}</p></article>
@@ -227,7 +234,7 @@ export function ApplicationsPanel({
           <label className="mt-3 block text-sm">Studio password
             <input type="password" className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={password[application.id] ?? ""} onChange={(event) => setPassword({ ...password, [application.id]: event.target.value })} />
           </label>
-          <button className="mt-3 rounded-full bg-ink px-4 py-2 text-sm text-white" type="submit">Create store</button>
+          <button className="mt-3 rounded-full bg-ink px-4 py-2 text-sm text-canvas" type="submit">Create store</button>
         </form>
       ))}
       {message ? <p className="text-sm">{message}</p> : null}
@@ -266,7 +273,7 @@ export function FooterEditor({ data, embedded = false }: { data: StorefrontPaylo
           <button type="button" className="text-sm underline" onClick={() => setItems([...items, { id: crypto.randomUUID(), kind: "text", title: "New item", body: "", sort: items.length }])}>Add item</button>
           <button type="button" className="text-sm underline" onClick={() => setItems([...items, { id: crypto.randomUUID(), kind: "contact", title: "Contact", body: "", sort: items.length }])}>Add contact</button>
         </div>
-        <button className="rounded-full bg-ink px-4 py-2 text-sm text-white" type="submit">Save footer</button>
+        <button className="rounded-full bg-ink px-4 py-2 text-sm text-canvas" type="submit">Save footer</button>
       </form>
       </Accordion>
       <Accordion title="Help questions" inset={embedded}>
@@ -288,7 +295,7 @@ export function FooterEditor({ data, embedded = false }: { data: StorefrontPaylo
           </div>
         ))}
         <button type="button" className="text-sm underline disabled:opacity-40" disabled={data.settings.slug === CUSTOMS_SLUG && help.length >= 6} onClick={() => setHelp([...help, { id: crypto.randomUUID(), question: "", answer: "", sort: help.length }])}>Add question</button>
-        <button className="rounded-full bg-ink px-4 py-2 text-sm text-white" type="submit">Save help</button>
+        <button className="rounded-full bg-ink px-4 py-2 text-sm text-canvas" type="submit">Save help</button>
       </form>
       </Accordion>
       {message ? <p className="text-sm">{message}</p> : null}
@@ -311,7 +318,7 @@ const ONBOARDING = [
   },
   {
     title: "Main categories",
-    body: "The groups inside a department, such as Dresses or Shoes. They show as tabs above the products. A category stays hidden until a product uses it. Drag a row to change the order. A shop can have 5 departments.",
+    body: "The groups inside a department, such as Dresses or Shoes. They show as tabs above the products. A category stays hidden until a product uses it. Drag a row to change the order. A shop can have 10 main categories.",
   },
   {
     title: "Subtitle",
@@ -343,17 +350,22 @@ const ONBOARDING = [
   },
   {
     title: "Help questions",
-    body: "The questions and answers on the Help page. Shoppers open Help from the bottom of the shop. Edit these under Business, in Business rules.",
+    body: "The questions and answers on the Help page. Shoppers open Help from the bottom of the shop. Edit these under Settings, in Business rules.",
+  },
+  {
+    title: "AI Product Studio",
+    body: "Add a colour, set its sizes and stock, and add up to 7 photographs. Select one baseline photo. Generate writes the name, subtitle, and description from that photograph. Save puts the product on the shop. Save draft keeps it off the shop.",
   },
 ];
 
-export function OnboardingPanel() {
+export function OnboardingPanel({ mode = "platform" }: { mode?: "platform" | "store" }) {
+  const items = ONBOARDING.filter((item) => mode === "platform" || item.title !== "Heroes");
   return (
     <section className="rounded-2xl bg-white p-4 sm:p-5">
       <h2 className="text-lg font-medium">Onboarding</h2>
-      <p className="mt-1 text-sm text-muted">A short guide to the parts of the shop. Open a section in Catalogue, Products, or Business when you are ready to fill it in.</p>
+      <p className="mt-1 text-sm text-muted">A short guide to the parts of the shop you can edit, including AI Product Studio.</p>
       <dl className="mt-4 space-y-4">
-        {ONBOARDING.map((item) => (
+        {items.map((item) => (
           <div key={item.title} className="border-t border-line pt-4">
             <dt className="font-medium">{item.title}</dt>
             <dd className="mt-1 text-sm leading-6 text-muted">{item.body}</dd>
@@ -376,7 +388,9 @@ export function StudioPush({ storeId }: { storeId: string | null }) {
     <span className="flex items-center gap-2">
       <button
         type="button"
-        className="rounded-full bg-white px-4 py-2 text-sm text-ink"
+        className="rounded-full bg-white p-2.5 text-ink"
+        aria-label="Install Studio and turn on notifications"
+        title="Install Studio"
         onClick={async () => {
           const registration = await navigator.serviceWorker.ready;
           const permission = await Notification.requestPermission();
@@ -406,7 +420,7 @@ export function StudioPush({ storeId }: { storeId: string | null }) {
           }
         }}
       >
-        Install Studio
+        <IconDownload className="h-5 w-5" />
       </button>
       {note ? <span className="text-xs" role="status">{note}</span> : null}
     </span>

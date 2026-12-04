@@ -6,7 +6,7 @@ export type HelpItem = {
   answer: string;
 };
 
-export function helpGuide(settings: StoreSettings) {
+export function helpGuide(settings: Pick<StoreSettings, "companyName" | "pickupAddress" | "deliveryFeeCents" | "freeDeliveryThresholdCents">) {
   const fee = formatKes(settings.deliveryFeeCents);
   const threshold = formatKes(settings.freeDeliveryThresholdCents);
   const store = settings.companyName;

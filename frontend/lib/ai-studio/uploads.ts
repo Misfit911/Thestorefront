@@ -35,6 +35,38 @@ export function isPrivateStudioKey(key: string) {
   return key.startsWith("ai-studio/");
 }
 
+export function colourStockMatrix(colours: { name: string; sizes: { label: string; quantity: string }[] }[]) {
+  const labels: string[] = [];
+  const seen = new Set<string>();
+  for (const colour of colours) {
+    for (const size of colour.sizes) {
+      const label = size.label.trim();
+      const key = label.toLowerCase();
+      if (!label || size.quantity.trim() === "" || !Number.isFinite(Number(size.quantity)) || seen.has(key)) continue;
+      seen.add(key);
+      labels.push(label);
+    }
+  }
+  const stock = colours.flatMap((colour) =>
+    labels.map((sizeLabel) => {
+      const match = colour.sizes.find(
+        (size) =>
+          size.label.trim().toLowerCase() === sizeLabel.toLowerCase() &&
+          size.quantity.trim() !== "" &&
+          Number.isFinite(Number(size.quantity)),
+      );
+      const quantity = match ? Number(match.quantity) : 0;
+      return {
+        colourName: colour.name.trim().toLowerCase(),
+        sizeLabel,
+        quantity: Number.isFinite(quantity) ? quantity : 0,
+        hidden: !match,
+      };
+    }),
+  );
+  return { sizes: labels.map((label) => ({ label })), stock };
+}
+
 export function missingStockRows(
   colours: string[],
   sizes: string[],

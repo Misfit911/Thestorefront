@@ -3,6 +3,7 @@ import { hashPassword } from "@/lib/passwords";
 import { isPlanId, trialEndFrom } from "@/lib/plans";
 import { isValidStoreSlug, slugifyName } from "@/lib/stores";
 import { safeWebUrl } from "@/lib/web-url";
+import { seedStoreContent } from "@/lib/db/store-content";
 import { writeThemeFile } from "@/lib/theme-file";
 import { db } from "@/lib/db/index";
 import { storeApplications, stores } from "@/lib/db/schema";
@@ -91,5 +92,6 @@ export async function createStoreFromApplication(applicationId: string, password
     .set({ status: "created", storeId: id })
     .where(and(eq(storeApplications.id, applicationId), eq(storeApplications.status, "pending")));
   await writeThemeFile(slug);
+  await seedStoreContent(id);
   return { id, slug, note: social };
 }

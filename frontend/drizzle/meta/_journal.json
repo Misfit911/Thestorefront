@@ -99,6 +99,27 @@
       "when": 1796000000000,
       "tag": "0013_local_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796080000000,
+      "tag": "0014_qwen_local_provider",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796160000000,
+      "tag": "0015_smolvlm_instruct",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796240000000,
+      "tag": "0016_order_push",
+      "breakpoints": true
     }
   ]
 }

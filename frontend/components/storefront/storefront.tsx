@@ -299,7 +299,7 @@ function Shell() {
           <div aria-hidden="true" style={{ height: announcementHeight }} />
           <div
             ref={announcementRef}
-            className={`fixed inset-x-0 top-16 overflow-hidden border-b border-line bg-[#f5f5f5] px-6 py-3 text-center font-[Helvetica_Neue,Helvetica,Arial,sans-serif] text-[13px] font-bold leading-5 text-ink transition-transform duration-300 ease-out ${menuHidesAnnouncement ? "z-[35]" : "z-[45]"} ${barShown ? "translate-y-0" : "-translate-y-full pointer-events-none"}`}
+            className={`fixed inset-x-0 top-16 overflow-hidden border-b border-line bg-canvas px-6 py-3 text-center font-[Helvetica_Neue,Helvetica,Arial,sans-serif] text-[13px] font-bold leading-5 text-ink transition-transform duration-300 ease-out ${menuHidesAnnouncement ? "z-[35]" : "z-[45]"} ${barShown ? "translate-y-0" : "-translate-y-full pointer-events-none"}`}
           >
             <p
               className="mx-auto min-h-10   w-full max-w-3xl text-center"

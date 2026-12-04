@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import {
   adminAuditLogs,
   aiGenerationJobs,
+  aiGenerationResults,
   aiProviderCredentials,
   aiProviders,
   aiStudioLimits,
@@ -392,7 +393,15 @@ export async function removeProvider(actorId: string, id: string) {
   return true;
 }
 
-export async function activePrompt() {
+export async function activePrompt(storeId?: string | null) {
+  if (storeId) {
+    const [storeRow] = await db
+      .select({ id: aiSystemPrompts.id, body: aiSystemPrompts.body, updatedAt: aiSystemPrompts.updatedAt })
+      .from(aiSystemPrompts)
+      .where(and(eq(aiSystemPrompts.storeId, storeId), eq(aiSystemPrompts.active, true)))
+      .limit(1);
+    if (storeRow) return storeRow;
+  }
   const [row] = await db
     .select({ id: aiSystemPrompts.id, body: aiSystemPrompts.body, updatedAt: aiSystemPrompts.updatedAt })
     .from(aiSystemPrompts)
@@ -401,14 +410,15 @@ export async function activePrompt() {
   return row ?? null;
 }
 
-export async function savePrompt(actorId: string, body: string) {
+export async function savePrompt(actorId: string, body: string, storeId?: string | null) {
   const id = crypto.randomUUID();
+  const scope = storeId ? eq(aiSystemPrompts.storeId, storeId) : isNull(aiSystemPrompts.storeId);
   await db.transaction(async (tx) => {
     await tx
       .update(aiSystemPrompts)
       .set({ active: false, updatedAt: new Date() })
-      .where(and(isNull(aiSystemPrompts.storeId), eq(aiSystemPrompts.active, true)));
-    await tx.insert(aiSystemPrompts).values({ id, body, active: true, updatedBy: actorId });
+      .where(and(scope, eq(aiSystemPrompts.active, true)));
+    await tx.insert(aiSystemPrompts).values({ id, storeId: storeId || null, body, active: true, updatedBy: actorId });
     await tx.insert(adminAuditLogs).values({
       id: crypto.randomUUID(),
       actorId,
@@ -466,12 +476,32 @@ export async function listGenerations(storeId: string | null, sessionId?: string
     errorMessage: aiGenerationJobs.errorMessage,
     durationMs: aiGenerationJobs.durationMs,
     createdAt: aiGenerationJobs.createdAt,
+    output: aiGenerationResults.output,
   };
   const filters = [
     storeId ? eq(aiGenerationJobs.storeId, storeId) : undefined,
     sessionId ? eq(aiGenerationJobs.sessionId, sessionId) : undefined,
   ].filter((filter) => filter !== undefined);
-  const query = db.select(columns).from(aiGenerationJobs);
+  const query = db
+    .select(columns)
+    .from(aiGenerationJobs)
+    .leftJoin(aiGenerationResults, eq(aiGenerationResults.jobId, aiGenerationJobs.id));
   const filtered = filters.length > 0 ? query.where(and(...filters)) : query;
-  return filtered.orderBy(desc(aiGenerationJobs.createdAt)).limit(50);
+  const rows = await filtered.orderBy(desc(aiGenerationJobs.createdAt)).limit(50);
+  return rows.map((row) => {
+    const output = row.output && typeof row.output === "object" ? row.output as { name?: unknown } : null;
+    return {
+      id: row.id,
+      sessionId: row.sessionId,
+      storeId: row.storeId,
+      status: row.status,
+      model: row.model,
+      fallbackUsed: row.fallbackUsed,
+      errorCategory: row.errorCategory,
+      errorMessage: row.errorMessage,
+      durationMs: row.durationMs,
+      createdAt: row.createdAt,
+      productName: typeof output?.name === "string" ? output.name : "",
+    };
+  });
 }

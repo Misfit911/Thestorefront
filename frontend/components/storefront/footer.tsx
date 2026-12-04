@@ -5,6 +5,7 @@ import type { FooterItem, HelpItem, StoreSettings } from "@/lib/types";
 import { safeWebUrl } from "@/lib/web-url";
 import { useStore } from "@/components/storefront/context";
 import { IconChevron } from "@/components/storefront/icons";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 export function CopyrightLine({ settings, className }: { settings: StoreSettings; className: string }) {
   const href = safeWebUrl(settings.socialUrl);
@@ -73,7 +74,10 @@ export function Footer({
           </button>
         ),
       )}
-      <CopyrightLine settings={settings} className="border-t border-line py-4 text-sm text-muted" />
+      <div className="flex flex-col gap-3 border-t border-line py-4 md:flex-row md:items-center md:justify-between">
+        <CopyrightLine settings={settings} className="text-sm text-muted" />
+        <ThemeToggle className="self-start text-sm text-muted underline md:self-auto" />
+      </div>
     </footer>
   );
 }

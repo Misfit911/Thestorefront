@@ -178,14 +178,16 @@ export function Catalog() {
             key={chip.id}
             type="button"
             onClick={() => push({ type: "filter", chip: chip.id })}
-            className={`flex shrink-0 items-center gap-1 rounded-full border px-3 py-1.5 text-sm ${chip.active ? "border-ink bg-ink text-white" : "border-line"}`}
+            className={`flex shrink-0 items-center gap-1 rounded-full border px-3 py-1.5 text-sm ${chip.active ? "border-ink bg-ink text-canvas" : "border-line"}`}
           >
             {chip.label}
-            <IconChevron className={chip.active ? "text-white" : ""} />
+            <IconChevron className={chip.active ? "text-canvas" : ""} />
           </button>
         ))}
       </div>
-      {products.length === 0 ? (
+      {data.products.length === 0 ? (
+        <p className="py-16 text-center text-sm text-muted">This shop has no products yet.</p>
+      ) : products.length === 0 ? (
         <p className="py-16 text-center text-sm text-muted">No products match these filters.</p>
       ) : (
         <>
@@ -232,7 +234,7 @@ export function HeroPanel({
         className="absolute inset-0 h-full w-full scale-110 object-cover object-center"
       />
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-black/15" />
-      <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col items-center px-6 pb-8 text-center text-white md:pb-14">
+      <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col items-center px-6 pb-8 text-center text-canvas md:pb-14">
         {eyebrow.trim() ? <p className="text-sm md:text-base">{eyebrow}</p> : null}
         {headline.trim() ? (
           <h2 className="mt-2 max-w-md whitespace-pre-line text-3xl font-black uppercase leading-[0.95] tracking-tight sm:text-4xl md:text-6xl">

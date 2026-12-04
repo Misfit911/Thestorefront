@@ -23,12 +23,14 @@ import {
   saveProductAction,
   saveSettingsAction,
   setProductActiveAction,
+  setVariantQuantityAction,
   storeLogoutAction,
   updateStoreAction,
 } from "@/app/admin/actions";
 import { OrdersPanel } from "@/app/admin/orders-panel";
 import { Accordion, ApplicationsPanel, DashboardPanel, FooterEditor, OnboardingPanel, SeenDot, StudioPush } from "@/components/admin/studio-extra";
 import { AiStudioPanel } from "@/components/admin/ai-studio-panel";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { uploadImageFile } from "@/components/image-field";
 import type { StockAlert } from "@/lib/types";
 import { ImageField } from "@/components/image-field";
@@ -65,7 +67,7 @@ function allowedTabs(mode: StudioMode, hasData: boolean): Tab[] {
     return [...base, "dashboard", "orders", "catalogue", "products", "store", "alerts"];
   }
   if (!hasData) return ["onboarding", "store", "ai-studio"];
-  return ["onboarding", "dashboard", "orders", "catalogue", "products", "store", "notifications", "ai-studio"];
+  return ["onboarding", "orders", "catalogue", "products", "store", "notifications", "ai-studio"];
 }
 
 export function Studio({
@@ -89,7 +91,7 @@ export function Studio({
   orderStats?: { todayCents: number; placedCents: number };
   initialTab?: string;
 }) {
-  const fallbackTab: Tab = data ? "dashboard" : mode === "platform" ? "notifications" : "store";
+  const fallbackTab: Tab = data ? (mode === "store" ? "orders" : "dashboard") : mode === "platform" ? "notifications" : "store";
   const [tab, setTab] = useState<Tab>(startingTab(initialTab, allowedTabs(mode, Boolean(data)), fallbackTab));
   const [orderCount, setOrderCount] = useState(placedCount);
   useEffect(() => {
@@ -152,7 +154,7 @@ export function Studio({
     ["ai-studio", "AI Product Studio", 0],
     ...(data ? [...storeTabs.filter(([id]) => id !== "notifications" && id !== "ai-studio"), alertTab] : [["onboarding", "Onboarding", 0] satisfies TabItem]),
   ];
-  const menuTabs = mode === "platform" ? platformMenu : storeTabs;
+  const menuTabs = mode === "platform" ? platformMenu : storeTabs.filter(([id]) => id !== "dashboard");
   function openTab(id: Tab) {
     setTab(id);
     rememberTab(id);
@@ -166,24 +168,25 @@ export function Studio({
         </div>
         <nav className="flex flex-col gap-1 px-3 pb-6">
           {menuTabs.map(([id, label, count]) => (
-            <button key={id} type="button" onClick={() => openTab(id)} className={`flex items-center justify-between rounded-xl px-3 py-2 text-left text-sm ${tab === id ? "bg-ink text-white" : "hover:bg-[#f6f6f6]"}`}>
+            <button key={id} type="button" onClick={() => openTab(id)} className={`flex items-center justify-between rounded-xl px-3 py-2 text-left text-sm ${tab === id ? "bg-ink text-canvas" : "hover:bg-canvas"}`}>
               <span>
                 {label}
                 {mode === "platform" && data && id === "orders" ? <span className="mt-0.5 block text-xs opacity-70">{data.settings.companyName}</span> : null}
               </span>
-              {count > 0 ? <span className="rounded-full bg-sale px-2 text-xs text-white">{count}</span> : null}
+              {count > 0 ? <span className="rounded-full bg-sale px-2 text-xs text-canvas">{count}</span> : null}
             </button>
           ))}
         </nav>
       </aside>
       <div className="min-w-0 md:h-screen md:overflow-y-auto">
-        <header className="sticky top-0 z-20 bg-ink text-white">
+        <header className="sticky top-0 z-20 bg-ink text-canvas">
           <div className="flex items-center gap-3 px-4 py-3">
             <div className="min-w-0 md:hidden">
-              <p className="truncate text-xs uppercase tracking-wide text-white/70">{title}</p>
+              <p className="truncate text-xs uppercase tracking-wide text-canvas/70">{title}</p>
               <h1 className="text-lg font-medium">Studio</h1>
             </div>
             <div className="ml-auto flex items-center gap-3">
+              <ThemeToggle className="text-sm underline underline-offset-4" />
               <StudioPush storeId={pushStoreId} />
               <form action={mode === "store" && data ? storeLogoutAction.bind(null, data.settings.slug) : logoutAction}>
                 <button type="submit" className="text-sm underline underline-offset-4">Sign out</button>
@@ -192,18 +195,18 @@ export function Studio({
           </div>
           <nav className="no-scrollbar flex gap-2 overflow-x-auto px-4 py-2 md:hidden">
             {menuTabs.map(([id, label, count]) => (
-              <button key={id} type="button" onClick={() => openTab(id)} className={`relative shrink-0 rounded-full px-4 py-2 text-sm ${tab === id ? "bg-white text-ink" : "bg-white/15 text-white"}`}>
+              <button key={id} type="button" onClick={() => openTab(id)} className={`relative shrink-0 rounded-full px-4 py-2 text-sm ${tab === id ? "bg-white text-ink" : "bg-white/15 text-canvas"}`}>
                 {label}
                 {mode === "platform" && data && id === "orders" ? <span className="ml-1 text-xs opacity-70">{data.settings.companyName}</span> : null}
-                {count > 0 ? <span className="ml-2 rounded-full bg-sale px-1.5 text-[10px] text-white">{count}</span> : null}
+                {count > 0 ? <span className="ml-2 rounded-full bg-sale px-1.5 text-[10px] text-canvas">{count}</span> : null}
               </button>
             ))}
           </nav>
           {mode === "platform" ? (
             <div className="flex gap-2 overflow-x-auto px-4 pb-2">
-              <a href="/admin" className={`shrink-0 rounded-full px-4 py-2 text-sm ${data ? "bg-white/15 text-white" : "bg-white text-ink"}`}>All stores</a>
+              <a href="/admin" className={`shrink-0 rounded-full px-4 py-2 text-sm ${data ? "bg-white/15 text-canvas" : "bg-white text-ink"}`}>All stores</a>
               {stores.map((store) => (
-                <a key={store.id} href={`/admin?store=${store.slug}`} className={`shrink-0 rounded-full px-4 py-2 text-sm ${data?.storeId === store.id ? "bg-white text-ink" : "bg-white/15 text-white"}`}>
+                <a key={store.id} href={`/admin?store=${store.slug}`} className={`shrink-0 rounded-full px-4 py-2 text-sm ${data?.storeId === store.id ? "bg-white text-ink" : "bg-white/15 text-canvas"}`}>
                   {store.companyName}
                 </a>
               ))}
@@ -236,7 +239,7 @@ export function Studio({
           {data && tab === "dashboard" ? <DashboardPanel data={data} alerts={alerts} orderStats={orderStats} pushStoreId={pushStoreId} /> : null}
           {data && tab === "store" ? (
             <div className="space-y-4">
-              <StoreForm data={data} allowPassword={mode === "store"} />
+              <StoreForm data={data} allowPassword={mode === "store"} credentials={mode === "platform"} />
               <Accordion title="Business rules">
                 <FooterEditor data={data} embedded />
               </Accordion>
@@ -246,12 +249,12 @@ export function Studio({
           {data && tab === "catalogue" ? (
             <div className="space-y-4">
               <Accordion title="Announcement"><AnnouncementForm data={data} /></Accordion>
-              <Accordion title="Heroes"><HeroForms data={data} /></Accordion>
+              {mode === "platform" ? <Accordion title="Heroes"><HeroForms data={data} /></Accordion> : null}
               <Accordion title="Highlight strip"><Highlights data={data} /></Accordion>
               <Accordion title="Main categories"><Categories data={data} /></Accordion>
             </div>
           ) : null}
-          {data && tab === "products" ? <Products data={data} alerts={alerts} /> : null}
+          {data && tab === "products" ? <Products data={data} alerts={alerts} onStudio={() => openTab("ai-studio")} /> : null}
           {tab === "ai-studio" ? (
             <AiStudioPanel
               mode={mode}
@@ -259,7 +262,7 @@ export function Studio({
               stores={mode === "platform" ? stores.filter((store) => store.slug !== CUSTOMS_SLUG).map((store) => ({ id: store.id, name: store.companyName })) : data && data.settings.slug !== CUSTOMS_SLUG ? [{ id: data.storeId, name: data.settings.companyName }] : []}
             />
           ) : null}
-          {tab === "onboarding" ? <OnboardingPanel /> : null}
+          {tab === "onboarding" ? <OnboardingPanel mode={mode} /> : null}
           <footer className="mt-10 border-t border-line pt-4 text-sm text-muted">
             Need any assistance? Contact us at our{" "}
             <a className="underline underline-offset-4" href="mailto:customsnairobi@gmail.com">email</a>
@@ -323,7 +326,7 @@ function AnnouncementForm({ data }: { data: StorefrontPayload }) {
       }}
     >
       <label className="block text-sm">Announcement<span className="mt-1 block text-xs font-normal text-muted">One announcement per line. They take turns in the announcement bar in the homepage.</span><textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={4} value={announcement} onChange={(event) => setAnnouncement(event.target.value)} /></label>
-      <button className="rounded-full bg-ink px-5 py-2 text-sm text-white" type="submit">Save announcement</button>
+      <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save announcement</button>
       <Notice message={message} />
     </form>
   );
@@ -347,7 +350,7 @@ function PlatformForm({ platform }: { platform: { companyName: string; logo: str
       <p className="text-sm text-muted">This name is the page title for the directory and this studio. This logo is the favicon.</p>
       <label className="block text-sm">Company name<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.companyName} onChange={(event) => setForm({ ...form, companyName: event.target.value })} /></label>
       <ImageField label="Logo" value={form.logo} onChange={(logo) => setForm({ ...form, logo })} />
-      <button className="rounded-full bg-ink px-5 py-2 text-sm text-white" type="submit">Save platform</button>
+      <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save platform</button>
       <Notice message={message} />
     </form>
   );
@@ -437,7 +440,7 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
       </label>
       <label className="block text-sm">{store ? "New password" : "Studio password"}<input type="password" className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label>
       <div className="flex flex-wrap gap-3">
-        <button className="rounded-full bg-ink px-5 py-2 text-sm text-white" type="submit">{store ? "Save store" : "Register store"}</button>
+        <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">{store ? "Save store" : "Register store"}</button>
         {store ? (
           <button
             type="button"
@@ -458,7 +461,7 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
   );
 }
 
-function StoreForm({ data, allowPassword }: { data: StorefrontPayload; allowPassword: boolean }) {
+function StoreForm({ data, allowPassword, credentials }: { data: StorefrontPayload; allowPassword: boolean; credentials: boolean }) {
   const router = useRouter();
   const [form, setForm] = useState({
     companyName: data.settings.companyName,
@@ -519,26 +522,30 @@ function StoreForm({ data, allowPassword }: { data: StorefrontPayload; allowPass
           </div>
           <label className="block text-sm">Description<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
           <label className="block text-sm">Social page<span className="mt-1 block text-xs font-normal text-muted">The shop name in the copyright links here.</span><input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.socialUrl} onChange={(event) => setForm({ ...form, socialUrl: event.target.value })} placeholder="https://instagram.com/yourshop" /></label>
-          <label className="block text-sm">Pickup address<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={2} value={form.pickupAddress} onChange={(event) => setForm({ ...form, pickupAddress: event.target.value })} /></label>
+          {credentials ? <label className="block text-sm">Pickup address<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={2} value={form.pickupAddress} onChange={(event) => setForm({ ...form, pickupAddress: event.target.value })} /></label> : null}
           {allowPassword ? <label className="block text-sm">Set new password<input type="password" className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label> : null}
-          <button className="rounded-full bg-ink px-5 py-2 text-sm text-white" type="submit">Save changes</button>
+          <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save changes</button>
         </div>
       </Accordion>
       <Accordion title="Payment details">
         <div className="space-y-3">
           <label className="block text-sm">Delivery fee (KES)<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.deliveryFeeKes} onChange={(event) => setForm({ ...form, deliveryFeeKes: event.target.value })} /></label>
           <label className="block text-sm">Free delivery from (KES)<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.freeDeliveryThresholdKes} onChange={(event) => setForm({ ...form, freeDeliveryThresholdKes: event.target.value })} /></label>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.pickupEnabled} onChange={(event) => setForm({ ...form, pickupEnabled: event.target.checked })} /> Offer pickup</label>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.deliveryEnabled} onChange={(event) => setForm({ ...form, deliveryEnabled: event.target.checked })} /> Offer delivery</label>
-          <label className="block text-sm">Pickup Mtaani account<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mtaaniAccount} onChange={(event) => setForm({ ...form, mtaaniAccount: event.target.value })} placeholder="Leave blank until this shop has an account" /></label>
-          <label className="block text-sm">Till or paybill<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaShortcode} onChange={(event) => setForm({ ...form, mpesaShortcode: event.target.value })} /></label>
-          <label className="block text-sm">Passkey<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaPasskey} onChange={(event) => setForm({ ...form, mpesaPasskey: event.target.value })} /></label>
-          <label className="block text-sm">Consumer key<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaConsumerKey} onChange={(event) => setForm({ ...form, mpesaConsumerKey: event.target.value })} /></label>
-          <label className="block text-sm">Consumer secret<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaConsumerSecret} onChange={(event) => setForm({ ...form, mpesaConsumerSecret: event.target.value })} /></label>
-          <h3 className="pt-2 text-sm font-medium">Card for this shop</h3>
-          <label className="block text-sm">Publishable key<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.stripePublishableKey} onChange={(event) => setForm({ ...form, stripePublishableKey: event.target.value })} /></label>
-          <label className="block text-sm">Secret key<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.stripeSecretKey} onChange={(event) => setForm({ ...form, stripeSecretKey: event.target.value })} /></label>
-          <button className="rounded-full bg-ink px-5 py-2 text-sm text-white" type="submit">Save changes</button>
+          {credentials ? (
+            <>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.pickupEnabled} onChange={(event) => setForm({ ...form, pickupEnabled: event.target.checked })} /> Offer pickup</label>
+              <label className="block text-sm">Pickup Mtaani account<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mtaaniAccount} onChange={(event) => setForm({ ...form, mtaaniAccount: event.target.value })} placeholder="Leave blank until this shop has an account" /></label>
+              <label className="block text-sm">Till or paybill<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaShortcode} onChange={(event) => setForm({ ...form, mpesaShortcode: event.target.value })} /></label>
+              <label className="block text-sm">Passkey<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaPasskey} onChange={(event) => setForm({ ...form, mpesaPasskey: event.target.value })} /></label>
+              <label className="block text-sm">Consumer key<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaConsumerKey} onChange={(event) => setForm({ ...form, mpesaConsumerKey: event.target.value })} /></label>
+              <label className="block text-sm">Consumer secret<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaConsumerSecret} onChange={(event) => setForm({ ...form, mpesaConsumerSecret: event.target.value })} /></label>
+              <h3 className="pt-2 text-sm font-medium">Card for this shop</h3>
+              <label className="block text-sm">Publishable key<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.stripePublishableKey} onChange={(event) => setForm({ ...form, stripePublishableKey: event.target.value })} /></label>
+              <label className="block text-sm">Secret key<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.stripeSecretKey} onChange={(event) => setForm({ ...form, stripeSecretKey: event.target.value })} /></label>
+            </>
+          ) : null}
+          <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save changes</button>
         </div>
       </Accordion>
       <Notice message={message} />
@@ -609,7 +616,7 @@ function HeroForm({ hero, storeId }: { hero: Hero; storeId: string }) {
       <label className="block text-sm">Headline<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={2} value={form.headline} onChange={(event) => setForm({ ...form, headline: event.target.value })} /></label>
       <label className="block text-sm">Button<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.buttonLabel} onChange={(event) => setForm({ ...form, buttonLabel: event.target.value })} /></label>
       <ImageField label="Background image" value={form.image} onChange={(image) => setForm({ ...form, image })} />
-      <button className="rounded-full bg-ink px-5 py-2 text-sm text-white" type="submit">Save hero</button>
+      <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save hero</button>
       <Notice message={message} />
     </form>
   );
@@ -635,7 +642,7 @@ function HeroCreate({ storeId, department }: { storeId: string; department: stri
       <label className="block text-sm">Headline<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={2} value={form.headline} onChange={(event) => setForm({ ...form, headline: event.target.value })} /></label>
       <label className="block text-sm">Button<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.buttonLabel} onChange={(event) => setForm({ ...form, buttonLabel: event.target.value })} /></label>
       <ImageField label="Background image" value={form.image} onChange={(image) => setForm({ ...form, image })} />
-      <button className="rounded-full bg-ink px-5 py-2 text-sm text-white" type="submit">Add hero</button>
+      <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Add hero</button>
       <Notice message={message} />
     </form>
   );
@@ -726,7 +733,7 @@ function Highlights({ data }: { data: StorefrontPayload }) {
       ) : null}
       <button
         type="button"
-        className="rounded-full bg-ink px-5 py-2 text-sm text-white disabled:opacity-40"
+        className="rounded-full bg-ink px-5 py-2 text-sm text-canvas disabled:opacity-40"
         disabled={!image.trim() || !productId}
         onClick={async () => {
           if (!productId) return;
@@ -802,7 +809,7 @@ function Categories({ data }: { data: StorefrontPayload }) {
   }
   return (
     <div className={`min-w-0 ${busy ? "opacity-70" : ""}`}>
-      <p className="mt-1 text-sm text-muted">{customs ? `${ownDepartments.length} main categories. The desktop header and the phone catalogue row show 5. The rest stay in the menu.` : `${ownDepartments.length} of ${MAX_DEPARTMENTS}. Drag a row up or down to set the order on the shop. Subcategories stay under their main category. The shop only shows a category that has products.`}</p>
+      <p className="mt-1 text-sm text-muted">{customs ? `${ownDepartments.length} main categories. The desktop header and the phone catalogue row show the first ones. The rest stay in the menu.` : `${ownDepartments.length} of ${MAX_DEPARTMENTS}. Drag a row up or down to set the order on the shop. Subcategories stay under their main category. The shop only shows a category that has products.`}</p>
       {ownDepartments.map((entry, index) => {
         const subs = data.categories.filter((category) => category.department === entry.slug).sort((left, right) => left.sort - right.sort);
         const subIds = subs.map((category) => category.id);
@@ -859,7 +866,7 @@ function Categories({ data }: { data: StorefrontPayload }) {
         <button
           type="button"
           disabled={atCap}
-          className="rounded-full bg-ink px-4 py-2 text-sm text-white disabled:opacity-40"
+          className="rounded-full bg-ink px-4 py-2 text-sm text-canvas disabled:opacity-40"
           onClick={async () => {
             const result = await addDepartmentAction({ storeId: data.storeId, name: mainName });
             setMessage("error" in result ? result.error : "Added");
@@ -880,7 +887,7 @@ function Categories({ data }: { data: StorefrontPayload }) {
         <input className="rounded-lg border border-line px-3 py-2" value={name} onChange={(event) => setName(event.target.value)} placeholder="Category name" />
         <button
           type="button"
-          className="rounded-full bg-ink px-4 py-2 text-sm text-white"
+          className="rounded-full bg-ink px-4 py-2 text-sm text-canvas"
           onClick={async () => {
             const result = await addCategoryAction({ storeId: data.storeId, name, department });
             setMessage("error" in result ? result.error : "Added");
@@ -975,7 +982,70 @@ function fromProduct(product: Product): ProductDraft {
   };
 }
 
-function Products({ data, alerts }: { data: StorefrontPayload; alerts: StockAlert[] }) {
+function StockEditor({ data, product }: { data: StorefrontPayload; product: Product }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const lock = useRef(false);
+  const groups = new Map<string, Product["stock"]>();
+  for (const row of product.stock.filter((item) => !item.hidden)) {
+    const name = row.colorName || "Default";
+    groups.set(name, [...(groups.get(name) ?? []), row]);
+  }
+  async function commit(row: Product["stock"][number], quantity: number) {
+    if (lock.current || !Number.isFinite(quantity)) return;
+    lock.current = true;
+    setError(null);
+    const result = await setVariantQuantityAction(data.storeId, product.id, row.colorName, row.sizeLabel, quantity);
+    lock.current = false;
+    if ("error" in result && result.error) {
+      setError(result.error);
+      return;
+    }
+    router.refresh();
+  }
+  return (
+    <div className="mt-2">
+      <button type="button" className="underline" onClick={() => setOpen((value) => !value)}>{open ? "Hide stock" : "Stock"}</button>
+      {open ? (
+        <div className="mt-2 space-y-3">
+          {[...groups.entries()].map(([colour, rows]) => (
+            <div key={colour}>
+              <p className="font-medium">{colour}</p>
+              <div className="mt-1 flex flex-wrap gap-3">
+                {rows.map((row) => {
+                  const key = `${row.colorName}|${row.sizeLabel}`;
+                  const shown = draft[key] ?? String(row.quantity);
+                  return (
+                    <div key={key} className="flex items-center gap-1">
+                      <span>{row.sizeLabel || "One size"}</span>
+                      <button type="button" className="rounded-full border border-line px-2" onClick={() => void commit(row, Math.max(0, row.quantity - 1))}>−</button>
+                      <input
+                        className="w-16 rounded-lg border border-line px-2 py-1"
+                        inputMode="numeric"
+                        value={shown}
+                        onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value }))}
+                        onBlur={() => {
+                          const quantity = Number(shown);
+                          if (Number.isFinite(quantity) && quantity !== row.quantity) void commit(row, quantity);
+                        }}
+                      />
+                      <button type="button" className="rounded-full border border-line px-2" onClick={() => void commit(row, row.quantity + 1)}>+</button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+          {error ? <p className="text-sale">{error}</p> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Products({ data, alerts, onStudio }: { data: StorefrontPayload; alerts: StockAlert[]; onStudio: () => void }) {
   const router = useRouter();
   const [editing, setEditing] = useState<ProductDraft | null>(null);
   const [visibility, setVisibility] = useState<Record<string, boolean>>({});
@@ -983,15 +1053,18 @@ function Products({ data, alerts }: { data: StorefrontPayload; alerts: StockAler
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const products = needle ? data.products.filter((product) => product.name.toLowerCase().includes(needle)) : data.products;
-  if (editing) return <ProductForm data={data} initial={editing} alerts={alerts} onDone={() => setEditing(null)} />;
+  if (editing) return <ProductForm data={data} initial={editing} alerts={alerts} onDone={() => setEditing(null)} onStudio={onStudio} />;
   return (
     <div className="min-w-0 overflow-hidden rounded-2xl bg-white p-4 sm:p-5">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-medium">Products</h2>
         {data.settings.slug === CUSTOMS_SLUG ? null : (
-          <button type="button" className="rounded-full bg-ink px-4 py-2 text-sm text-white" onClick={() => setEditing(blankProduct(data))}>
-            New product
-          </button>
+          <div className="flex gap-2">
+            <button type="button" className="rounded-full border border-line px-4 py-2 text-sm" onClick={onStudio}>Use AI Product Studio</button>
+            <button type="button" className="rounded-full bg-ink px-4 py-2 text-sm text-canvas" onClick={() => setEditing(blankProduct(data))}>
+              New product
+            </button>
+          </div>
         )}
       </div>
       <label className="mt-4 block text-sm">
@@ -1002,7 +1075,8 @@ function Products({ data, alerts }: { data: StorefrontPayload; alerts: StockAler
         {products.map((product) => {
           const visible = visibility[product.id] ?? product.active;
           return (
-            <li key={product.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+            <li key={product.id} className="py-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="break-words font-medium">
                   {product.name}{" "}
@@ -1048,6 +1122,8 @@ function Products({ data, alerts }: { data: StorefrontPayload; alerts: StockAler
                   Delete
                 </button>
               </div>
+              </div>
+              <StockEditor data={data} product={product} />
             </li>
           );
         })}
@@ -1085,7 +1161,7 @@ function imagesFromGroups(groups: ImageGroup[]) {
   return rows.length > 0 ? rows : [{ image: "", alt: "", colorName: null }];
 }
 
-function ProductForm({ data, initial, alerts, onDone }: { data: StorefrontPayload; initial: ProductDraft; alerts: StockAlert[]; onDone: () => void }) {
+function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: StorefrontPayload; initial: ProductDraft; alerts: StockAlert[]; onDone: () => void; onStudio: () => void }) {
   const router = useRouter();
   const [form, setForm] = useState(initial);
   const [imageGroups, setImageGroups] = useState(() =>
@@ -1134,7 +1210,10 @@ function ProductForm({ data, initial, alerts, onDone }: { data: StorefrontPayloa
       }}
     >
       <button type="button" className="text-sm underline" onClick={onDone}>Back to products</button>
-      <h2 className="text-lg font-medium">{form.id ? "Edit product" : "New product"}</h2>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-lg font-medium">{form.id ? "Edit product" : "New product"}</h2>
+        {form.id ? null : <button type="button" className="rounded-full border border-line px-4 py-2 text-sm" onClick={onStudio}>Use AI Product Studio</button>}
+      </div>
       {form.sourceShop ? (
         <label className="block text-sm">Shop
           <input readOnly className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2" value={`${form.sourceShop.name}${form.sourceShop.location ? ` · ${form.sourceShop.location}` : ""}`} />
@@ -1391,7 +1470,7 @@ function ProductForm({ data, initial, alerts, onDone }: { data: StorefrontPayloa
       </div>
 
       <div className="flex gap-3">
-        <button className="rounded-full bg-ink px-5 py-2 text-sm text-white" type="submit">Save product</button>
+        <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save product</button>
         {form.id ? (
           <button
             type="button"

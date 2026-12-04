@@ -68,7 +68,7 @@ function button(href: string, label: string) {
 
 export function welcomeEmail(input: { fullName: string; to: string }) {
   const url = siteUrl();
-  const subject = "Welcome to the Community of Custom Kenya Members";
+  const subject = "Welcome to the Community of Customs Kenya Members";
   const first = input.fullName.trim().split(/\s+/)[0] || "there";
   const html = wrapEmail(
     subject,

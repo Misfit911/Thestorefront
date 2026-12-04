@@ -22,6 +22,7 @@ import {
 import { planOffer, productCap, trialEndFrom } from "@/lib/plans";
 import { ensureCustomsStore } from "@/lib/db/customs-store";
 import { CUSTOMS_SLUG, hasDepartmentRoom, isValidStoreSlug, slugifyName } from "@/lib/stores";
+import { seedStoreContent } from "@/lib/db/store-content";
 import { deleteThemeFile, renameThemeFile, writeThemeFile } from "@/lib/theme-file";
 import type { ProductInput } from "@/lib/validators";
 
@@ -107,6 +108,7 @@ export async function createStore(input: {
     trialEndsAt: input.subscriptionStatus === "trial" ? trialEndFrom() : null,
   });
   await writeThemeFile(input.slug);
+  await seedStoreContent(id);
   return id;
 }
 
@@ -246,7 +248,7 @@ export async function saveSettings(
 export async function addDepartment(storeId: string, name: string) {
   const [store] = await db.select({ slug: stores.slug }).from(stores).where(eq(stores.id, storeId)).limit(1);
   const rows = await db.select().from(departments).where(eq(departments.storeId, storeId));
-  if (store?.slug !== CUSTOMS_SLUG && !hasDepartmentRoom(rows.length)) throw new StoreEditError("A store can have at most 5 main categories");
+  if (store?.slug !== CUSTOMS_SLUG && !hasDepartmentRoom(rows.length)) throw new StoreEditError("A store can have at most 10 main categories");
   const base = slugifyName(name);
   if (!base) throw new StoreEditError("Use a category name with letters or numbers");
   let slug = base;
@@ -438,6 +440,18 @@ async function editorOwns(storeId: string, productStoreId: string) {
   if (storeId === productStoreId) return true;
   const [store] = await db.select({ slug: stores.slug }).from(stores).where(eq(stores.id, storeId)).limit(1);
   return store?.slug === CUSTOMS_SLUG;
+}
+
+export async function setVariantQuantity(storeId: string, productId: string, colorName: string, sizeLabel: string, quantity: number) {
+  const [product] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
+  if (!product || !(await editorOwns(storeId, product.storeId))) return false;
+  const next = Math.max(0, Math.floor(quantity));
+  const updated = await db
+    .update(productInventory)
+    .set({ quantity: next })
+    .where(and(eq(productInventory.productId, productId), eq(productInventory.colorName, colorName), eq(productInventory.sizeLabel, sizeLabel)))
+    .returning({ id: productInventory.id });
+  return updated.length > 0;
 }
 
 export async function setProductActive(storeId: string, id: string, active: boolean) {

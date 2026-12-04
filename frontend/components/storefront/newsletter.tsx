@@ -45,10 +45,10 @@ export function Newsletter() {
   }
 
   return (
-    <section className="bg-[#0c1411] px-6 py-25 text-center text-white" style={{margin: "25px 0 25px"}}>
-      <h2 className="text-4xl font-black leading-[0.95] tracking-tight md:text-6xl">Become Member</h2>
-      <p className="mt-4 text-base text-white/90">Join other Members by creating an account then sign in to access Members Only price deals.</p>
-      <p className="mt-4 text-base text-white/90">Sign up below to be the first to get the latest news and product updates.</p>
+    <section className="bg-[#0c1411] px-6 py-25 text-center text-canvas" style={{margin: "25px 0 25px"}}>
+      <h2 className="text-4xl text-white font-black leading-[0.95] tracking-tight md:text-6xl">Become a Member</h2>
+      <p className="mt-4 text-base text-white/90">Join other Members by creating an account then sign in to access Members Only price deals. Sign up below to be the first to get the latest news and product updates.</p>
+      
       {status === "done" || status === "removing" ? (
         <div className="mt-8">
           <p className="text-sm tracking-wide">You&apos;re on the list.</p>
@@ -56,13 +56,13 @@ export function Newsletter() {
             type="button"
             onClick={() => void unsubscribe()}
             disabled={status === "removing"}
-            className="mt-4 text-sm font-normal text-white underline decoration-white underline-offset-4 disabled:opacity-60"
+            className="mt-4 text-sm font-normal text-white  underline decoration-white underline-offset-4 disabled:opacity-60"
           >
             {status === "removing" ? "Unsubscribing" : "Unsubscribe"}
           </button>
         </div>
       ) : status === "removed" ? (
-        <p className="mt-8 text-sm tracking-wide">You have been unsubscribed.</p>
+        <p className="mt-8 text-sm text-white tracking-wide">You have been unsubscribed.</p>
       ) : (
         <form onSubmit={(event) => void submit(event)} className="mx-auto mt-8 flex w-full max-w-xl flex-col gap-3 sm:flex-row">
           <label className="min-w-0 flex-1 text-left">
@@ -76,7 +76,7 @@ export function Newsletter() {
               className="w-full border border-white bg-transparent px-4 py-3 text-white outline-none placeholder:text-white/70"
             />
           </label>
-          <button type="submit" disabled={status === "saving"} className="shrink-0 bg-white px-8 py-3 text-sm font-semibold tracking-widest text-black disabled:opacity-60">
+          <button type="submit" disabled={status === "saving"} className="shrink-0 bg-canvas px-8 py-3 text-sm font-semibold tracking-widest text-signup disabled:opacity-60">
             {status === "saving" ? "SAVING" : "SIGN UP"}
           </button>
         </form>

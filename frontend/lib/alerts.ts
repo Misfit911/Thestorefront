@@ -18,7 +18,7 @@ export async function sendPush(storeId: string, message: PushMessage) {
   const subs = await db
     .select()
     .from(pushSubscriptions)
-    .where(or(eq(pushSubscriptions.storeId, storeId), isNull(pushSubscriptions.storeId)));
+    .where(and(or(eq(pushSubscriptions.storeId, storeId), isNull(pushSubscriptions.storeId)), isNull(pushSubscriptions.orderId)));
   if (subs.length === 0) return;
   const webpush = await import("web-push");
   webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? "mailto:studio@customskenya.com", process.env.VAPID_PUBLIC_KEY ?? "", process.env.VAPID_PRIVATE_KEY ?? "");
@@ -35,6 +35,31 @@ export async function sendPush(storeId: string, message: PushMessage) {
           await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, sub.id));
         } else {
           console.error("Push failed", error);
+        }
+      }
+    }),
+  );
+}
+
+export async function sendOrderPush(orderId: string, message: PushMessage) {
+  if (!vapidReady()) return;
+  const subs = await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.orderId, orderId));
+  if (subs.length === 0) return;
+  const webpush = await import("web-push");
+  webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? "mailto:studio@customskenya.com", process.env.VAPID_PUBLIC_KEY ?? "", process.env.VAPID_PRIVATE_KEY ?? "");
+  await Promise.all(
+    subs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+          JSON.stringify(message),
+        );
+      } catch (error) {
+        const status = typeof error === "object" && error && "statusCode" in error ? Number(error.statusCode) : 0;
+        if (status === 404 || status === 410) {
+          await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, sub.id));
+        } else {
+          console.error("Order push failed", error);
         }
       }
     }),

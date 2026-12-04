@@ -3,7 +3,7 @@ import { CUSTOMS_FOOTER, CUSTOMS_HELP } from "@/lib/customs-content";
 import { helpGuide } from "@/lib/help";
 import type { StoreSettings } from "@/lib/types";
 import { db } from "@/lib/db/index";
-import { footerItems, helpItems } from "@/lib/db/schema";
+import { footerItems, helpItems, stores } from "@/lib/db/schema";
 
 export const DEFAULT_FOOTER = [
   {
@@ -29,7 +29,21 @@ export const DEFAULT_FOOTER = [
   { kind: "contact", title: "Contact", body: "" },
 ];
 
-export async function ensureStoreContent(storeId: string, settings: StoreSettings) {
+export async function seedStoreContent(storeId: string) {
+  const [row] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
+  if (!row) return;
+  await ensureStoreContent(storeId, {
+    companyName: row.companyName,
+    pickupAddress: row.pickupAddress,
+    deliveryFeeCents: row.deliveryFeeCents,
+    freeDeliveryThresholdCents: row.freeDeliveryThresholdCents,
+  });
+}
+
+export async function ensureStoreContent(
+  storeId: string,
+  settings: Pick<StoreSettings, "companyName" | "pickupAddress" | "deliveryFeeCents" | "freeDeliveryThresholdCents">,
+) {
   const [footer, help] = await Promise.all([
     db.select().from(footerItems).where(eq(footerItems.storeId, storeId)).limit(1),
     db.select().from(helpItems).where(eq(helpItems.storeId, storeId)).limit(1),

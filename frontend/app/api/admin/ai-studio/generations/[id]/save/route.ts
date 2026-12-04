@@ -17,6 +17,7 @@ const saveSchema = z.object({
     )
     .min(1)
     .max(5),
+  publish: z.boolean().optional(),
 });
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {

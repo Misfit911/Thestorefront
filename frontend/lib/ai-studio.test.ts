@@ -3,14 +3,14 @@ import test from "node:test";
 import { decryptSecret, encryptSecret, randomToken, sha256Hex } from "./ai-studio/crypto";
 import { classifyProviderStatus, fallbackAllowed, localFailureFallsBack } from "./ai-studio/fallback";
 import { catalogueProductInput, checkedDepartments } from "./ai-studio/catalogue-product";
-import { buildGenerationRequest, keepKnownDepartments, parseProductGeneration, GenerationParseError } from "./ai-studio/generation";
+import { buildGenerationRequest, buildLocalModelPrompt, colourHexFromGeneration, keepKnownDepartments, normalizeHex, parseProductGeneration, productCopyFromLocalText, GenerationParseError } from "./ai-studio/generation";
 import { acceptGoogleIdentity, googleLinkDecision } from "./ai-studio/google-claims";
 import { canManageAiSettings, canSaveGeneratedProduct, staffScopeAllowed } from "./ai-studio/roles";
 import sharp from "sharp";
 import { beginUpload, endUpload } from "./ai-studio/inflight";
 import { ImageProcessError, processStudioImage } from "./ai-studio/process-image";
-import { isPrivateStudioKey, missingStockRows, sniffImage, validateUploadBatch } from "./ai-studio/uploads";
-import { providerInputSchema, providerReady } from "./ai-studio/validators";
+import { colourStockMatrix, isPrivateStudioKey, missingStockRows, sniffImage, validateUploadBatch } from "./ai-studio/uploads";
+import { LOCAL_MODEL_ID, providerInputSchema, providerReady } from "./ai-studio/validators";
 
 const limits = {
   maxColours: 5,
@@ -49,12 +49,13 @@ test("a local provider is ready without an API key", () => {
   const local = providerInputSchema.safeParse({
     kind: "local",
     label: "On this computer",
-    model: "HuggingFaceTB/SmolVLM-500M-Instruct",
+    model: LOCAL_MODEL_ID,
     enabled: true,
     isDefault: false,
     isFallback: true,
   });
   assert.equal(local.success, true);
+  assert.equal(LOCAL_MODEL_ID, "HuggingFaceTB/SmolVLM-Instruct");
   const gemini = providerInputSchema.safeParse({
     kind: "gemini",
     label: "Baseline",
@@ -97,7 +98,24 @@ test("generation keeps the system rules around untrusted notes and rejects a bad
   assert.match(scoped.user, /400 to 600 characters/);
   assert.equal(scoped.user.includes("150 to 250"), false);
   assert.match(scoped.user, /keys: name, subtitle, description, category, gender, kids, departments, tags/);
+  assert.match(scoped.user, /The product name may include that colour/);
+  assert.match(scoped.user, /Y2K All-Over Print Button-Up/);
+  assert.match(scoped.user, /Streetwear Graphic Collared Top/);
+  assert.match(scoped.user, /# followed by six hex digits/);
   assert.equal(scoped.user.includes("seoTitle"), false);
+  const several = buildGenerationRequest({
+    systemPrompt: "Return valid JSON only.",
+    sizes: ["M"],
+    colours: ["Navy", "Black"],
+  });
+  assert.match(several.user, /Do not put any of these colour names in the product name: Navy, Black/);
+  assert.equal(normalizeHex("1a2b3c"), "#1a2b3c");
+  assert.equal(normalizeHex("#AABBCC"), "#aabbcc");
+  assert.equal(normalizeHex("blue"), null);
+  assert.deepEqual(
+    colourHexFromGeneration(JSON.stringify({ colours: [{ name: "Navy", hex: "000080" }, { name: "Bad", hex: "blue" }] })),
+    [{ name: "Navy", hex: "#000080" }],
+  );
   const concise = buildGenerationRequest({
     systemPrompt: "Return valid JSON only.",
     sizes: ["M"],
@@ -165,6 +183,58 @@ test("generation keeps the system rules around untrusted notes and rejects a bad
   assert.deepEqual(keepKnownDepartments({ ...copy, departments: ["tops", "Invented"] }, ["Tops"]).departments, ["Tops"]);
   assert.throws(() => parseProductGeneration("not json"), GenerationParseError);
   assert.throws(() => parseProductGeneration(JSON.stringify({ name: "Only a name" })), GenerationParseError);
+  const localPrompt = buildLocalModelPrompt({
+    additionalPrompt: "Pale wash",
+    sizes: ["M"],
+    colours: ["Black"],
+    departments: ["Tops"],
+    categories: [{ department: "Tops", names: ["Shirts"] }],
+  });
+  assert.match(localPrompt, /one JSON object and nothing else/);
+  assert.match(localPrompt, /150 to 250 characters/);
+  assert.match(localPrompt, /Tops/);
+  assert.match(localPrompt, /Shirts/);
+  assert.match(localPrompt, /Black/);
+  assert.match(localPrompt, /Pale wash/);
+  assert.match(localPrompt, /The product name may include that colour/);
+  assert.match(localPrompt, /Y2K All-Over Print Button-Up/);
+  assert.match(localPrompt, /# followed by six hex digits/);
+  assert.match(localPrompt, /"name":"Linen shirt"/);
+  const localExampleLine = localPrompt.split("\n").find((line) => line.startsWith("{"));
+  const localExample = JSON.parse(localExampleLine ?? "{}") as { description?: string };
+  assert.ok((localExample.description ?? "").length >= 150 && (localExample.description ?? "").length <= 250);
+  assert.equal(localPrompt.includes("two or three short sentences"), false);
+  assert.equal(localPrompt.includes("400 to 600"), false);
+  const prose = productCopyFromLocalText("A black linen shirt for men. The collar sits soft.", {
+    departments: ["Tops", "Men"],
+    categories: ["Shirts"],
+  });
+  assert.equal(prose.name, "A black linen shirt for men");
+  assert.equal(prose.subtitle, "The collar sits soft");
+  assert.equal(prose.gender, "men");
+  assert.equal(prose.kids, false);
+  assert.equal(prose.category, "General");
+  assert.deepEqual(prose.departments, ["Men"]);
+  assert.deepEqual(prose.tags.slice(0, 3), ["black", "linen", "shirt"]);
+  const childrens = productCopyFromLocalText("A dress for women in Tops. Made for a child.", {
+    departments: ["Tops", "Men"],
+    categories: ["Dresses"],
+  });
+  assert.equal(childrens.gender, "women");
+  assert.equal(childrens.kids, true);
+  assert.deepEqual(childrens.departments, ["Tops"]);
+  const repaired = productCopyFromLocalText(
+    '```json\n{"name":"Linen shirt","subtitle":"Washed linen","description":"A washed linen shirt.","category":"Shirts","gender":"men","kids":false,"departments":["Tops"],"tags":["linen","shirt"],}\n```',
+    { departments: ["Tops"], categories: ["Shirts"] },
+  );
+  assert.equal(repaired.name, "Linen shirt");
+  assert.deepEqual(repaired.tags, ["linen", "shirt"]);
+  assert.throws(() => productCopyFromLocalText("not json", { departments: [], categories: [] }), (error: unknown) => {
+    return error instanceof GenerationParseError && error.category === "malformed";
+  });
+  assert.throws(() => productCopyFromLocalText(JSON.stringify({ name: "Only a name" }), { departments: [], categories: [] }), (error: unknown) => {
+    return error instanceof GenerationParseError && error.category === "missing";
+  });
 });
 
 test("a Google account is refused unless the email already belongs to staff", () => {
@@ -225,6 +295,16 @@ test("upload limits accept seven photographs in five colours and reject the next
   assert.equal(isPrivateStudioKey("uploads/2026/image.webp"), false);
   assert.equal(missingStockRows(["Red"], ["M"], []), true);
   assert.equal(missingStockRows(["Red"], ["M"], [{ colourName: "red", sizeLabel: "m" }]), false);
+  const matrix = colourStockMatrix([
+    { name: "Navy", sizes: [{ label: "S", quantity: "2" }, { label: "M", quantity: "" }] },
+    { name: "Black", sizes: [{ label: "M", quantity: "4" }] },
+  ]);
+  assert.deepEqual(matrix.sizes, [{ label: "S" }, { label: "M" }]);
+  assert.equal(matrix.stock.find((row) => row.colourName === "navy" && row.sizeLabel === "S")?.hidden, false);
+  assert.equal(matrix.stock.find((row) => row.colourName === "navy" && row.sizeLabel === "M")?.hidden, true);
+  assert.equal(matrix.stock.find((row) => row.colourName === "black" && row.sizeLabel === "S")?.hidden, true);
+  assert.equal(matrix.stock.find((row) => row.colourName === "black" && row.sizeLabel === "M")?.quantity, 4);
+  assert.equal(missingStockRows(["navy", "black"], ["S", "M"], matrix.stock), false);
 });
 
 test("processed photographs are webp within the catalogue and thumbnail edges", async () => {

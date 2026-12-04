@@ -19,7 +19,7 @@ export function HelpSheet() {
       <h2 className="mt-2 text-3xl font-medium leading-tight">{guide.title}</h2>
       <p className="mt-4 max-w-xl text-sm leading-6 text-muted">{guide.welcome}</p>
       <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:max-w-xl">
-        <button type="button" onClick={() => store.push({ type: "orders" })} className="rounded-full bg-ink py-3 text-sm text-white">
+        <button type="button" onClick={() => store.push({ type: "orders" })} className="rounded-full bg-ink py-3 text-sm text-canvas">
           Look up an order
         </button>
         <button type="button" onClick={store.toggleAccount} className="rounded-full border border-ink py-3 text-sm">

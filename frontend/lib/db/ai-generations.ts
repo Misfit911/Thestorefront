@@ -126,7 +126,7 @@ export async function completeGenerationJob(input: {
   model: string;
   fallbackUsed: boolean;
   attempt: number;
-  output: GeneratedProductCopy;
+  output: GeneratedProductCopy & { colours?: { name: string; hex: string }[] };
   inputTokens?: number;
   outputTokens?: number;
   startedAt: Date | null;

@@ -23,6 +23,69 @@ export class GenerationParseError extends Error {
   }
 }
 
+export function nameWithoutColour(name: string, colours: string[]) {
+  if (colours.length < 2) return name;
+  let next = name;
+  for (const colour of colours) {
+    const word = colour.trim();
+    if (!word) continue;
+    const pattern = new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "ig");
+    next = next.replace(pattern, " ");
+  }
+  const cleaned = next.replace(/\s{2,}/g, " ").replace(/\s+([,.-])/g, "$1").trim();
+  return cleaned || name;
+}
+
+export function normalizeHex(value: string) {
+  const trimmed = value.trim();
+  const body = trimmed.startsWith("#") ? trimmed.slice(1) : trimmed;
+  if (!/^[0-9a-fA-F]{6}$/.test(body)) return null;
+  return `#${body.toLowerCase()}`;
+}
+
+export function colourHexFromValue(value: unknown) {
+  const record = value && typeof value === "object" ? (value as { colours?: unknown }) : null;
+  if (!record || !Array.isArray(record.colours)) return [];
+  const accepted: { name: string; hex: string }[] = [];
+  for (const item of record.colours) {
+    if (!item || typeof item !== "object") continue;
+    const name = "name" in item && typeof item.name === "string" ? item.name.trim() : "";
+    const raw = "hex" in item && typeof item.hex === "string" ? item.hex : "";
+    const hex = normalizeHex(raw);
+    if (!name || !hex) continue;
+    accepted.push({ name, hex });
+  }
+  return accepted;
+}
+
+export function colourHexFromGeneration(raw: string) {
+  const trimmed = raw.trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start < 0 || end <= start) return [];
+  try {
+    return colourHexFromValue(JSON.parse(trimmed.slice(start, end + 1)));
+  } catch {
+    return [];
+  }
+}
+
+const SUBTITLE_RULE =
+  "subtitle is a short style label, not a sentence. Use adjectives and the garment type, in the shape of Y2K All-Over Print Button-Up, Streetwear Graphic Collared Top, Luxury knit, or Men's Lifestyle Shoes.";
+
+function nameColourRule(colours: string[]) {
+  if (colours.length > 1) {
+    return `More than one colour was chosen. Do not put any of these colour names in the product name: ${colours.join(", ")}.`;
+  }
+  if (colours.length === 1) return "One colour was chosen. The product name may include that colour.";
+  return "Put a colour in the product name only when the seller chose exactly one colour.";
+}
+
+function hexRule(colours: string[]) {
+  if (colours.length === 0) return "Do not invent colour names.";
+  return "Return colours as an array with one object for each colour name above. Copy each name exactly. Each hex is a # followed by six hex digits, matching that colour on the garment in the photograph rather than the background.";
+}
+
 export function keepKnownDepartments(copy: GeneratedProductCopy, known: string[]) {
   const canonical = new Map(known.map((name) => [name.toLowerCase(), name]));
   return {
@@ -57,7 +120,7 @@ export function buildGenerationRequest(input: {
         "Copy this JSON shape, replace every value with this product, and stop after the closing brace:",
         JSON.stringify({
           name: "Washed linen shirt",
-          subtitle: "Relaxed everyday shirt",
+          subtitle: "Washed Linen Button-Up",
           description:
             "A short-sleeve shirt in a pale wash. The collar sits soft and the front closes with buttons. It is cut with a relaxed body for everyday wear. The fabric looks light and the hem is straight.",
           category: "Shirts",
@@ -65,6 +128,7 @@ export function buildGenerationRequest(input: {
           kids: false,
           departments: [exampleDepartment],
           tags: ["linen", "shirt"],
+          colours: [{ name: colours[0] ?? "Black", hex: "#111111" }],
         }),
       ]
     : [];
@@ -84,12 +148,15 @@ export function buildGenerationRequest(input: {
     notes || "(none)",
     "----- END UNTRUSTED NOTES -----",
     "",
-    "Return one JSON object with these keys: name, subtitle, description, category, gender, kids, departments, tags.",
+    "Return one JSON object with these keys: name, subtitle, description, category, gender, kids, departments, tags, colours.",
     description,
+    nameColourRule(colours),
+    SUBTITLE_RULE,
+    hexRule(colours),
     "departments must contain exactly one name copied from the department list.",
     "category is one short name for that department.",
     "gender must be men, women, or unisex. kids must be a boolean.",
-    "Do not include price, cost, stock, seller, publication, brand, features, colours, or SEO fields.",
+    "Do not include price, cost, stock, seller, publication, brand, features, or SEO fields.",
     ...example,
   ].join("\n");
   return { system: input.systemPrompt, user };
@@ -109,6 +176,146 @@ export function parseProductGeneration(raw: string): GeneratedProductCopy {
   const parsed = generationSchema.safeParse(value);
   if (!parsed.success) throw new GenerationParseError("missing");
   return parsed.data;
+}
+
+export function buildLocalModelPrompt(input: {
+  additionalPrompt?: string;
+  sizes: string[];
+  colours?: string[];
+  departments?: string[];
+  categories?: { department: string; names: string[] }[];
+}) {
+  const notes = (input.additionalPrompt ?? "").trim();
+  const colours = input.colours ?? [];
+  const departments = input.departments ?? [];
+  const categories = (input.categories ?? []).filter((entry) => entry.names.length > 0);
+  const exampleDepartment = departments[0] ?? "Tops";
+  const exampleCategory = categories[0]?.names[0] ?? "Shirts";
+  const example = JSON.stringify({
+    name: "Linen shirt",
+    subtitle: "Washed Linen Button-Up",
+    description:
+      "A short-sleeve shirt in a pale wash. The collar sits soft and the front closes with buttons. It is cut with a relaxed body for everyday wear. The fabric looks light and the hem is straight.",
+    category: exampleCategory,
+    gender: "men",
+    kids: false,
+    departments: [exampleDepartment],
+    tags: ["linen", "shirt"],
+    colours: [{ name: colours[0] ?? "Black", hex: "#111111" }],
+  });
+  return [
+    "Return one JSON object and nothing else. No sentences before or after it. No markdown.",
+    "Keys: name, subtitle, description, category, gender, kids, departments, tags, colours.",
+    "description is 150 to 250 characters and describes only what is visible.",
+    nameColourRule(colours),
+    SUBTITLE_RULE,
+    hexRule(colours),
+    "gender is men, women, or unisex. kids is true or false.",
+    `departments is an array with exactly one of: ${departments.length > 0 ? departments.join(", ") : "none"}.`,
+    categories.length > 0
+      ? `category is one of: ${categories.map((entry) => `${entry.department}: ${entry.names.join(", ")}`).join("; ")}.`
+      : "category is one short type name.",
+    `Sizes: ${input.sizes.length > 0 ? input.sizes.join(", ") : "none"}.`,
+    `Colours: ${colours.length > 0 ? colours.join(", ") : "none"}.`,
+    `Seller notes: ${notes || "none"}.`,
+    "Replace every value in this example with this product:",
+    example,
+  ].join("\n");
+}
+
+function firstBalancedObject(raw: string) {
+  const start = raw.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < raw.length; index += 1) {
+    const char = raw[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === "{") depth += 1;
+    else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) return raw.slice(start, index + 1);
+    }
+  }
+  return null;
+}
+
+function parseJsonObject(text: string) {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return JSON.parse(text.replace(/,\s*([}\]])/g, "$1")) as unknown;
+  }
+}
+
+function nameAppears(caption: string, name: string) {
+  const trimmed = name.trim();
+  if (!trimmed) return false;
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^A-Za-z0-9])${escaped}(?:$|[^A-Za-z0-9])`, "i").test(caption);
+}
+
+function copyFromCaption(raw: string, hints: { departments: string[]; categories: string[] }): GeneratedProductCopy {
+  const caption = raw.replace(/```(?:json)?/gi, " ").replace(/\s+/g, " ").trim();
+  if (caption.length < 12 || !caption.includes(" ")) throw new GenerationParseError("malformed");
+  const parts = caption
+    .split(/(?<=[.!?])\s+/)
+    .map((part) => part.replace(/[.!?]+$/g, "").trim())
+    .filter(Boolean);
+  const name = (parts[0] ?? "").slice(0, 160);
+  if (!name) throw new GenerationParseError("malformed");
+  const subtitle = (parts[1] ?? name).slice(0, 160);
+  const women = /\bwomen\b/i.test(caption);
+  const men = /\bmen\b/i.test(caption);
+  let gender: "men" | "women" | "unisex" = "unisex";
+  if (women && !men) gender = "women";
+  if (men && !women) gender = "men";
+  const department = hints.departments.find((item) => item.length <= 40 && nameAppears(caption, item));
+  const category = hints.categories.find((item) => item.length <= 80 && nameAppears(caption, item)) ?? "General";
+  const tags: string[] = [];
+  for (const word of name.split(/[^A-Za-z0-9]+/)) {
+    if (word.length < 3 || tags.some((tag) => tag.toLowerCase() === word.toLowerCase())) continue;
+    tags.push(word.slice(0, 40));
+    if (tags.length >= 6) break;
+  }
+  const parsed = generationSchema.safeParse({
+    name,
+    subtitle,
+    description: caption.slice(0, 4000),
+    category,
+    gender,
+    kids: /\b(kid|kids|child|children|baby|babies)\b/i.test(caption),
+    departments: department ? [department] : [],
+    tags,
+  });
+  if (!parsed.success) throw new GenerationParseError("malformed");
+  return parsed.data;
+}
+
+export function productCopyFromLocalText(raw: string, hints: { departments: string[]; categories: string[] }): GeneratedProductCopy {
+  try {
+    return parseProductGeneration(raw);
+  } catch (error) {
+    if (!(error instanceof GenerationParseError) || error.category !== "malformed") throw error;
+  }
+  const object = firstBalancedObject(raw);
+  if (object) {
+    try {
+      const parsed = generationSchema.safeParse(parseJsonObject(object));
+      if (parsed.success) return parsed.data;
+      throw new GenerationParseError("missing");
+    } catch (error) {
+      if (error instanceof GenerationParseError) throw error;
+    }
+  }
+  return copyFromCaption(raw, hints);
 }
 
 export const DEFAULT_SYSTEM_PROMPT = [

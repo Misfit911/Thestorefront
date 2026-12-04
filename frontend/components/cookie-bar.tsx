@@ -53,7 +53,7 @@ export function CookieBar() {
                 <span>Optional cookies remember preferences and help us understand how the shop is used.</span>
               </label>
             </div>
-            <button type="button" className="mt-6 w-full rounded-full bg-black py-3.5 text-base text-white" onClick={() => save(optional ? "all" : "necessary")}>
+            <button type="button" className="mt-6 w-full rounded-full bg-black py-3.5 text-base text-canvas" onClick={() => save(optional ? "all" : "necessary")}>
               Save preferences
             </button>
           </>
@@ -71,10 +71,10 @@ export function CookieBar() {
               <button type="button" className="w-full rounded-full border border-[#d9d9d9] py-3.5 text-base" onClick={() => setView("preferences")}>
                 Preferences
               </button>
-              <button type="button" className="w-full rounded-full bg-black py-3.5 text-base text-white" onClick={() => save("necessary")}>
+              <button type="button" className="w-full rounded-full bg-black py-3.5 text-base text-canvas" onClick={() => save("necessary")}>
                 Only necessary
               </button>
-              <button type="button" className="w-full rounded-full bg-black py-3.5 text-base text-white" onClick={() => save("all")}>
+              <button type="button" className="w-full rounded-full bg-black py-3.5 text-base text-canvas" onClick={() => save("all")}>
                 Accept all
               </button>
             </div>

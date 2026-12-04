@@ -101,7 +101,7 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
         <button
           type="button"
           disabled={busy}
-          className="mt-4 rounded-full bg-ink px-5 py-2 text-sm text-white disabled:opacity-50"
+          className="mt-4 rounded-full bg-ink px-5 py-2 text-sm text-canvas disabled:opacity-50"
           onClick={async () => {
             setBusy(true);
             setMessage(null);
@@ -148,7 +148,7 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
                 key={id}
                 type="button"
                 onClick={() => setFilter(id)}
-                className={`rounded-full px-3 py-1.5 text-sm ${filter === id ? "bg-ink text-white" : "bg-[#f6f6f6]"}`}
+                className={`rounded-full px-3 py-1.5 text-sm ${filter === id ? "bg-ink text-canvas" : "bg-[#f6f6f6]"}`}
               >
                 {label}
               </button>
@@ -168,7 +168,7 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
             placeholder="Order number, name, email, or phone"
             className="min-w-0 flex-1 rounded-lg border border-line px-3 py-2 text-sm"
           />
-          <button type="submit" className="shrink-0 rounded-full bg-ink px-4 py-2 text-sm text-white">
+          <button type="submit" className="shrink-0 rounded-full bg-ink px-4 py-2 text-sm text-canvas">
             Search
           </button>
         </form>

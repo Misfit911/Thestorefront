@@ -5,7 +5,7 @@ import { missingStockRows } from "@/lib/ai-studio/uploads";
 export const providerKinds = ["gemini", "openai", "openai_compatible", "local"] as const;
 export type ProviderKind = (typeof providerKinds)[number];
 
-export const LOCAL_MODEL_ID = "HuggingFaceTB/SmolVLM-500M-Instruct";
+export const LOCAL_MODEL_ID = "HuggingFaceTB/SmolVLM-Instruct";
 
 export function providerReady(provider: { kind: string; hasKey: boolean }) {
   return provider.kind === "local" || provider.hasKey;
@@ -52,6 +52,7 @@ export const providerPatchSchema = z
 
 export const promptInputSchema = z.object({
   body: z.string().trim().min(20).max(8000),
+  storeId: z.string().trim().max(80).optional().or(z.literal("")),
 });
 
 export const limitsInputSchema = z.object({
@@ -109,7 +110,7 @@ export const uploadSessionSchema = z
     sellingPriceKes: z.number().positive().max(10_000_000),
     additionalPrompt: z.string().trim().max(2000).default(""),
     colours: z.array(colourSchema).min(1).max(5),
-    sizes: z.array(z.object({ label: z.string().trim().min(1).max(40) })).min(1).max(40),
+    sizes: z.array(z.object({ label: z.string().trim().min(1).max(40) })).max(40),
     stock: z
       .array(
         z.object({

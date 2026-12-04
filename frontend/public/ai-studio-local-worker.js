@@ -1,27 +1,53 @@
-import { AutoProcessor, AutoModelForVision2Seq, RawImage, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.4.2";
+import { AutoProcessor, AutoModelForVision2Seq, RawImage, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.2.0";
 
 env.allowLocalModels = false;
 if (env.backends?.onnx?.wasm) env.backends.onnx.wasm.numThreads = 1;
+
+const MODEL_ID = "HuggingFaceTB/SmolVLM-Instruct";
 
 let loadedId = "";
 let processor = null;
 let model = null;
 let cancelled = false;
 let busy = false;
+let pulse = 0;
+let pulseMessage = "";
+
+function say(message) {
+  pulseMessage = message;
+  self.postMessage({ type: "progress", message });
+}
+
+function startPulse() {
+  if (pulse) return;
+  pulse = setInterval(() => {
+    if (!cancelled && pulseMessage) self.postMessage({ type: "progress", message: pulseMessage });
+  }, 15_000);
+}
+
+function stopPulse() {
+  if (!pulse) return;
+  clearInterval(pulse);
+  pulse = 0;
+}
 
 function report(progress) {
   if (progress.status === "progress" && progress.total) {
     const percent = Math.round((progress.loaded / progress.total) * 100);
-    self.postMessage({ type: "progress", message: `Downloading the on-device model ${percent}%` });
+    say(`Downloading the on-device model ${percent}%. The first time is about 1.2 GB.`);
     return;
   }
   if (progress.status === "initiate") {
-    self.postMessage({ type: "progress", message: "Downloading the on-device model" });
+    say("Downloading the on-device model. The first time is about 1.2 GB.");
     return;
   }
   if (progress.status === "ready" || progress.status === "done") {
-    self.postMessage({ type: "progress", message: "Preparing the on-device model" });
+    say("Preparing the on-device model");
   }
+}
+
+function resolveModel() {
+  return MODEL_ID;
 }
 
 async function load(modelId) {
@@ -33,7 +59,7 @@ async function load(modelId) {
   processor = await AutoProcessor.from_pretrained(modelId, { progress_callback: report });
   model = await AutoModelForVision2Seq.from_pretrained(modelId, {
     dtype: {
-      embed_tokens: "q4",
+      embed_tokens: "fp16",
       vision_encoder: "q4",
       decoder_model_merged: "q4",
     },
@@ -74,25 +100,28 @@ self.onmessage = async (event) => {
   }
   busy = true;
   cancelled = false;
+  say("Downloading the on-device model. The first time is about 1.2 GB.");
+  startPulse();
   try {
-    const modelId = typeof event.data.model === "string" && event.data.model ? event.data.model : "HuggingFaceTB/SmolVLM-500M-Instruct";
+    const modelId = resolveModel();
     await load(modelId);
     if (cancelled) return;
-    self.postMessage({ type: "progress", message: "Reading the photograph" });
+    say("Reading the photograph");
     const image = await canvasImage(event.data.image);
     const messages = [{ role: "user", content: [{ type: "image" }, { type: "text", text: String(event.data.prompt ?? "") }] }];
     const text = processor.apply_chat_template(messages, { add_generation_prompt: true });
     const inputs = await processor(text, [image], { do_image_splitting: false });
-    self.postMessage({ type: "progress", message: "Writing the product copy" });
-    const generated = await model.generate({ ...inputs, max_new_tokens: 220 });
+    say("Writing the product copy");
+    const generated = await model.generate({ ...inputs, max_new_tokens: 220, do_sample: false });
     if (cancelled) return;
     const decoded = processor.batch_decode(generated.slice(null, [inputs.input_ids.dims.at(-1), null]), { skip_special_tokens: true });
     self.postMessage({ type: "text", text: String(decoded[0] ?? "").trim() });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const noGpu = /webgpu|gpu|adapter/i.test(message);
+    const noGpu = /webgpu|gpu|adapter|shader-f16|f16/i.test(message);
     self.postMessage({ type: "error", error: noGpu ? "no_webgpu" : "unavailable" });
   } finally {
+    stopPulse();
     busy = false;
   }
 };

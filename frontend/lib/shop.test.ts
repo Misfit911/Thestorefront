@@ -7,6 +7,7 @@ import { isMembersOnly, unitPriceCents } from "./pricing";
 import { sortSizes } from "./sizes";
 import { hasDepartmentRoom, MAX_DEPARTMENTS, MAX_PRODUCT_IMAGES } from "./stores";
 import { applyReservation, mergeDemand, selectionQuantity, stockCombinations, variantQuantity } from "./stock";
+import type { StoreSettings } from "./types";
 import { productInputSchema } from "./validators";
 
 test("members pay the set price and guests pay compare-at only on members-only products", () => {
@@ -140,10 +141,10 @@ test("payment readiness tells live mode from sandbox", () => {
   assert.equal(sandbox.mpesa, "missing");
 });
 
-test("a store has at most 5 main categories and a colour has at most 7 photos", () => {
-  assert.equal(MAX_DEPARTMENTS, 5);
-  assert.equal(hasDepartmentRoom(4), true);
-  assert.equal(hasDepartmentRoom(5), false);
+test("a store has at most 10 main categories and a colour has at most 7 photos", () => {
+  assert.equal(MAX_DEPARTMENTS, 10);
+  assert.equal(hasDepartmentRoom(9), true);
+  assert.equal(hasDepartmentRoom(10), false);
   const product = {
     name: "Shoe",
     subtitle: "Runner",
@@ -229,7 +230,7 @@ test("product share text keeps the price and location visible", async () => {
 
 test("help answers use the live delivery fee, pickup, and refund window", async () => {
   const { helpGuide } = await import("./help");
-  const guide = helpGuide({
+  const settings: StoreSettings = {
     companyName: "Nike Nairobi",
     logo: "/customs_kenya_logo.png",
     description: "Nike store in Nairobi.",
@@ -260,22 +261,23 @@ test("help answers use the live delivery fee, pickup, and refund window", async 
     mpesaConsumerSecret: "",
     stripePublishableKey: "",
     stripeSecretKey: "",
-  });
+  };
+  const guide = helpGuide(settings);
   assert.match(guide.welcome, /Welcome to Nike Nairobi/);
+  assert.match(guide.welcome, /M-Pesa/);
   const joined = guide.items.map((item) => `${item.question} ${item.answer}`).join("\n");
   assert.match(joined, /KES 450/);
   assert.match(joined, /KES 15,000/);
   assert.match(joined, /Westlands/);
   assert.match(joined, /30 days/);
-  assert.match(joined, /5 business days/);
-  assert.match(joined, /M-Pesa/);
+  assert.match(joined, /1 to 5 days/);
 });
 
 test("member welcome and order emails use the right copy", async () => {
   const { welcomeEmail, orderReceiptEmail, orderStatusEmail } = await import("./email-templates");
   const welcome = welcomeEmail({ to: "member@example.com", fullName: "Ada Khan" });
-  assert.match(welcome.subject, /Nike Community/i);
-  assert.match(welcome.html, /now a Nike Member/);
+  assert.match(welcome.subject, /Community of Custom Kenya Members/);
+  assert.match(welcome.html, /now a Member/);
   const receipt = orderReceiptEmail({
     orderId: "1",
     orderNumber: "ND-1001",

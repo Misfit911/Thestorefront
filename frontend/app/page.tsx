@@ -17,7 +17,7 @@ export default async function HomePage() {
     logo = "/customs_kenya_logo.png";
   }
   return (
-    <main className="min-h-screen bg-[#071422] text-white">
+    <main className="min-h-screen bg-[#071422] text-canvas">
       <section className="mx-auto max-w-5xl px-6 py-16">
         {logo ? <MediaImage src={logo} alt={name} className="mb-6 h-20 w-auto" /> : null}
         <p className="text-sm uppercase tracking-[0.18em] text-[#9fd7e2]">{name}</p>

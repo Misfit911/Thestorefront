@@ -24,6 +24,7 @@ import {
   savePlatformSettings,
   saveSettings,
   setProductActive,
+  setVariantQuantity,
   StoreEditError,
   updateStoreRegistry,
   upsertProduct,
@@ -334,6 +335,15 @@ export async function saveProductAction(storeId: string, input: unknown) {
   } catch (error) {
     return editError(error, "The product could not be saved");
   }
+}
+
+export async function setVariantQuantityAction(storeId: string, productId: string, colorName: string, sizeLabel: string, quantity: number) {
+  await requireStoreEditor(storeId);
+  if (!productId || !Number.isFinite(quantity)) return { error: "Check the quantity" };
+  const updated = await setVariantQuantity(storeId, productId, colorName, sizeLabel, quantity);
+  if (!updated) return { error: "That size was not found" };
+  refresh((await getStoreById(storeId))?.slug);
+  return { ok: true as const };
 }
 
 export async function setProductActiveAction(storeId: string, id: string, active: boolean) {

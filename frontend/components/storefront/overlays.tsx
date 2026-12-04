@@ -17,6 +17,7 @@ import { CheckoutSheet } from "@/components/storefront/checkout";
 import { HelpSheet } from "@/components/storefront/help";
 import { useStore, type Overlay } from "@/components/storefront/context";
 import { CopyrightLine, Footer } from "@/components/storefront/footer";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { IconChevron, IconHeart } from "@/components/storefront/icons";
 import { ProductPrice } from "@/components/storefront/price";
 import { BackLink, Sheet } from "@/components/storefront/sheet";
@@ -186,6 +187,7 @@ function MenuSheet() {
         <button type="button" className="block" onClick={() => push({ type: "help" })}>Help</button>
         <button type="button" className="block" onClick={() => push({ type: "favourites" })}>Favourites</button>
         <CopyrightLine settings={data.settings} className="pt-4 text-sm text-muted" />
+        <ThemeToggle className="text-sm text-muted underline" />
       </div>
     </div>
   );
@@ -203,7 +205,7 @@ function LocationAccordion({ product }: { product: Product }) {
       </summary>
       <p className="pb-4 text-sm leading-6">
         {href ? (
-          <a href={href} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline underline-offset-4">
+          <a href={href} target="_blank" rel="noopener noreferrer" className="text-link-600 underline underline-offset-4">
             {location}
           </a>
         ) : (
@@ -259,11 +261,11 @@ function EnquireSheet({ productId }: { productId: string }) {
             placeholder="Ask about availability, dimensions, or anything else you want to know about this product."
             className="mt-4 min-h-24 w-full flex-1 resize-y rounded-xl border border-line px-3 py-3 text-sm leading-6 outline-none"
           />
-          <a href="https://www.sizemarker.com/blog/international-size-conversion-charts" target="_blank" rel="noopener noreferrer" className="mt-3 inline-block text-sm text-blue-600 underline underline-offset-4">
+          <a href="https://www.sizemarker.com/blog/international-size-conversion-charts" target="_blank" rel="noopener noreferrer" className="mt-3 inline-block text-sm text-link-600 underline underline-offset-4">
             Size guide
           </a>
           {error ? <p className="mt-2 text-sm text-sale">{error}</p> : null}
-          <button type="button" disabled={status === "sending" || message.trim().length < 2} onClick={() => void submit()} className="mt-4 w-full rounded-full bg-ink py-3 text-sm text-white disabled:bg-[#cfcfcf]">
+          <button type="button" disabled={status === "sending" || message.trim().length < 2} onClick={() => void submit()} className="mt-4 w-full rounded-full bg-ink py-3 text-sm text-canvas disabled:bg-[#cfcfcf]">
             {status === "sending" ? "Sending" : "Send enquiry"}
           </button>
         </>
@@ -382,7 +384,7 @@ function ProductSheet({ productId }: { productId: string }) {
         }}
         onPointerUp={swipeTo}
       >
-        {activeImage ? <MediaImage src={activeImage.image} alt={activeImage.alt || product.name} className="aspect-square w-full object-cover" /> : null}
+        {activeImage ? <MediaImage src={activeImage.image} alt={activeImage.alt || product.name} className="aspect-square w-full object-contain" /> : null}
       </div>
       {gallery.length > 1 ? (
         <div className="scrollbar-none-sm flex gap-2 overflow-x-auto px-5 py-3">
@@ -421,7 +423,7 @@ function ProductSheet({ productId }: { productId: string }) {
       <div className="px-5 pt-5">
         <div className="flex items-center justify-between gap-3">
           {product.sizes.length > 0 ? <p className="text-base font-medium">Select Size</p> : <span />}
-          <button type="button" className="ml-auto text-base font-medium text-blue-600" onClick={() => store.push({ type: "enquire", productId: product.id })}>
+          <button type="button" className="ml-auto text-base font-medium text-link-600" onClick={() => store.push({ type: "enquire", productId: product.id })}>
             Enquire
           </button>
         </div>
@@ -429,7 +431,12 @@ function ProductSheet({ productId }: { productId: string }) {
         <div>
           <div className="mt-3 grid grid-cols-2 gap-2">
             {sortSizes(product.sizes).map((entry) => {
-              const available = variantQuantity(product.stock, color, entry.label);
+              const colourName = (selectedColor?.name ?? color ?? "").trim().toLowerCase();
+              const offered = product.stock.find(
+                (row) => row.colorName.trim().toLowerCase() === colourName && row.sizeLabel.trim().toLowerCase() === entry.label.trim().toLowerCase(),
+              );
+              if (offered?.hidden) return null;
+              const available = variantQuantity(product.stock, selectedColor?.name ?? color, entry.label);
               return (
               <button
                 key={entry.id}
@@ -440,7 +447,7 @@ function ProductSheet({ productId }: { productId: string }) {
                   setSizeError(false);
                   setStockError(null);
                 }}
-                className={`rounded-md border px-2 py-3 text-sm ${size === entry.label ? "border-ink bg-ink text-white" : "border-line"} disabled:text-muted disabled:line-through`}
+                className={`rounded-md border px-2 py-3 text-sm ${size === entry.label ? "border-ink bg-ink text-canvas" : "border-line"} disabled:text-muted disabled:line-through`}
               >
                 <span className="block">{available < 1 ? `${entry.label} · Sold out` : entry.label}</span>
                 {available >= 1 && available <= 3 ? <span className="mt-1 block text-xs font-medium text-sale">{available} left</span> : null}
@@ -454,7 +461,7 @@ function ProductSheet({ productId }: { productId: string }) {
       ) : null}
       </div>
       <div className="px-5 pt-4">
-        <button type="button" onClick={add} className="w-full rounded-full bg-ink py-3.5 text-white">
+        <button type="button" onClick={add} className="w-full rounded-full bg-ink py-3.5 text-canvas">
           Add to Bag
         </button>
         <button type="button" onClick={() => store.toggleFavourite(product.id)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-line py-3 text-sm">
@@ -489,7 +496,7 @@ function AddedSheet({ productId, size, color }: { productId: string; size: strin
       <h2 className="mt-6 text-2xl font-medium">Added to Bag</h2>
       <p className="mt-3 text-sm">{product?.name}</p>
       <p className="text-sm text-muted">{[color, size].filter(Boolean).join(" · ")}</p>
-      <button type="button" onClick={() => push({ type: "bag" })} className="mt-6 w-full rounded-full bg-ink py-3.5 text-white">
+      <button type="button" onClick={() => push({ type: "bag" })} className="mt-6 w-full rounded-full bg-ink py-3.5 text-canvas">
         View Bag
       </button>
     </div>
@@ -561,7 +568,7 @@ function BagSheet({ review = false }: { review?: boolean }) {
           </ul>
           {review ? null : (
             <div className="sticky bottom-0 mt-auto bg-white p-5">
-              <button type="button" onClick={() => store.push({ type: "checkout" })} className="w-full rounded-full bg-ink py-3.5 text-white">
+              <button type="button" onClick={() => store.push({ type: "checkout" })} className="w-full rounded-full bg-ink py-3.5 text-canvas">
                 Go to Checkout
               </button>
             </div>
@@ -599,8 +606,72 @@ function SuccessSheet({ receipt }: { receipt: OrderReceipt }) {
         <span>Total</span>
         <span>{formatKes(receipt.totalCents)}</span>
       </p>
+      <InstallPrompt receipt={receipt} />
     </div>
   );
+}
+
+function InstallPrompt({ receipt }: { receipt: OrderReceipt }) {
+  const [installed, setInstalled] = useState(false);
+  const [tip, setTip] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    const standalone = window.matchMedia("(display-mode: standalone)").matches || ("standalone" in navigator && Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
+    setInstalled(standalone);
+    function onPrompt(event: Event) {
+      event.preventDefault();
+      (window as Window & { deferredInstall?: { prompt: () => Promise<void> } }).deferredInstall = event as Event & { prompt: () => Promise<void> };
+    }
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    return () => window.removeEventListener("beforeinstallprompt", onPrompt);
+  }, []);
+  if (installed) return null;
+  async function install() {
+    if (pending) return;
+    setPending(true);
+    setNote(null);
+    try {
+      const registration = await navigator.serviceWorker.register("/sw.js");
+      const permission = await Notification.requestPermission();
+      if (permission === "granted" && process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY) {
+        const subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY),
+        });
+        await fetch("/api/orders/notify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderNumber: receipt.orderNumber, email: receipt.email, subscription }),
+        });
+      }
+      const prompt = (window as Window & { deferredInstall?: { prompt: () => Promise<void> } }).deferredInstall;
+      if (prompt) await prompt.prompt();
+      setNote(permission === "denied" ? "Updates are not sent if permission is denied." : "Add the shop to your home screen to finish installing.");
+    } catch {
+      setNote("The app could not be installed from this browser.");
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <div className="mt-6 px-5 pb-6 text-center">
+      <button type="button" disabled={pending} className="rounded-full bg-ink px-5 py-3 text-canvas disabled:opacity-60" onClick={() => void install()}>Install</button>
+      <p className="mt-3 text-sm leading-6">
+        Install the app on your home screen and turn on notifications to receive updates of your order.{" "}
+        <button type="button" className="underline" onClick={() => setTip((value) => !value)}>Installation info</button>
+      </p>
+      {tip ? <p className="mt-2 text-sm text-muted">On iPhone, notifications work after the shop is added to the Home Screen. Updates are not sent if permission is denied.</p> : null}
+      {note ? <p className="mt-2 text-sm">{note}</p> : null}
+    </div>
+  );
+}
+
+function urlBase64ToUint8Array(base64String: string) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = window.atob(base64);
+  return Uint8Array.from(raw, (char) => char.charCodeAt(0));
 }
 
 function OrdersSheet() {
@@ -610,6 +681,7 @@ function OrdersSheet() {
   const [error, setError] = useState<string | null>(null);
   const [found, setFound] = useState<OrderReceipt | null>(null);
   const [saved, setSaved] = useState<OrderReceipt[]>([]);
+  const [looking, setLooking] = useState(false);
   const foundRef = useRef(found);
   foundRef.current = found;
 
@@ -644,6 +716,8 @@ function OrdersSheet() {
   }, [found?.email, found?.orderNumber, knownOrders]);
 
   async function lookup() {
+    if (looking) return;
+    setLooking(true);
     setError(null);
     setFound(null);
     const response = await fetch("/api/orders/lookup", {
@@ -654,9 +728,11 @@ function OrdersSheet() {
     const json = await response.json();
     if (!response.ok) {
       setError(json.error || "No order found");
+      setLooking(false);
       return;
     }
     setFound(json as OrderReceipt);
+    setLooking(false);
   }
 
   return (
@@ -672,7 +748,7 @@ function OrdersSheet() {
       >
         <input value={orderNumber} onChange={(event) => setOrderNumber(event.target.value)} placeholder="Order number" className="w-full rounded-xl border border-line px-3 py-3 text-sm" />
         <input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email address" type="email" className="w-full rounded-xl border border-line px-3 py-3 text-sm" />
-        <button type="submit" className="w-full rounded-full bg-ink py-3 text-sm text-white">Look up order</button>
+        <button type="submit" disabled={looking} className="w-full rounded-full bg-ink py-3 text-sm text-canvas disabled:opacity-60">Look up order</button>
       </form>
       {error ? <p className="mt-3 text-sm text-sale">{error}</p> : null}
       <div className="mt-6 space-y-4">
@@ -687,9 +763,30 @@ function OrdersSheet() {
 }
 
 function ReceiptSummary({ receipt }: { receipt: OrderReceipt }) {
+  const key = `nn-order-seen:${receipt.orderId}`;
+  const [unseen, setUnseen] = useState(false);
+  useEffect(() => {
+    const seen = window.localStorage.getItem(key);
+    if (!seen) {
+      window.localStorage.setItem(key, receipt.status);
+      setUnseen(false);
+      return;
+    }
+    setUnseen(seen !== receipt.status);
+  }, [key, receipt.status]);
   return (
     <article className="rounded-xl border border-line p-4 text-sm">
-      <p className="font-medium">{receipt.orderNumber}</p>
+      <button
+        type="button"
+        className="flex w-full items-center justify-between text-left"
+        onClick={() => {
+          window.localStorage.setItem(key, receipt.status);
+          setUnseen(false);
+        }}
+      >
+        <span className="font-medium">{receipt.orderNumber}</span>
+        {unseen ? <span className="h-2 w-2 rounded-full bg-sale" aria-label="Status changed" /> : null}
+      </button>
       <p className="text-muted">{orderStatusLabel(receipt.status)}</p>
       <p className="mt-2">{formatKes(receipt.totalCents)}</p>
       <ul className="mt-2 space-y-1 text-muted">
