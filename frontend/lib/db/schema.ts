@@ -45,6 +45,8 @@ export const stores = pgTable("stores", {
   mpesaConsumerSecret: text("mpesa_consumer_secret").notNull().default(""),
   stripePublishableKey: text("stripe_publishable_key").notNull().default(""),
   stripeSecretKey: text("stripe_secret_key").notNull().default(""),
+  deliveryProviders: jsonb("delivery_providers").notNull().default([]),
+  pickupLocations: jsonb("pickup_locations").notNull().default([]),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -182,6 +184,13 @@ export const products = pgTable("products", {
   active: boolean("active").notNull().default(true),
   membersOnly: boolean("members_only").notNull().default(false),
   tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+  sku: text("sku").notNull().default(""),
+  barcode: text("barcode").notNull().default(""),
+  weight: text("weight").notNull().default(""),
+  seoTitle: text("seo_title").notNull().default(""),
+  seoDescription: text("seo_description").notNull().default(""),
+  marketing: text("marketing").notNull().default(""),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -238,6 +247,7 @@ export const productInventory = pgTable(
     sizeLabel: text("size_label").notNull().default(""),
     quantity: integer("quantity").notNull().default(0),
     hidden: boolean("hidden").notNull().default(false),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [unique("product_inventory_variant_unique").on(table.productId, table.colorName, table.sizeLabel)],
 );
@@ -270,6 +280,8 @@ export const orders = pgTable("orders", {
   street: text("street"),
   note: text("note"),
   pickupAddress: text("pickup_address"),
+  deliveryProvider: text("delivery_provider"),
+  pickupLocationId: text("pickup_location_id"),
   subtotalCents: integer("subtotal_cents").notNull(),
   deliveryFeeCents: integer("delivery_fee_cents").notNull(),
   totalCents: integer("total_cents").notNull(),
@@ -421,6 +433,19 @@ export const aiStudioLimits = pgTable("ai_studio_limits", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const aiStudioBatches = pgTable("ai_studio_batches", {
+  id: text("id").primaryKey(),
+  storeId: text("store_id")
+    .notNull()
+    .references(() => stores.id, { onDelete: "cascade" }),
+  staffUserId: text("staff_user_id")
+    .notNull()
+    .references(() => staffUsers.id, { onDelete: "restrict" }),
+  status: text("status").notNull().default("pending"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+});
+
 export const aiUploadSessions = pgTable("ai_upload_sessions", {
   id: text("id").primaryKey(),
   storeId: text("store_id")
@@ -429,9 +454,12 @@ export const aiUploadSessions = pgTable("ai_upload_sessions", {
   staffUserId: text("staff_user_id")
     .notNull()
     .references(() => staffUsers.id, { onDelete: "restrict" }),
+  batchId: text("batch_id").references(() => aiStudioBatches.id, { onDelete: "set null" }),
+  sort: integer("sort").notNull().default(0),
   status: text("status").notNull().default("open"),
   sellingPriceCents: integer("selling_price_cents").notNull(),
   additionalPrompt: text("additional_prompt").notNull().default(""),
+  sellerInput: jsonb("seller_input").notNull().default({}),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -555,4 +583,78 @@ export const aiProductLinks = pgTable("ai_product_links", {
     .references(() => products.id, { onDelete: "cascade" }),
   savedBy: text("saved_by").references(() => staffUsers.id, { onDelete: "set null" }),
   savedAt: timestamp("saved_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const socialAccounts = pgTable(
+  "social_accounts",
+  {
+    id: text("id").primaryKey(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    status: text("status").notNull().default("disconnected"),
+    accountName: text("account_name").notNull().default(""),
+    externalId: text("external_id").notNull().default(""),
+    ciphertext: text("ciphertext"),
+    iv: text("iv"),
+    authTag: text("auth_tag"),
+    connectedAt: timestamp("connected_at", { withTimezone: true }),
+  },
+  (table) => [unique("social_accounts_store_provider_unique").on(table.storeId, table.provider)],
+);
+
+export const channelPosts = pgTable(
+  "channel_posts",
+  {
+    id: text("id").primaryKey(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    productId: text("product_id").references(() => products.id, { onDelete: "set null" }),
+    provider: text("provider").notNull(),
+    status: text("status").notNull(),
+    detail: text("detail").notNull().default(""),
+    operationKey: text("operation_key"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [unique("channel_posts_operation_unique").on(table.storeId, table.operationKey)],
+);
+
+export const idempotencyRecords = pgTable(
+  "idempotency_records",
+  {
+    id: text("id").primaryKey(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    storeId: text("store_id").references(() => stores.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull().default(""),
+    operation: text("operation").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    status: text("status").notNull(),
+    response: jsonb("response"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [unique("idempotency_records_scope_unique").on(table.storeId, table.userId, table.operation, table.idempotencyKey)],
+);
+
+export const aiStockProposals = pgTable("ai_stock_proposals", {
+  id: text("id").primaryKey(),
+  storeId: text("store_id")
+    .notNull()
+    .references(() => stores.id, { onDelete: "cascade" }),
+  productId: text("product_id")
+    .notNull()
+    .references(() => products.id, { onDelete: "cascade" }),
+  colorName: text("color_name").notNull().default(""),
+  sizeLabel: text("size_label").notNull().default(""),
+  previousQuantity: integer("previous_quantity").notNull(),
+  proposedQuantity: integer("proposed_quantity").notNull(),
+  reason: text("reason").notNull(),
+  status: text("status").notNull().default("pending"),
+  requestedBy: text("requested_by").references(() => staffUsers.id, { onDelete: "set null" }),
+  decidedBy: text("decided_by").references(() => staffUsers.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
 });

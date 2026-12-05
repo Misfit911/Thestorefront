@@ -4,13 +4,37 @@ import { GOOGLE_STATE_COOKIE, readStaffState, STAFF_COOKIE } from "@/lib/ai-stud
 import { staffFitsStudio } from "@/lib/ai-studio/guard";
 import { verifyGoogleIdToken } from "@/lib/ai-studio/google";
 import { linkGoogleAccount, openStaffSession } from "@/lib/db/ai-studio";
-import { siteOrigin } from "@/lib/site";
+import { createTrialShop } from "@/lib/commerce/accounts";
+import { getStoreById } from "@/lib/db/queries";
+import { authOrigin } from "@/lib/site";
 import { clientIp } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
-function back(returnTo: string, error: string) {
-  const url = new URL(returnTo, siteOrigin());
+const staffCookie = {
+  httpOnly: true,
+  sameSite: "strict" as const,
+  secure: process.env.NODE_ENV === "production",
+  path: "/",
+  maxAge: 60 * 60 * 12,
+};
+
+function googleName(idToken: string) {
+  try {
+    const payload = JSON.parse(Buffer.from(idToken.split(".")[1] ?? "", "base64url").toString("utf8")) as { name?: string };
+    return typeof payload.name === "string" ? payload.name.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+async function shopStudio(storeId: string) {
+  const store = await getStoreById(storeId);
+  return store ? `/${store.slug}/studio` : "/studio";
+}
+
+function back(returnTo: string, error: string, origin: string) {
+  const url = new URL(returnTo, origin);
   url.searchParams.set("staffError", error);
   const response = NextResponse.redirect(url);
   response.cookies.delete(GOOGLE_STATE_COOKIE);
@@ -24,13 +48,14 @@ export async function GET(request: Request) {
   const jar = await cookies();
   const saved = secret ? await readStaffState(secret, jar.get(GOOGLE_STATE_COOKIE)?.value) : null;
   const returnTo = saved?.returnTo ?? "/admin?tab=ai-studio";
-  if (!secret || !clientId || !clientSecret || !saved) return back(returnTo, "google");
+  const origin = authOrigin(request);
+  if (!secret || !clientId || !clientSecret || !saved) return back(returnTo, "google", origin);
   const url = new URL(request.url);
   if (!saved.state || url.searchParams.get("state") !== saved.state || url.searchParams.get("error")) {
-    return back(returnTo, "google");
+    return back(returnTo, "google", origin);
   }
   const code = url.searchParams.get("code");
-  if (!code) return back(returnTo, "google");
+  if (!code) return back(returnTo, "google", origin);
   const studio = saved.studio === "store" && saved.storeId ? { kind: "store" as const, storeId: saved.storeId } : { kind: "platform" as const };
   try {
     const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
@@ -40,35 +65,50 @@ export async function GET(request: Request) {
         code,
         client_id: clientId,
         client_secret: clientSecret,
-        redirect_uri: `${siteOrigin()}/api/auth/staff/google/callback`,
+        redirect_uri: `${origin}/api/auth/staff/google/callback`,
         grant_type: "authorization_code",
       }),
     });
-    if (!tokenResponse.ok) return back(returnTo, "google");
+    if (!tokenResponse.ok) return back(returnTo, "google", origin);
     const tokens = (await tokenResponse.json()) as { id_token?: string };
-    if (!tokens.id_token) return back(returnTo, "google");
+    if (!tokens.id_token) return back(returnTo, "google", origin);
     const identity = await verifyGoogleIdToken(tokens.id_token, clientId, saved.nonce);
-    if (!identity) return back(returnTo, "google");
+    if (!identity) return back(returnTo, "google", origin);
     const linked = await linkGoogleAccount(identity);
-    if (!linked.user) return back(returnTo, linked.decision === "unknown" ? "unknown" : "denied");
-    if (!staffFitsStudio(linked.user, studio)) return back(returnTo, "denied");
+    let user = linked.user;
+    if (!user && linked.decision === "unknown") {
+      const created = await createTrialShop({
+        fullName: googleName(tokens.id_token) || identity.email,
+        email: identity.email,
+        password: null,
+        shopName: googleName(tokens.id_token) || "Shop",
+        googleSub: identity.sub,
+      });
+      if ("error" in created) return back(returnTo, "google", origin);
+      const session = await openStaffSession({
+        userId: created.userId,
+        userAgent: request.headers.get("user-agent") ?? "",
+        ip: clientIp(request.headers.get("x-forwarded-for")),
+      });
+      const redirect = NextResponse.redirect(new URL(`/${created.slug}/studio`, origin));
+      redirect.cookies.delete(GOOGLE_STATE_COOKIE);
+      redirect.cookies.set(STAFF_COOKIE, session.token, staffCookie);
+      return redirect;
+    }
+    if (!user) return back(returnTo, linked.decision === "unknown" ? "unknown" : "denied", origin);
+    if (saved.studio !== "signup" && !staffFitsStudio(user, studio)) return back(returnTo, "denied", origin);
+    const destination = saved.studio === "signup" && user.storeId ? await shopStudio(user.storeId) : returnTo;
     const session = await openStaffSession({
-      userId: linked.user.id,
+      userId: user.id,
       userAgent: request.headers.get("user-agent") ?? "",
       ip: clientIp(request.headers.get("x-forwarded-for")),
     });
-    const redirect = NextResponse.redirect(new URL(returnTo, siteOrigin()));
+    const redirect = NextResponse.redirect(new URL(destination, origin));
     redirect.cookies.delete(GOOGLE_STATE_COOKIE);
-    redirect.cookies.set(STAFF_COOKIE, session.token, {
-      httpOnly: true,
-      sameSite: "strict",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: 60 * 60 * 12,
-    });
+    redirect.cookies.set(STAFF_COOKIE, session.token, staffCookie);
     return redirect;
   } catch {
     console.error("staff google");
-    return back(returnTo, "google");
+    return back(returnTo, "google", origin);
   }
 }

@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { kesToCents } from "@/lib/money";
 import { hashPassword } from "@/lib/passwords";
 import { safeWebUrl } from "@/lib/web-url";
@@ -209,6 +209,8 @@ export async function saveSettings(
     mpesaConsumerSecret: string;
     stripePublishableKey: string;
     stripeSecretKey: string;
+    deliveryProviders?: unknown;
+    pickupLocations?: unknown;
   },
 ) {
   const [updated] = await db
@@ -239,6 +241,8 @@ export async function saveSettings(
       mpesaConsumerSecret: input.mpesaConsumerSecret,
       stripePublishableKey: input.stripePublishableKey,
       stripeSecretKey: input.stripeSecretKey,
+      ...(input.deliveryProviders !== undefined ? { deliveryProviders: input.deliveryProviders } : {}),
+      ...(input.pickupLocations !== undefined ? { pickupLocations: input.pickupLocations } : {}),
     })
     .where(eq(stores.id, storeId))
     .returning({ id: stores.id });
@@ -442,16 +446,36 @@ async function editorOwns(storeId: string, productStoreId: string) {
   return store?.slug === CUSTOMS_SLUG;
 }
 
-export async function setVariantQuantity(storeId: string, productId: string, colorName: string, sizeLabel: string, quantity: number) {
+export async function setVariantQuantity(storeId: string, productId: string, colorName: string, sizeLabel: string, quantity: number, expected?: number) {
   const [product] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
   if (!product || !(await editorOwns(storeId, product.storeId))) return false;
   const next = Math.max(0, Math.floor(quantity));
+  const match = [eq(productInventory.productId, productId), eq(productInventory.colorName, colorName), eq(productInventory.sizeLabel, sizeLabel)];
+  if (expected != null) match.push(eq(productInventory.quantity, Math.floor(expected)));
   const updated = await db
     .update(productInventory)
-    .set({ quantity: next })
-    .where(and(eq(productInventory.productId, productId), eq(productInventory.colorName, colorName), eq(productInventory.sizeLabel, sizeLabel)))
+    .set({ quantity: next, updatedAt: new Date() })
+    .where(and(...match))
     .returning({ id: productInventory.id });
+  if (expected != null && updated.length === 0) return "conflict" as const;
   return updated.length > 0;
+}
+
+export async function adjustVariantQuantity(storeId: string, productId: string, colorName: string, sizeLabel: string, delta: number) {
+  const [product] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
+  if (!product || !(await editorOwns(storeId, product.storeId))) return null;
+  const change = Math.trunc(delta);
+  const updated = await db
+    .update(productInventory)
+    .set({ quantity: sql`${productInventory.quantity} + ${change}`, updatedAt: new Date() })
+    .where(and(
+      eq(productInventory.productId, productId),
+      eq(productInventory.colorName, colorName),
+      eq(productInventory.sizeLabel, sizeLabel),
+      sql`${productInventory.quantity} + ${change} >= 0`,
+    ))
+    .returning({ quantity: productInventory.quantity });
+  return updated[0] ?? null;
 }
 
 export async function setProductActive(storeId: string, id: string, active: boolean) {
@@ -503,6 +527,13 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
       kids: input.kids,
       active: input.active,
       tags: input.tags,
+      ...(input.sku !== undefined ? { sku: input.sku } : {}),
+      ...(input.barcode !== undefined ? { barcode: input.barcode } : {}),
+      ...(input.weight !== undefined ? { weight: input.weight } : {}),
+      ...(input.seoTitle !== undefined ? { seoTitle: input.seoTitle } : {}),
+      ...(input.seoDescription !== undefined ? { seoDescription: input.seoDescription } : {}),
+      ...(input.marketing !== undefined ? { marketing: input.marketing } : {}),
+      updatedAt: new Date(),
     };
     const [row] = await tx.select().from(products).where(eq(products.id, id));
     if (row) {

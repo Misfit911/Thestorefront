@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gt, inArray } from "drizzle-orm";
 import type { GeneratedProductCopy } from "@/lib/ai-studio/generation";
+import type { CommerceDraft } from "@/lib/commerce/draft";
 import { db } from "@/lib/db";
 import { aiGenerationJobs, aiGenerationResults, aiProductLinks, aiUploadSessions, categories, departments } from "@/lib/db/schema";
 
@@ -126,7 +127,7 @@ export async function completeGenerationJob(input: {
   model: string;
   fallbackUsed: boolean;
   attempt: number;
-  output: GeneratedProductCopy & { colours?: { name: string; hex: string }[] };
+  output: GeneratedProductCopy & { colours?: { name: string; hex: string }[]; commerce?: CommerceDraft };
   inputTokens?: number;
   outputTokens?: number;
   startedAt: Date | null;
@@ -215,7 +216,7 @@ export async function markSessionSaved(sessionId: string) {
   await db.update(aiUploadSessions).set({ status: "saved" }).where(eq(aiUploadSessions.id, sessionId));
 }
 
-export async function saveGenerationEdits(id: string, output: GeneratedProductCopy) {
+export async function saveGenerationEdits(id: string, output: GeneratedProductCopy | Record<string, unknown>) {
   const [result] = await db
     .update(aiGenerationResults)
     .set({ editedOutput: output, updatedAt: new Date() })

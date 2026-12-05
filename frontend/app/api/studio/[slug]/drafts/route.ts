@@ -1,0 +1,51 @@
+import { requireCommerce } from "@/lib/commerce/access";
+import { removeBatchItem } from "@/lib/commerce/batches";
+import { approveDraftField, editDraft, publishDraft, regenerateDraft } from "@/lib/commerce/publish";
+import type { CommerceDraft } from "@/lib/commerce/draft";
+import { GenerationActionError } from "@/lib/ai-studio/run-generation";
+
+export const runtime = "nodejs";
+
+export async function POST(request: Request, context: { params: Promise<{ slug: string }> }) {
+  const { slug } = await context.params;
+  const access = await requireCommerce(slug);
+  if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
+  const body = (await request.json().catch(() => null)) as {
+    action?: string;
+    jobId?: string;
+    sessionId?: string;
+    batchId?: string;
+    key?: string;
+    draft?: CommerceDraft;
+    scope?: string;
+    keys?: string[];
+    publish?: boolean;
+    instagram?: boolean;
+    idempotencyKey?: string;
+  } | null;
+  try {
+    if (body?.action === "edit" && body.jobId && body.draft) {
+      return Response.json({ draft: await editDraft(access.gate, body.jobId, body.draft) });
+    }
+    if (body?.action === "approve" && body.jobId && body.key) {
+      return Response.json({ draft: await approveDraftField(access.gate, body.jobId, body.key) });
+    }
+    if (body?.action === "regenerate" && body.sessionId) {
+      const key = body.idempotencyKey?.trim() || request.headers.get("idempotency-key")?.trim();
+      if (!key) return Response.json({ error: "This generation needs an idempotency key." }, { status: 400 });
+      const result = await regenerateDraft(access.gate, body.sessionId, body.scope ?? "all", body.keys ?? [], key);
+      return Response.json({ draft: result.draft, result });
+    }
+    if (body?.action === "discard" && body.batchId && body.sessionId) {
+      return Response.json({ batch: await removeBatchItem(access.gate, body.batchId, body.sessionId) });
+    }
+    if (body?.action === "save" && body.jobId) {
+      return Response.json(await publishDraft(access.gate, body.jobId, body.publish === true, body.instagram !== false));
+    }
+    return Response.json({ error: "Choose an action" }, { status: 400 });
+  } catch (error) {
+    if (error instanceof GenerationActionError) return Response.json({ error: error.message }, { status: error.status });
+    console.error(error);
+    return Response.json({ error: "That action could not be completed" }, { status: 500 });
+  }
+}

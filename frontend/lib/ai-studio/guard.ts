@@ -56,7 +56,10 @@ export async function clearStaffCookie() {
 }
 
 export function staffFitsStudio(staff: { role: StaffRole; storeId: string | null }, studio: StudioContext) {
-  if (staff.role === "owner") return studio.kind === "platform";
+  if (staff.role === "owner") {
+    if (!staff.storeId) return studio.kind === "platform";
+    return studio.kind === "store" && studio.storeId === staff.storeId;
+  }
   if (studio.kind === "store") return staff.storeId === studio.storeId;
   return true;
 }

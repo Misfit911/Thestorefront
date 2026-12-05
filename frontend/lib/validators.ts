@@ -22,6 +22,9 @@ export const checkoutSchema = z
     area: z.string().trim().max(120).optional().default(""),
     street: z.string().trim().max(160).optional().default(""),
     note: z.string().trim().max(300).optional().default(""),
+    deliveryProvider: z.string().trim().max(80).optional().default(""),
+    pickupLocationId: z.string().trim().max(80).optional().default(""),
+    idempotencyKey: z.string().trim().max(80).optional().default(""),
   })
   .superRefine((value, context) => {
     if (value.fulfillment !== "pickup") {
@@ -47,6 +50,12 @@ export const productInputSchema = z.object({
   kids: z.boolean(),
   active: z.boolean(),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
+  sku: z.string().trim().max(80).optional(),
+  barcode: z.string().trim().max(80).optional(),
+  weight: z.string().trim().max(40).optional(),
+  seoTitle: z.string().trim().max(160).optional(),
+  seoDescription: z.string().trim().max(320).optional(),
+  marketing: z.string().trim().max(2000).optional(),
   departments: z
     .array(
       z.object({

@@ -21,6 +21,7 @@ body {
 }
 
 html.dark {
+  color-scheme: dark;
   --color-ink: #e8eefc;
   --color-muted: #9aa6c2;
   --color-line: #243056;
@@ -41,6 +42,51 @@ html.dark .bg-white {
 html.dark .bg-\[\#f6f6f6\],
 html.dark .bg-canvas {
   background-color: #10182e;
+}
+
+.commerce-studio {
+  color-scheme: dark;
+  --color-ink: #e8eefc;
+  --color-muted: #9aa6c2;
+  --color-line: #243056;
+  --color-canvas: #10182e;
+  --color-sale: #ff5a5a;
+  --color-link: #66dbff;
+  --color-signup: #ffffff;
+  background: #07111f;
+  color: var(--color-ink);
+  min-height: 100dvh;
+}
+
+.commerce-studio.light {
+  color-scheme: light;
+  --color-ink: #111111;
+  --color-muted: #707072;
+  --color-line: #e5e5e5;
+  --color-canvas: #f6f6f6;
+  --color-sale: #d30000;
+  --color-link: #3084ff;
+  --color-signup: #000000;
+  background: #f6f6f6;
+  color: var(--color-ink);
+}
+
+.commerce-studio:not(.light) .bg-white,
+.commerce-studio:not(.light) .bg-canvas {
+  background-color: #10182e;
+  color: #e8eefc;
+}
+
+.commerce-studio select,
+.commerce-studio option {
+  background-color: #10182e;
+  color: #e8eefc;
+}
+
+.commerce-studio.light select,
+.commerce-studio.light option {
+  background-color: #ffffff;
+  color: #111111;
 }
 
 button,

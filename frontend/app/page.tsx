@@ -4,7 +4,7 @@ import { CookieBar } from "@/components/cookie-bar";
 import { MediaImage } from "@/components/media-image";
 import { loadPlatformSettings } from "@/lib/db/queries";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 export default async function HomePage() {
   let logo = "";

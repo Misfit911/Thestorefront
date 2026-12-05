@@ -1,0 +1,192 @@
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { GenerationActionError, processGeneration, startCommerceGeneration } from "@/lib/ai-studio/run-generation";
+import { canReadSession } from "@/lib/ai-studio/upload-actions";
+import type { StaffContext, StudioContext } from "@/lib/ai-studio/guard";
+import { createUploadSession, readUploadSession, saveSellerInput } from "@/lib/db/ai-uploads";
+import { storeCatalogue } from "@/lib/db/ai-generations";
+import { db } from "@/lib/db";
+import { aiGenerationJobs, aiGenerationResults, aiProductLinks, aiStudioBatches, aiUploadImages, aiUploadSessions } from "@/lib/db/schema";
+import { sendPush } from "@/lib/alerts";
+import { readSellerInput, type SellerInput } from "@/lib/commerce/draft";
+
+type Gate = { studio: Extract<StudioContext, { kind: "store" }>; staff: StaffContext; slug: string };
+
+const MAX_PRODUCTS = 20;
+
+export async function createBatch(gate: Gate, count: number) {
+  const total = Math.min(MAX_PRODUCTS, Math.max(1, Math.floor(count)));
+  const id = crypto.randomUUID();
+  await db.insert(aiStudioBatches).values({
+    id,
+    storeId: gate.studio.storeId,
+    staffUserId: gate.staff.userId,
+    status: "pending",
+  });
+  const sessions = [];
+  try {
+    for (let index = 0; index < total; index += 1) {
+      const session = await createUploadSession({
+        storeId: gate.studio.storeId,
+        staffUserId: gate.staff.userId,
+        sellingPriceCents: 0,
+        additionalPrompt: "",
+        batchId: id,
+        sort: index,
+        colours: [{ name: "Default", hex: "#111111" }],
+        sizes: [],
+        stock: [],
+        sellerInput: {},
+      });
+      if (session) sessions.push(session);
+    }
+  } catch (error) {
+    await db.delete(aiStudioBatches).where(eq(aiStudioBatches.id, id));
+    throw error;
+  }
+  return { id, sessions };
+}
+
+export async function addBatchProduct(gate: Gate, batchId: string) {
+  const state = await batchState(gate, batchId);
+  if (!state) throw new GenerationActionError("Batch was not found", 404);
+  if (state.items.length >= MAX_PRODUCTS) throw new GenerationActionError("A batch can hold 20 products.", 400);
+  return createUploadSession({
+    storeId: gate.studio.storeId,
+    staffUserId: gate.staff.userId,
+    sellingPriceCents: 0,
+    additionalPrompt: "",
+    batchId,
+    sort: state.items.length,
+    colours: [{ name: "Default", hex: "#111111" }],
+    sizes: [],
+    stock: [],
+    sellerInput: {},
+  });
+}
+
+export async function saveProductNotes(gate: Gate, sessionId: string, seller: SellerInput) {
+  const session = await readUploadSession(sessionId);
+  if (!session || !canReadSession(gate, session.storeId)) throw new GenerationActionError("Draft was not found", 404);
+  return saveSellerInput(sessionId, { ...seller }, seller.notes);
+}
+
+export async function batchState(gate: Gate, batchId: string) {
+  const [batch] = await db.select().from(aiStudioBatches).where(eq(aiStudioBatches.id, batchId)).limit(1);
+  if (!batch || batch.storeId !== gate.studio.storeId) return null;
+  const sessions = await db
+    .select()
+    .from(aiUploadSessions)
+    .where(eq(aiUploadSessions.batchId, batchId))
+    .orderBy(asc(aiUploadSessions.sort));
+  const jobs = sessions.length
+    ? await db
+        .select()
+        .from(aiGenerationJobs)
+        .where(inArray(aiGenerationJobs.sessionId, sessions.map((session) => session.id)))
+        .orderBy(desc(aiGenerationJobs.createdAt))
+    : [];
+  const latest = new Map<string, (typeof jobs)[number]>();
+  for (const job of jobs) {
+    if (!latest.has(job.sessionId)) latest.set(job.sessionId, job);
+  }
+  const jobIds = [...latest.values()].map((job) => job.id);
+  const completedIds = [...latest.values()].filter((job) => job.status === "completed").map((job) => job.id);
+  const sessionIds = sessions.map((session) => session.id);
+  const [links, results, images, catalogue] = await Promise.all([
+    jobIds.length ? db.select({ jobId: aiProductLinks.jobId }).from(aiProductLinks).where(inArray(aiProductLinks.jobId, jobIds)) : [],
+    completedIds.length ? db.select().from(aiGenerationResults).where(inArray(aiGenerationResults.jobId, completedIds)) : [],
+    sessionIds.length ? db.select().from(aiUploadImages).where(inArray(aiUploadImages.sessionId, sessionIds)).orderBy(asc(aiUploadImages.sort)) : [],
+    storeCatalogue(batch.storeId),
+  ]);
+  const savedIds = new Set(links.map((link) => link.jobId));
+  const outputFor = new Map(results.map((result) => [result.jobId, result.editedOutput ?? result.output]));
+  const items = sessions.map((session) => {
+    const job = latest.get(session.id) ?? null;
+    const output = job ? outputFor.get(job.id) : null;
+    const commerce = output && typeof output === "object" && "commerce" in output ? (output as { commerce?: unknown }).commerce ?? null : null;
+    return {
+      sessionId: session.id,
+      sort: session.sort,
+      status: job?.status ?? "waiting",
+      error: job?.errorMessage ?? "",
+      seller: readSellerInput(session.sellerInput),
+      images: images.filter((image) => image.sessionId === session.id).map((image) => ({ id: image.id, thumbKey: image.thumbKey, isBaseline: image.isBaseline })),
+      commerce,
+      jobId: job?.id ?? null,
+      saved: job ? savedIds.has(job.id) : false,
+    };
+  });
+  const done = items.filter((item) => item.status === "completed" || item.status === "failed").length;
+  return { id: batch.id, status: batch.status, total: items.length, done, items, catalogue };
+}
+
+export async function removeBatchItem(gate: Gate, batchId: string, sessionId: string) {
+  const state = await batchState(gate, batchId);
+  if (!state) throw new GenerationActionError("Batch was not found", 404);
+  const item = state.items.find((entry) => entry.sessionId === sessionId);
+  if (!item) throw new GenerationActionError("Product was not found", 404);
+  if (item.saved) throw new GenerationActionError("This product is already in the catalogue.", 400);
+  await db.update(aiUploadSessions).set({ batchId: null }).where(and(eq(aiUploadSessions.id, sessionId), eq(aiUploadSessions.batchId, batchId)));
+  return batchState(gate, batchId);
+}
+
+export async function runBatch(gate: Gate, batchId: string) {
+  const state = await batchState(gate, batchId);
+  if (!state) throw new GenerationActionError("Batch was not found", 404);
+  await db.update(aiStudioBatches).set({ status: "running" }).where(eq(aiStudioBatches.id, batchId));
+  await continueBatch(gate, batchId);
+  return batchState(gate, batchId);
+}
+
+async function markReady(gate: Gate, batchId: string) {
+  const [current] = await db.select({ status: aiStudioBatches.status }).from(aiStudioBatches).where(eq(aiStudioBatches.id, batchId)).limit(1);
+  if (current?.status === "ready") return;
+  await db.update(aiStudioBatches).set({ status: "ready", finishedAt: new Date() }).where(eq(aiStudioBatches.id, batchId));
+  await sendPush(gate.studio.storeId, {
+    title: "Products are ready to review",
+    body: "Generation has finished. Open Commerce Studio to review the drafts.",
+    url: `/${gate.slug}/studio/product-studio?batch=${batchId}`,
+    storeId: gate.studio.storeId,
+  }).catch(() => undefined);
+}
+
+export async function continueBatch(gate: Gate, batchId: string) {
+  const state = await batchState(gate, batchId);
+  if (!state) return null;
+  const processing = state.items.find((item) => item.status === "processing");
+  if (processing) return state;
+  const pending = state.items.find((item) => item.status === "waiting" || item.status === "pending");
+  if (!pending) {
+    if (state.items.length > 0 && state.items.every((item) => item.status === "completed" || item.status === "failed")) {
+      await markReady(gate, batchId);
+    }
+    return batchState(gate, batchId);
+  }
+  const started = await startCommerceGeneration(gate, pending.sessionId, `commerce:${pending.sessionId}:initial`);
+  if (started.run) await processGeneration(started.job.id, "commerce");
+  return batchState(gate, batchId);
+}
+
+export async function drainBatch(gate: Gate, batchId: string) {
+  for (let step = 0; step < MAX_PRODUCTS; step += 1) {
+    const state = await continueBatch(gate, batchId);
+    if (!state) return null;
+    if (state.status === "ready") return state;
+    if (!state.items.some((item) => item.status === "waiting" || item.status === "pending" || item.status === "processing")) {
+      await markReady(gate, batchId);
+      return batchState(gate, batchId);
+    }
+  }
+  return batchState(gate, batchId);
+}
+
+export async function activeBatch(gate: Gate) {
+  const [batch] = await db
+    .select()
+    .from(aiStudioBatches)
+    .where(and(eq(aiStudioBatches.storeId, gate.studio.storeId), inArray(aiStudioBatches.status, ["pending", "running"])))
+    .orderBy(desc(aiStudioBatches.createdAt))
+    .limit(1);
+  if (!batch) return null;
+  return batchState(gate, batch.id);
+}

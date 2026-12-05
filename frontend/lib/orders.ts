@@ -13,6 +13,7 @@ import { nextStatuses } from "@/lib/order-status";
 import { normalizeKePhone } from "@/lib/phone";
 import { decideMpesa, decideStripe, type StripeView } from "@/lib/reconcile";
 import { getStripe } from "@/lib/stripe";
+import { pickupChoices, readProviders } from "@/lib/commerce/fulfilment";
 import { mpesaAccount } from "@/lib/shop-methods";
 import { CUSTOMS_SLUG, isPublicSubscription } from "@/lib/stores";
 import type { CheckoutInput } from "@/lib/validators";
@@ -41,6 +42,14 @@ async function settingsRow(slug: string) {
 
 export async function priceCheckout(input: CheckoutInput, member = false) {
   const settings = await settingsRow(input.storeSlug);
+  if (input.fulfillment === "delivery") {
+    const providers = readProviders(settings.deliveryProviders);
+    if (providers.length > 0 && !providers.some((provider) => provider.id === input.deliveryProvider)) throw new OrderError("Choose a delivery provider");
+  }
+  if (input.fulfillment === "pickup") {
+    const locations = pickupChoices(settings);
+    if (locations.length > 0 && !locations.some((location) => location.id === input.pickupLocationId)) throw new OrderError("Choose a pickup location");
+  }
   const aggregator = settings.slug === CUSTOMS_SLUG;
   const lines = [];
   const stops: { name: string; location: string; email: string }[] = [];
@@ -130,7 +139,9 @@ export async function createPendingOrder(input: CheckoutInput, paymentMethod: "c
       area: input.fulfillment === "pickup" ? null : input.area,
       street: input.fulfillment === "pickup" ? null : input.street,
       note: input.note || null,
-      pickupAddress: input.fulfillment === "pickup" ? priced.pickupText : null,
+      pickupAddress: input.fulfillment === "pickup" ? input.pickupLocationId || priced.pickupText : null,
+      deliveryProvider: input.fulfillment === "delivery" ? input.deliveryProvider || null : null,
+      pickupLocationId: input.fulfillment === "pickup" ? input.pickupLocationId || null : null,
       subtotalCents: priced.subtotalCents,
       deliveryFeeCents: priced.deliveryFeeCents,
       totalCents: priced.totalCents,
@@ -190,7 +201,9 @@ export async function createPlacedOrder(input: CheckoutInput, member = false) {
       area: input.fulfillment === "pickup" ? null : input.area,
       street: input.fulfillment === "pickup" ? null : input.street,
       note: input.note || null,
-      pickupAddress: input.fulfillment === "pickup" ? priced.pickupText : priced.settings.pickupAddress,
+      pickupAddress: input.fulfillment === "pickup" ? input.pickupLocationId || priced.pickupText : priced.settings.pickupAddress,
+      deliveryProvider: input.fulfillment === "delivery" ? input.deliveryProvider || null : null,
+      pickupLocationId: input.fulfillment === "pickup" ? input.pickupLocationId || null : null,
       subtotalCents: priced.subtotalCents,
       deliveryFeeCents: priced.deliveryFeeCents,
       totalCents: priced.totalCents,

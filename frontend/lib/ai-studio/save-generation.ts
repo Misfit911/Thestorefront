@@ -47,7 +47,21 @@ async function resolveCatalogue(storeId: string, chosen: { department: string; c
 export async function saveGeneratedCatalogue(
   gate: Gate,
   jobId: string,
-  body: { copy: GeneratedProductCopy; departments: { department: string; category: string }[]; publish?: boolean },
+  body: {
+    copy: GeneratedProductCopy;
+    departments: { department: string; category: string }[];
+    publish?: boolean;
+    deliveryReturns?: string;
+    compareAtKes?: number | null;
+    membersOnly?: boolean;
+    badge?: string | null;
+    sku?: string;
+    barcode?: string;
+    weight?: string;
+    seoTitle?: string;
+    seoDescription?: string;
+    marketing?: string;
+  },
 ) {
   if (!canSaveGeneratedProduct(gate.staff.role)) {
     throw new GenerationActionError("Only an owner or administrator can add this product to the catalogue.", 403);
@@ -82,7 +96,8 @@ export async function saveGeneratedCatalogue(
     name: nameWithoutColour(body.copy.name, colourNames),
   }, known));
   if (!parsedCopy.success) throw new GenerationActionError(parsedCopy.error.issues[0]?.message ?? "Check the generated copy", 400);
-  await saveGenerationEdits(job.id, parsedCopy.data);
+  const previous = job.output && typeof job.output === "object" ? (job.output as Record<string, unknown>) : null;
+  await saveGenerationEdits(job.id, previous && "commerce" in previous ? { ...parsedCopy.data, commerce: previous.commerce } : parsedCopy.data);
 
   const copied: string[] = [];
   const productId = crypto.randomUUID();
@@ -103,6 +118,16 @@ export async function saveGeneratedCatalogue(
       images,
       departments: assigned,
       active: body.publish === true,
+      deliveryReturns: body.deliveryReturns,
+      compareAtKes: body.compareAtKes,
+      membersOnly: body.membersOnly,
+      badge: body.badge,
+      sku: body.sku,
+      barcode: body.barcode,
+      weight: body.weight,
+      seoTitle: body.seoTitle,
+      seoDescription: body.seoDescription,
+      marketing: body.marketing,
     });
     const product = productInputSchema.safeParse(input);
     if (!product.success) throw new GenerationActionError(product.error.issues[0]?.message ?? "Check the product details", 400);

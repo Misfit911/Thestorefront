@@ -30,6 +30,7 @@ import {
   storeDepartmentNames,
 } from "@/lib/db/ai-generations";
 import { applyColourHex, readUploadSession } from "@/lib/db/ai-uploads";
+import { readSellerInput, type CommerceDraft } from "@/lib/commerce/draft";
 import { getObject } from "@/lib/storage";
 import sharp from "sharp";
 
@@ -142,13 +143,59 @@ export async function startGeneration(gate: Gate, sessionId: string, idempotency
   return handoff(created.job, session, providers);
 }
 
-export async function processGeneration(jobId: string) {
+export async function startCommerceGeneration(gate: Gate, sessionId: string, idempotencyKey: string) {
+  const session = await readUploadSession(sessionId);
+  if (!session || !canReadSession(gate, session.storeId)) throw new GenerationActionError("Draft was not found", 404);
+  if (session.expired || session.status === "saved") throw new GenerationActionError("This draft has expired", 410);
+  const baselines = session.images.filter((image) => image.isBaseline);
+  if (baselines.length !== 1) throw new GenerationActionError("Select a primary photograph.", 400);
+  const providers = await listProviders();
+  const existingKey = await generationByKey(idempotencyKey);
+  if (existingKey) {
+    if (existingKey.sessionId !== session.id || !canReadSession(gate, existingKey.storeId)) throw new GenerationActionError("Draft was not found", 404);
+    return handoff(existingKey, session, providers);
+  }
+  const running = await activeGeneration(session.id);
+  if (running) {
+    const age = Date.now() - (running.startedAt ?? running.createdAt).getTime();
+    if (age < 120_000) return handoff(running, session, providers);
+    await failGenerationJob(running.id, "timeout", providerFailureMessage("timeout"), running.startedAt);
+  }
+  const primary = providers.find((provider) => provider.enabled && provider.isDefault && providerReady(provider));
+  if (!primary) throw new GenerationActionError("Add a default provider before generating.", 400);
+  const limits = await studioLimits();
+  const quota = await generationQuota(session.storeId, session.id);
+  const generationLimit = limits?.maxGenerationsPerHour ?? 20;
+  if (quota.generations >= generationLimit && !quota.regeneration) {
+    throw new GenerationActionError("The generation limit for this hour has been reached.", 429);
+  }
+  const prompt = await activePrompt(session.storeId);
+  const created = await createGenerationJob({
+    sessionId: session.id,
+    storeId: session.storeId,
+    staffUserId: gate.staff.userId,
+    baselineImageId: baselines[0].id,
+    promptId: prompt?.id ?? null,
+    requestedProviderId: primary.id,
+    model: primary.model,
+    additionalPrompt: session.additionalPrompt,
+    idempotencyKey,
+  });
+  return handoff(created.job, session, providers);
+}
+
+export async function processGeneration(jobId: string, mode: "catalogue" | "commerce" = "catalogue") {
   const claimed = await claimGenerationJob(jobId);
   if (!claimed) return;
   try {
     const providers = await listProviders();
     const primary = providers.find((provider) => provider.id === claimed.requestedProviderId) ?? providers.find((provider) => provider.enabled && provider.isDefault && providerReady(provider));
-    if (primary?.kind === "local") return;
+    if (primary?.kind === "local") {
+      if (mode === "commerce") {
+        await failGenerationJob(claimed.id, "unavailable", "Set a cloud model as the default provider before generating a batch.", claimed.startedAt);
+      }
+      return;
+    }
     const session = await readUploadSession(claimed.sessionId);
     const baseline = session?.images.find((image) => image.id === claimed.baselineImageId);
     if (!session || !baseline) {
@@ -172,15 +219,30 @@ export async function processGeneration(jobId: string) {
     const sequence = [primary, fallback].filter((provider): provider is ListedProvider => Boolean(provider));
     for (const [index, provider] of sequence.entries()) {
       try {
-        const { usage, colourHex, ...fields } = await generateWith(provider, {
+        const seller = readSellerInput(session.sellerInput);
+        const generated = await generateWith(provider, {
           image,
           systemPrompt: prompt?.body || DEFAULT_SYSTEM_PROMPT,
-          additionalPrompt: session.additionalPrompt,
-          sizes: session.sizes.map((size) => size.label),
-          colours: session.colours.map((colour) => colour.name),
+          additionalPrompt: seller.notes || session.additionalPrompt,
+          sizes: mode === "commerce" && seller.sizes.length > 0 ? seller.sizes : session.sizes.map((size) => size.label),
+          colours: mode === "commerce" && seller.colours.length > 0 ? seller.colours : session.colours.map((colour) => colour.name),
           departments: knownDepartments,
           categories: catalogue.map((department) => ({ department: department.name, names: department.categories })),
+          mode,
+          priceKes: seller.priceKes,
+          stockQuantity: seller.stockQuantity,
+          seller,
         });
+        const { usage, colourHex, commerce, ...fields } = generated;
+        const draft = commerce
+          ? {
+              ...commerce,
+              departments: commerce.departments.map((entry) => {
+                const match = catalogue.find((department) => department.slug === entry.department || department.name.toLowerCase() === entry.department.toLowerCase());
+                return { department: match?.slug ?? entry.department, category: entry.category };
+              }),
+            }
+          : undefined;
         await finishCopy({
           id: claimed.id,
           sessionId: session.id,
@@ -190,6 +252,7 @@ export async function processGeneration(jobId: string) {
           attempt: index + 1,
           fields,
           colourHex,
+          commerce: draft,
           known: knownDepartments,
           inputTokens: usage.inputTokens,
           outputTokens: usage.outputTokens,
@@ -223,6 +286,7 @@ async function finishCopy(input: {
   fields: GeneratedProductCopy;
   colourHex: { name: string; hex: string }[];
   known: string[];
+  commerce?: CommerceDraft;
   inputTokens?: number;
   outputTokens?: number;
   startedAt: Date | null;
@@ -236,6 +300,7 @@ async function finishCopy(input: {
     output: {
       ...keepKnownDepartments(input.fields, input.known),
       ...(input.colourHex.length > 0 ? { colours: input.colourHex } : {}),
+      ...(input.commerce ? { commerce: input.commerce } : {}),
     },
     inputTokens: input.inputTokens,
     outputTokens: input.outputTokens,
@@ -267,6 +332,10 @@ async function generateWith(
     colours: string[];
     departments: string[];
     categories: { department: string; names: string[] }[];
+    mode?: "catalogue" | "commerce";
+    priceKes?: number | null;
+    stockQuantity?: number | null;
+    seller?: ReturnType<typeof readSellerInput>;
   },
 ) {
   const secret = await providerSecret(provider.id);
@@ -287,6 +356,10 @@ async function generateWith(
     colours: input.colours,
     departments: input.departments,
     categories: input.categories,
+    mode: input.mode,
+    priceKes: input.priceKes,
+    stockQuantity: input.stockQuantity,
+    seller: input.seller,
   });
 }
 

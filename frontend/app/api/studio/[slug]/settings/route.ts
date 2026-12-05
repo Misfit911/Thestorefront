@@ -1,0 +1,86 @@
+import { revalidatePath, revalidateTag } from "next/cache";
+import { requireCommerce, canPublish } from "@/lib/commerce/access";
+import { pickupChoices, readLocations, readProviders } from "@/lib/commerce/fulfilment";
+import { withIdempotency } from "@/lib/commerce/idempotency";
+import { saveSettings } from "@/lib/db/mutations";
+import { shillingsFromCents } from "@/lib/money";
+
+export const runtime = "nodejs";
+
+function view(store: { companyName: string; phone: string; email: string; location: string; pickupAddress: string; deliveryFeeCents: number; freeDeliveryThresholdCents: number; deliveryEnabled: boolean; pickupEnabled: boolean; mpesaShortcode: string; deliveryProviders: unknown; pickupLocations: unknown }) {
+  return {
+    companyName: store.companyName,
+    phone: store.phone,
+    email: store.email,
+    location: store.location,
+    pickupAddress: store.pickupAddress,
+    deliveryFeeKes: shillingsFromCents(store.deliveryFeeCents),
+    freeDeliveryThresholdKes: shillingsFromCents(store.freeDeliveryThresholdCents),
+    deliveryEnabled: store.deliveryEnabled,
+    pickupEnabled: store.pickupEnabled,
+    mpesaShortcode: store.mpesaShortcode,
+    deliveryProviders: readProviders(store.deliveryProviders),
+    pickupLocations: pickupChoices(store),
+  };
+}
+
+export async function GET(_request: Request, context: { params: Promise<{ slug: string }> }) {
+  const { slug } = await context.params;
+  const access = await requireCommerce(slug);
+  if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
+  return Response.json({ settings: view(access.store) });
+}
+
+export async function POST(request: Request, context: { params: Promise<{ slug: string }> }) {
+  const { slug } = await context.params;
+  const access = await requireCommerce(slug);
+  if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
+  if (!canPublish(access.gate.staff.role)) return Response.json({ error: "Only an owner or administrator can change settings." }, { status: 403 });
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return Response.json({ error: "Check the settings" }, { status: 400 });
+  const key = String(body.idempotencyKey || request.headers.get("idempotency-key") || "");
+  const result = await withIdempotency<{ ok?: boolean; error?: string }>({
+    key,
+    storeId: access.store.id,
+    userId: access.gate.staff.userId,
+    operation: "settings.save",
+    payload: body,
+    run: async () => {
+      const store = access.store;
+      await saveSettings(store.id, {
+        companyName: store.companyName,
+        logo: store.logo,
+        description: store.description,
+        socialUrl: store.socialUrl,
+        announcement: store.announcement,
+        pickupAddress: store.pickupAddress,
+        deliveryFeeKes: Number(body.deliveryFeeKes ?? shillingsFromCents(store.deliveryFeeCents)) || 0,
+        freeDeliveryThresholdKes: Number(body.freeDeliveryThresholdKes ?? shillingsFromCents(store.freeDeliveryThresholdCents)) || 0,
+        phone: store.phone,
+        email: store.email,
+        location: store.location,
+        locationUrl: store.locationUrl,
+        hoursDays: store.hoursDays,
+        hoursOpen: store.hoursOpen,
+        hoursClose: store.hoursClose,
+        pickupEnabled: Boolean(body.pickupEnabled),
+        deliveryEnabled: Boolean(body.deliveryEnabled),
+        mtaaniAccount: store.mtaaniAccount,
+        mpesaShortcode: String(body.mpesaShortcode ?? store.mpesaShortcode),
+        mpesaPasskey: store.mpesaPasskey,
+        mpesaConsumerKey: store.mpesaConsumerKey,
+        mpesaConsumerSecret: store.mpesaConsumerSecret,
+        stripePublishableKey: store.stripePublishableKey,
+        stripeSecretKey: store.stripeSecretKey,
+        deliveryProviders: readProviders(body.deliveryProviders),
+        pickupLocations: readLocations(body.pickupLocations),
+      });
+      return { status: 200, body: { ok: true } };
+    },
+  });
+  if (result.status < 400) {
+    revalidateTag(`storefront:${slug}`, "max");
+    revalidatePath(`/${slug}`);
+  }
+  return Response.json(result.body, { status: result.status });
+}

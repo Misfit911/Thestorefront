@@ -2,7 +2,7 @@ import { MediaImage } from "@/components/media-image";
 import { CookieBar } from "@/components/cookie-bar";
 import { listDirectoryStores, loadPlatformSettings } from "@/lib/db/queries";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 export const runtime = "nodejs";
 
 export default async function ShopsPage() {

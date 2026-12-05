@@ -12,17 +12,27 @@ export function catalogueProductInput(input: {
   images: { key: string; colourName: string }[];
   departments: { department: string; category: string }[];
   active?: boolean;
+  deliveryReturns?: string;
+  compareAtKes?: number | null;
+  membersOnly?: boolean;
+  badge?: string | null;
+  sku?: string;
+  barcode?: string;
+  weight?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  marketing?: string;
 }): ProductInput {
   return {
     id: input.id,
     name: input.copy.name,
     subtitle: input.copy.subtitle,
     description: input.copy.description,
-    deliveryReturns: DEMO_DELIVERY_RETURNS,
+    deliveryReturns: input.deliveryReturns?.trim() || DEMO_DELIVERY_RETURNS,
     priceKes: input.sellingPriceCents / 100,
-    compareAtKes: null,
-    membersOnly: false,
-    badge: null,
+    compareAtKes: input.compareAtKes ?? null,
+    membersOnly: input.membersOnly === true,
+    badge: input.badge?.trim() || null,
     gender: input.copy.gender,
     kids: input.copy.kids,
     active: input.active === true,
@@ -41,6 +51,12 @@ export function catalogueProductInput(input: {
       colorName: image.colourName,
     })),
     tags: input.copy.tags,
+    sku: input.sku,
+    barcode: input.barcode,
+    weight: input.weight,
+    seoTitle: input.seoTitle,
+    seoDescription: input.seoDescription,
+    marketing: input.marketing,
   };
 }
 

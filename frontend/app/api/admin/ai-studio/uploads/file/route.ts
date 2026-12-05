@@ -1,6 +1,6 @@
 import { isPrivateStudioKey } from "@/lib/ai-studio/uploads";
 import { canReadSession } from "@/lib/ai-studio/upload-actions";
-import { requireStaff } from "@/lib/ai-studio/guard";
+import { readStaffContext, requireStaff, type StudioContext } from "@/lib/ai-studio/guard";
 import { isSafeObjectKey } from "@/lib/images";
 import { findSessionImageByKey, readUploadSession } from "@/lib/db/ai-uploads";
 import { getObject } from "@/lib/storage";
@@ -8,8 +8,11 @@ import { getObject } from "@/lib/storage";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  const gate = await requireStaff();
-  if (!gate.ok) return gate.response;
+  const opened = await requireStaff();
+  const staff = opened.ok ? opened.staff : await readStaffContext();
+  const studio: StudioContext | null = opened.ok ? opened.studio : staff?.storeId ? { kind: "store", storeId: staff.storeId } : staff?.role === "owner" ? { kind: "platform" } : null;
+  if (!staff || !studio) return opened.ok ? new Response("Not found", { status: 404 }) : opened.response;
+  const gate = { staff, studio };
   const key = new URL(request.url).searchParams.get("key") ?? "";
   if (!isSafeObjectKey(key) || !isPrivateStudioKey(key)) return new Response("Not found", { status: 404 });
   const image = await findSessionImageByKey(key);

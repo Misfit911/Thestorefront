@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { deliveryFeeFor, formatKes } from "@/lib/money";
 import { placeOf } from "@/lib/place";
 import { CUSTOMS_SLUG } from "@/lib/stores";
@@ -39,6 +39,10 @@ export function CheckoutSheet() {
   const store = useStore();
   const { data, bag, back, clearBag, rememberOrder, showSuccess, push } = store;
   const [fulfillment, setFulfillment] = useState<Fulfillment>(() => initialFulfillment(data.fulfillmentOptions));
+  const [deliveryProvider, setDeliveryProvider] = useState("");
+  const [pickupLocationId, setPickupLocationId] = useState("");
+  const orderKey = useRef("");
+  const placing = useRef(false);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [saved, setSaved] = useState(false);
   const [bagOpen, setBagOpen] = useState(false);
@@ -58,10 +62,16 @@ export function CheckoutSheet() {
   const subtotal = lines.reduce((sum, entry) => sum + (entry.product ? unitPriceCents(entry.product, signedIn) * entry.line.quantity : 0), 0);
   const delivery = deliveryFeeFor(subtotal, fulfillment, data.settings);
   const total = subtotal + delivery;
+  const providers = data.fulfillmentOptions.deliveryProviders ?? [];
+  const locations = data.fulfillmentOptions.pickupLocations ?? [];
+  const providerReady = fulfillment !== "delivery" || providers.length === 0 || Boolean(deliveryProvider);
+  const locationReady = fulfillment !== "pickup" || locations.length === 0 || Boolean(pickupLocationId);
   const contactReady =
     form.fullName.trim().length >= 2 &&
     /^\S+@\S+\.\S+$/.test(form.email.trim()) &&
     Boolean(normalizeKePhone(form.phone)) &&
+    providerReady &&
+    locationReady &&
     (fulfillment === "pickup" || (form.area.trim().length > 0 && form.street.trim().length > 0));
   const reviewOpen = fulfillment === "pickup" ? contactReady : saved;
 
@@ -81,8 +91,10 @@ export function CheckoutSheet() {
       area: form.area.trim(),
       street: form.street.trim(),
       note: form.note.trim(),
+      deliveryProvider,
+      pickupLocationId,
     }),
-    [bag, data.settings.slug, form, fulfillment],
+    [bag, data.settings.slug, form, fulfillment, deliveryProvider, pickupLocationId],
   );
 
   function finish(receipt: OrderReceipt) {
@@ -144,22 +156,27 @@ export function CheckoutSheet() {
   }
 
   async function placeOrder() {
-    if (oversold || unavailable) return;
+    if (placing.current || oversold || unavailable) return;
+    placing.current = true;
+    if (!orderKey.current) orderKey.current = crypto.randomUUID();
     setBusy(true);
     setError(null);
     const response = await fetch("/api/checkout/place", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      headers: { "Content-Type": "application/json", "Idempotency-Key": orderKey.current },
+      body: JSON.stringify({ ...payload, idempotencyKey: orderKey.current }),
     });
     const json = (await response.json()) as OrderReceipt & { error?: string };
     if (!response.ok) {
       setError(json.error || "The order could not be placed");
       setBusy(false);
+      placing.current = false;
       return;
     }
+    orderKey.current = "";
     finish(json);
     setBusy(false);
+    placing.current = false;
   }
 
   return (
@@ -224,6 +241,37 @@ export function CheckoutSheet() {
             ))}
           </div>
         )}
+        {fulfillment === "delivery" && providers.length > 0 ? (
+          <fieldset className="mt-4 space-y-2">
+            <legend className="text-sm font-medium">Delivery provider</legend>
+            {providers.map((provider) => (
+              <label key={provider.id} className="flex items-start gap-2 text-sm">
+                <input type="radio" name="delivery-provider" checked={deliveryProvider === provider.id} onChange={() => setDeliveryProvider(provider.id)} />
+                <span>
+                  {provider.name}
+                  {provider.instructions ? <span className="block text-xs text-muted">{provider.instructions}</span> : null}
+                </span>
+              </label>
+            ))}
+            {!providerReady ? <p className="text-sm text-sale">Choose a delivery provider.</p> : null}
+          </fieldset>
+        ) : null}
+        {fulfillment === "pickup" && locations.length > 0 ? (
+          <fieldset className="mt-4 space-y-2">
+            <legend className="text-sm font-medium">Pickup location</legend>
+            {locations.map((location) => (
+              <label key={location.id} className="flex items-start gap-2 text-sm">
+                <input type="radio" name="pickup-location" checked={pickupLocationId === location.id} onChange={() => setPickupLocationId(location.id)} />
+                <span>
+                  {location.name}{location.isDefault ? " · Store location" : ""}
+                  <span className="block text-xs text-muted">{location.address}</span>
+                  {pickupLocationId === location.id && location.instructions ? <span className="block text-xs text-muted">{location.instructions}</span> : null}
+                </span>
+              </label>
+            ))}
+            {!locationReady ? <p className="text-sm text-sale">Choose a pickup location.</p> : null}
+          </fieldset>
+        ) : null}
         {fulfillment !== "pickup" && !saved ? (
           <div className="mt-5 space-y-3">
             {/* <p className="text-sm leading-6">

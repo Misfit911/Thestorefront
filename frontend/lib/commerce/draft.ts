@@ -1,0 +1,465 @@
+import { z } from "zod";
+import { normalizeHex } from "@/lib/ai-studio/generation";
+import { DEMO_DELIVERY_RETURNS } from "@/lib/policy";
+import { planOffer, productCap } from "@/lib/plans";
+
+export type FieldSource = "provided" | "generated" | "verify" | "missing" | "approved" | "edited" | "defaulted";
+
+export type SizeStock = { size: string; quantity: number | null };
+export type ColourVariation = { colour: string; sizes: SizeStock[] };
+
+export type SellerInput = {
+  notes: string;
+  priceKes: number | null;
+  sizes: string[];
+  colours: string[];
+  stockQuantity: number | null;
+  variations: ColourVariation[];
+  sku: string;
+};
+
+export type CommerceDraft = {
+  name: string;
+  subtitle: string;
+  description: string;
+  deliveryReturns: string;
+  priceKes: number | null;
+  compareAtKes: number | null;
+  membersOnly: boolean;
+  badge: string;
+  gender: "men" | "women" | "unisex";
+  kids: boolean;
+  tags: string[];
+  departments: { department: string; category: string }[];
+  colours: { name: string; hex: string }[];
+  sizes: string[];
+  stock: { colorName: string; sizeLabel: string; quantity: number }[];
+  sku: string;
+  barcode: string;
+  weight: string;
+  seoTitle: string;
+  seoDescription: string;
+  marketing: string;
+  fields: Record<string, FieldSource>;
+};
+
+export const emptyVariation = (): ColourVariation => ({ colour: "", sizes: [{ size: "", quantity: null }] });
+
+export const emptySeller = (): SellerInput => ({
+  notes: "",
+  priceKes: null,
+  sizes: [],
+  colours: [],
+  stockQuantity: null,
+  variations: [],
+  sku: "",
+});
+
+function cleanVariations(value: unknown): ColourVariation[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 12).flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const record = entry as Record<string, unknown>;
+    const colour = typeof record.colour === "string" ? record.colour.trim().slice(0, 40) : "";
+    const sizes = Array.isArray(record.sizes) ? record.sizes.slice(0, 20).flatMap((row) => {
+      if (!row || typeof row !== "object") return [];
+      const sizeRow = row as Record<string, unknown>;
+      const size = typeof sizeRow.size === "string" ? sizeRow.size.trim().slice(0, 40) : "";
+      const quantity = typeof sizeRow.quantity === "number" && sizeRow.quantity >= 0 ? Math.floor(sizeRow.quantity) : null;
+      return [{ size, quantity }];
+    }) : [];
+    return [{ colour, sizes: sizes.length > 0 ? sizes : [{ size: "", quantity: null }] }];
+  });
+}
+
+function legacyVariations(sizes: string[], colours: string[], stock: number | null): ColourVariation[] {
+  if (colours.length === 0 && sizes.length === 0 && stock == null) return [];
+  const names = colours.length > 0 ? colours : [""];
+  const labels = sizes.length > 0 ? sizes : [""];
+  return names.map((colour) => ({ colour, sizes: labels.map((size) => ({ size, quantity: stock })) }));
+}
+
+function listsFromVariations(variations: ColourVariation[]) {
+  const colours = variations.map((entry) => entry.colour).filter(Boolean);
+  const sizes = [...new Set(variations.flatMap((entry) => entry.sizes.map((row) => row.size).filter(Boolean)))];
+  const quantities = variations.flatMap((entry) => entry.sizes.map((row) => row.quantity)).filter((quantity): quantity is number => quantity != null);
+  const stockQuantity = quantities.length > 0 && quantities.every((quantity) => quantity === quantities[0]) ? quantities[0] : null;
+  return { colours, sizes, stockQuantity };
+}
+
+export function readSellerInput(value: unknown): SellerInput {
+  const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  const price = typeof record.priceKes === "number" && record.priceKes > 0 ? record.priceKes : null;
+  const stock = typeof record.stockQuantity === "number" && record.stockQuantity >= 0 ? Math.floor(record.stockQuantity) : null;
+  const list = (key: string) =>
+    Array.isArray(record[key]) ? record[key].filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim()) : [];
+  const sizes = list("sizes").slice(0, 20);
+  const colours = list("colours").slice(0, 12);
+  const parsed = cleanVariations(record.variations);
+  const variations = parsed.length > 0 ? parsed : legacyVariations(sizes, colours, stock);
+  const derived = listsFromVariations(variations);
+  return {
+    notes: typeof record.notes === "string" ? record.notes.slice(0, 2000) : "",
+    priceKes: price,
+    sizes: derived.sizes.length > 0 ? derived.sizes : sizes,
+    colours: derived.colours.length > 0 ? derived.colours : colours,
+    stockQuantity: derived.stockQuantity ?? stock,
+    variations,
+    sku: typeof record.sku === "string" ? record.sku.trim().slice(0, 80) : "",
+  };
+}
+
+export function sellerFromVariations(seller: SellerInput, variations: ColourVariation[]): SellerInput {
+  const derived = listsFromVariations(variations);
+  return { ...seller, variations, colours: derived.colours, sizes: derived.sizes, stockQuantity: derived.stockQuantity };
+}
+
+export function sectionsFromDraft(draft: Pick<CommerceDraft, "colours" | "stock">): ColourVariation[] {
+  const grouped = new Map<string, SizeStock[]>();
+  for (const colour of draft.colours) grouped.set(colour.name, []);
+  for (const row of draft.stock) {
+    const list = grouped.get(row.colorName) ?? [];
+    list.push({ size: row.sizeLabel, quantity: row.quantity });
+    grouped.set(row.colorName, list);
+  }
+  if (grouped.size === 0) return [emptyVariation()];
+  return [...grouped.entries()].map(([colour, sizes]) => ({ colour, sizes: sizes.length > 0 ? sizes : [{ size: "", quantity: null }] }));
+}
+
+export function stockMatrix(colours: { name: string }[], sizes: string[], stock: CommerceDraft["stock"]) {
+  const labels = sizes.map((size) => size.trim()).filter(Boolean);
+  const names = colours.map((colour) => colour.name.trim()).filter(Boolean);
+  const sizeLabels = labels.length > 0 ? labels : [""];
+  const colorNames = names.length > 0 ? names : [""];
+  return colorNames.flatMap((colorName) =>
+    sizeLabels.map((sizeLabel) => {
+      const row = stock.find((item) => item.colorName.toLowerCase() === colorName.toLowerCase() && item.sizeLabel.toLowerCase() === sizeLabel.toLowerCase());
+      return { colorName, sizeLabel, quantity: row?.quantity ?? 0 };
+    }),
+  );
+}
+
+export function applySections(draft: CommerceDraft, sections: ColourVariation[], source: FieldSource): CommerceDraft {
+  const colours = sections.filter((section) => section.colour.trim()).map((section) => {
+    const previous = draft.colours.find((colour) => colour.name.toLowerCase() === section.colour.trim().toLowerCase());
+    return { name: section.colour.trim(), hex: previous?.hex || "#111111" };
+  });
+  const stock = sections.flatMap((section) =>
+    section.sizes.filter((row) => row.size.trim() || row.quantity != null).map((row) => ({
+      colorName: section.colour.trim(),
+      sizeLabel: row.size.trim(),
+      quantity: row.quantity ?? 0,
+    })),
+  );
+  const sizes = [...new Set(stock.map((row) => row.sizeLabel).filter(Boolean))];
+  return {
+    ...draft,
+    colours,
+    sizes,
+    stock,
+    fields: { ...draft.fields, colours: colours.length > 0 ? source : "missing", sizes: sizes.length > 0 ? source : "missing", stock: stock.length > 0 ? source : "missing" },
+  };
+}
+
+export function duplicateSizeMessage(variations: ColourVariation[]) {
+  for (const section of variations) {
+    const labels = section.sizes.map((row) => row.size.trim().toLowerCase()).filter(Boolean);
+    if (new Set(labels).size !== labels.length) return `“${section.colour || "This colour"}” has the same size more than once.`;
+  }
+  return null;
+}
+
+const LOCKED = new Set(["priceKes", "colours", "sizes", "stock", "sku"]);
+
+export function fieldLocked(draft: CommerceDraft, key: string) {
+  const source = draft.fields[key];
+  return LOCKED.has(key) && (source === "provided" || source === "edited" || source === "approved");
+}
+
+export function generatedBadge(source: FieldSource | undefined, value: string) {
+  return source === "generated" && value.trim().length > 0;
+}
+
+const modelSchema = z.object({
+  name: z.string().trim().max(160).optional().default(""),
+  subtitle: z.string().trim().max(160).optional().default(""),
+  description: z.string().trim().max(4000).optional().default(""),
+  category: z.string().trim().max(80).optional().default(""),
+  gender: z.enum(["men", "women", "unisex"]).optional().default("unisex"),
+  kids: z.boolean().optional().default(false),
+  departments: z.array(z.string().trim().min(1).max(40)).max(5).optional().default([]),
+  tags: z.array(z.string().trim().min(1).max(40)).max(20).optional().default([]),
+  colours: z
+    .array(z.object({ name: z.string().trim().min(1).max(40), hex: z.string().optional().default("") }))
+    .max(5)
+    .optional()
+    .default([]),
+  sizes: z.array(z.string().trim().min(1).max(40)).max(20).optional().default([]),
+  priceKes: z.number().positive().max(10_000_000).nullable().optional(),
+  compareAtKes: z.number().positive().max(10_000_000).nullable().optional(),
+  membersOnly: z.boolean().optional().default(false),
+  badge: z.string().trim().max(40).optional().default(""),
+  seoTitle: z.string().trim().max(160).optional().default(""),
+  seoDescription: z.string().trim().max(300).optional().default(""),
+  marketing: z.string().trim().max(2000).optional().default(""),
+  barcode: z.string().trim().max(80).optional().default(""),
+  weight: z.string().trim().max(40).optional().default(""),
+  sku: z.string().trim().max(80).optional().default(""),
+  stock: z
+    .array(
+      z.object({
+        colorName: z.string().trim().max(40).optional().default(""),
+        sizeLabel: z.string().trim().max(40).optional().default(""),
+        quantity: z.number().int().min(0).max(100_000),
+      }),
+    )
+    .max(100)
+    .optional()
+    .default([]),
+});
+
+function text(value: string) {
+  return value.trim();
+}
+
+function sourceFor(key: string, filled: boolean, provided: boolean): FieldSource {
+  if (provided) return "provided";
+  if (!filled) return "missing";
+  if (key === "priceKes" || key === "sizes" || key === "stock") return "verify";
+  return "generated";
+}
+
+function coerceModel(raw: unknown) {
+  if (!raw || typeof raw !== "object") return {};
+  const record = { ...(raw as Record<string, unknown>) };
+  for (const key of ["name", "subtitle", "description", "category", "seoTitle", "seoDescription", "marketing", "barcode", "weight", "sku"]) {
+    if (record[key] == null) record[key] = "";
+    else if (typeof record[key] === "number") record[key] = String(record[key]);
+  }
+  for (const key of ["tags", "sizes"]) {
+    if (!Array.isArray(record[key])) record[key] = [];
+    record[key] = (record[key] as unknown[]).filter((item) => typeof item === "string" && item.trim()).slice(0, key === "tags" ? 20 : 20);
+  }
+  if (!Array.isArray(record.departments)) record.departments = [];
+  record.departments = (record.departments as unknown[]).slice(0, 5).flatMap((item) => {
+    if (typeof item === "string" && item.trim()) return [item.trim()];
+    if (item && typeof item === "object" && "department" in item) {
+      const slug = String((item as { department?: unknown }).department ?? "").trim();
+      return slug ? [slug] : [];
+    }
+    return [];
+  });
+  if (!Array.isArray(record.colours)) record.colours = [];
+  record.colours = (record.colours as unknown[]).slice(0, 5).flatMap((colour) => {
+    if (typeof colour === "string" && colour.trim()) return [{ name: colour.trim(), hex: "" }];
+    if (!colour || typeof colour !== "object") return [];
+    const named = colour as { name?: unknown; colour?: unknown; color?: unknown; hex?: unknown };
+    const name = String(named.name ?? named.colour ?? named.color ?? "").trim();
+    if (!name) return [];
+    return [{ name, hex: String((colour as { hex?: unknown }).hex ?? "") }];
+  });
+  if (!Array.isArray(record.stock)) record.stock = [];
+  record.stock = (record.stock as unknown[]).slice(0, 100).flatMap((row) => {
+    if (!row || typeof row !== "object") return [];
+    const entry = row as { colorName?: unknown; colour?: unknown; color?: unknown; sizeLabel?: unknown; size?: unknown; quantity?: unknown };
+    const quantity = typeof entry.quantity === "number" ? entry.quantity : Number(entry.quantity);
+    if (!Number.isFinite(quantity)) return [];
+    return [{ colorName: String(entry.colorName ?? entry.colour ?? entry.color ?? ""), sizeLabel: String(entry.sizeLabel ?? entry.size ?? ""), quantity: Math.max(0, Math.round(quantity)) }];
+  });
+  if (typeof record.priceKes === "string") record.priceKes = Number(record.priceKes);
+  if (typeof record.priceKes !== "number" || !(record.priceKes > 0)) delete record.priceKes;
+  if (typeof record.compareAtKes === "string") record.compareAtKes = Number(record.compareAtKes);
+  if (typeof record.compareAtKes !== "number" || !(record.compareAtKes > 0)) delete record.compareAtKes;
+  if (typeof record.membersOnly !== "boolean") delete record.membersOnly;
+  const badge = String(record.badge ?? "").trim().toLowerCase();
+  record.badge = badge === "new" || badge === "sale" || badge === "rare" ? badge : "";
+  if (typeof record.kids !== "boolean") delete record.kids;
+  if (record.gender !== "men" && record.gender !== "women" && record.gender !== "unisex") delete record.gender;
+  const limits: Record<string, number> = { name: 160, subtitle: 160, description: 4000, category: 80, seoTitle: 160, seoDescription: 300, marketing: 2000, barcode: 80, weight: 40, sku: 80 };
+  for (const [key, limit] of Object.entries(limits)) {
+    if (typeof record[key] === "string") record[key] = record[key].trim().slice(0, limit);
+  }
+  if (!record.name && record.product && typeof record.product === "object") return coerceModel(record.product);
+  return record;
+}
+
+export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft {
+  const parsed = modelSchema.safeParse(coerceModel(raw));
+  const model = parsed.success
+    ? parsed.data
+    : {
+        name: "",
+        subtitle: "",
+        description: "",
+        category: "",
+        gender: "unisex" as const,
+        kids: false,
+        departments: [],
+        tags: [],
+        colours: [],
+        sizes: [],
+        stock: [],
+        compareAtKes: null,
+        membersOnly: false,
+        badge: "",
+        seoTitle: "",
+        seoDescription: "",
+        marketing: "",
+        barcode: "",
+        weight: "",
+        sku: "",
+      };
+  const rawRecord = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const ownedVariations = seller.variations.filter((section) => section.colour.trim() || section.sizes.some((row) => row.size.trim() || row.quantity != null));
+  const providedPrice = seller.priceKes != null;
+  const priceKes = providedPrice ? seller.priceKes : (model.priceKes ?? null);
+  const providedSizes = ownedVariations.length > 0 ? ownedVariations.some((section) => section.sizes.some((row) => row.size.trim())) : seller.sizes.length > 0;
+  const providedColours = ownedVariations.length > 0 ? ownedVariations.some((section) => section.colour.trim()) : seller.colours.length > 0;
+  const sizes = providedSizes
+    ? (ownedVariations.length > 0 ? [...new Set(ownedVariations.flatMap((section) => section.sizes.map((row) => row.size).filter(Boolean)))] : seller.sizes)
+    : model.sizes;
+  const colourSource = providedColours
+    ? (ownedVariations.length > 0 ? ownedVariations.filter((section) => section.colour.trim()) : seller.colours.map((name) => ({ colour: name }))).map((section) => {
+        const name = "colour" in section ? section.colour : "";
+        const match = model.colours.find((colour) => colour.name.toLowerCase() === name.toLowerCase());
+        return { name, hex: normalizeHex(match?.hex ?? "") ?? "#111111" };
+      })
+    : model.colours.flatMap((colour) => {
+        const hex = normalizeHex(colour.hex);
+        return colour.name ? [{ name: colour.name, hex: hex ?? "#111111" }] : [];
+      });
+  const colours = colourSource.length > 0 ? colourSource : [];
+  const providedStock = ownedVariations.some((section) => section.sizes.some((row) => row.quantity != null)) || seller.stockQuantity != null;
+  let stock = model.stock
+    .filter((row) => row.sizeLabel || row.colorName)
+    .map((row) => ({
+      colorName: row.colorName || colours[0]?.name || "",
+      sizeLabel: row.sizeLabel,
+      quantity: row.quantity,
+    }));
+  if (providedStock && ownedVariations.length > 0) {
+    stock = ownedVariations.flatMap((section) =>
+      section.sizes.filter((row) => row.size.trim() || row.quantity != null).map((row) => ({
+        colorName: section.colour,
+        sizeLabel: row.size,
+        quantity: row.quantity ?? 0,
+      })),
+    );
+  } else if (providedStock) {
+    const labels = sizes.length > 0 ? sizes : ["One size"];
+    const names = colours.length > 0 ? colours.map((colour) => colour.name) : [""];
+    stock = names.flatMap((colorName) => labels.map((sizeLabel) => ({ colorName, sizeLabel, quantity: seller.stockQuantity ?? 0 })));
+  }
+  if (stock.length === 0 && (colours.length > 0 || sizes.length > 0)) {
+    const labels = sizes.length > 0 ? sizes : ["One size"];
+    const names = colours.length > 0 ? colours.map((colour) => colour.name) : [""];
+    stock = names.flatMap((colorName) => labels.map((sizeLabel) => ({ colorName, sizeLabel, quantity: 1 })));
+  }
+  const category = text(model.category) || "General";
+  const departments = model.departments.map((name) => text(name)).filter(Boolean).slice(0, 5).map((department) => ({ department, category }));
+  const providedSku = seller.sku.trim().length > 0;
+  const fields: Record<string, FieldSource> = {
+    name: sourceFor("name", Boolean(text(model.name)), false),
+    subtitle: sourceFor("subtitle", Boolean(text(model.subtitle)), false),
+    description: sourceFor("description", Boolean(text(model.description)), false),
+    deliveryReturns: "defaulted",
+    priceKes: sourceFor("priceKes", priceKes != null && priceKes > 0, providedPrice),
+    gender: typeof rawRecord.gender === "string" ? "generated" : "defaulted",
+    kids: typeof rawRecord.kids === "boolean" ? "generated" : "defaulted",
+    tags: model.tags.length > 0 ? "generated" : "missing",
+    departments: departments.length > 0 ? "generated" : "missing",
+    colours: sourceFor("colours", colours.length > 0, providedColours),
+    sizes: sourceFor("sizes", sizes.length > 0, providedSizes),
+    stock: sourceFor("stock", stock.length > 0, providedStock),
+    badge: text(model.badge).length > 0 ? "generated" : "missing",
+    compareAtKes: model.compareAtKes != null ? "generated" : "missing",
+    membersOnly: "generated",
+    sku: providedSku ? "provided" : text(model.sku).length > 0 ? "generated" : "missing",
+    barcode: text(model.barcode).length > 0 ? "generated" : "missing",
+    weight: text(model.weight).length > 0 ? "generated" : "missing",
+    seoTitle: text(model.seoTitle).length > 0 ? "generated" : "missing",
+    seoDescription: text(model.seoDescription).length > 0 ? "generated" : "missing",
+    marketing: text(model.marketing).length > 0 ? "generated" : "missing",
+  };
+  return {
+    name: text(model.name),
+    subtitle: text(model.subtitle),
+    description: text(model.description),
+    deliveryReturns: DEMO_DELIVERY_RETURNS,
+    priceKes,
+    compareAtKes: model.compareAtKes ?? null,
+    membersOnly: model.membersOnly,
+    badge: text(model.badge),
+    gender: model.gender,
+    kids: model.kids,
+    tags: model.tags,
+    departments,
+    colours,
+    sizes,
+    stock,
+    sku: providedSku ? seller.sku.trim() : text(model.sku),
+    barcode: text(model.barcode),
+    weight: text(model.weight),
+    seoTitle: text(model.seoTitle),
+    seoDescription: text(model.seoDescription),
+    marketing: text(model.marketing),
+    fields,
+  };
+}
+
+const COPY_KEYS = ["name", "subtitle", "description", "seoTitle", "seoDescription", "marketing", "badge", "tags", "gender", "kids", "membersOnly", "departments", "compareAtKes", "barcode", "weight", "priceKes", "colours", "sizes", "stock", "sku"] as const;
+
+export function mergeGeneratedDraft(previous: CommerceDraft, next: CommerceDraft, scope: string, keys: string[]) {
+  const requested = scope === "all" ? [...COPY_KEYS] : scope === "selected" ? keys : [scope === "description" ? "description" : scope];
+  const draft: CommerceDraft = { ...previous, fields: { ...previous.fields } };
+  const record = draft as unknown as Record<string, unknown>;
+  const incoming = next as unknown as Record<string, unknown>;
+  for (const key of requested) {
+    if (!(key in next) || fieldLocked(previous, key)) continue;
+    record[key] = incoming[key];
+    const source = next.fields[key];
+    draft.fields[key] = source === "provided" ? "generated" : (source ?? "generated");
+    if (key === "priceKes" || key === "sizes" || key === "stock" || key === "colours") {
+      if (draft.fields[key] === "generated") draft.fields[key] = "verify";
+    }
+  }
+  return draft;
+}
+
+export function extractModelJson(raw: string) {
+  const trimmed = raw.trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start < 0 || end <= start) return {};
+  try {
+    return JSON.parse(trimmed.slice(start, end + 1)) as unknown;
+  } catch {
+    return {};
+  }
+}
+
+const OPTIONAL_FIELDS = new Set(["badge", "compareAtKes", "membersOnly", "barcode", "weight", "sku", "seoTitle", "seoDescription", "marketing", "tags", "deliveryReturns", "gender", "kids"]);
+
+export function draftNeedsAttention(draft: CommerceDraft) {
+  return Object.entries(draft.fields).some(([key, source]) => !OPTIONAL_FIELDS.has(key) && (source === "verify" || source === "missing"));
+}
+
+export function approveField(draft: CommerceDraft, key: string): CommerceDraft {
+  if (draft.fields[key] !== "verify") return draft;
+  return { ...draft, fields: { ...draft.fields, [key]: "approved" } };
+}
+
+export function productSlotMessage(plan: string, active: number) {
+  const cap = productCap(plan);
+  const name = planOffer(plan).name;
+  if (cap == null) return "Unlimited products.";
+  const left = Math.max(0, cap - Math.max(0, active));
+  if (left === 0) return `You have no product slots left on the ${name} plan.`;
+  return `You can add ${left} more product${left === 1 ? "" : "s"}.`;
+}
+
+export function slotsLeft(plan: string, active: number) {
+  const cap = productCap(plan);
+  if (cap == null) return null;
+  return Math.max(0, cap - Math.max(0, active));
+}

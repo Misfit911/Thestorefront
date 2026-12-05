@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
 import { GOOGLE_STATE_COOKIE, randomToken, safeReturnPath, signStaffState } from "@/lib/ai-studio/crypto";
 import { readStudioContext } from "@/lib/ai-studio/guard";
-import { siteOrigin } from "@/lib/site";
+import { authOrigin } from "@/lib/site";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const signup = url.searchParams.get("intent") === "signup";
   const studio = await readStudioContext();
-  if (!studio) return NextResponse.redirect(new URL("/admin/login", siteOrigin()));
+  if (!studio && !signup) return NextResponse.redirect(new URL("/admin/login", authOrigin(request)));
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const secret = process.env.SESSION_SECRET;
   if (!clientId || !process.env.GOOGLE_CLIENT_SECRET || !secret) {
@@ -15,14 +17,14 @@ export async function GET(request: Request) {
   }
   const state = randomToken();
   const nonce = randomToken();
-  const returnTo = safeReturnPath(new URL(request.url).searchParams.get("return"));
-  const response = NextResponse.redirect(googleUrl(clientId, state, nonce));
+  const returnTo = safeReturnPath(url.searchParams.get("return") ?? (signup ? "/studio" : null));
+  const response = NextResponse.redirect(googleUrl(clientId, state, nonce, authOrigin(request)));
   response.cookies.set(GOOGLE_STATE_COOKIE, await signStaffState(secret, {
     state,
     nonce,
     returnTo,
-    studio: studio.kind,
-    storeId: studio.kind === "store" ? studio.storeId : null,
+    studio: signup || !studio ? "signup" : studio.kind,
+    storeId: studio?.kind === "store" ? studio.storeId : null,
   }), {
     httpOnly: true,
     sameSite: "lax",
@@ -33,10 +35,10 @@ export async function GET(request: Request) {
   return response;
 }
 
-function googleUrl(clientId: string, state: string, nonce: string) {
+function googleUrl(clientId: string, state: string, nonce: string, origin: string) {
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.searchParams.set("client_id", clientId);
-  url.searchParams.set("redirect_uri", `${siteOrigin()}/api/auth/staff/google/callback`);
+  url.searchParams.set("redirect_uri", `${origin}/api/auth/staff/google/callback`);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("scope", "openid email profile");
   url.searchParams.set("state", state);

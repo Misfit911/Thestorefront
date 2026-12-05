@@ -120,6 +120,27 @@
       "when": 1796240000000,
       "tag": "0016_order_push",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796320000000,
+      "tag": "0017_commerce_studio",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796400000000,
+      "tag": "0018_commerce_draft_price",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796480000000,
+      "tag": "0019_commerce_refinement",
+      "breakpoints": true
     }
   ]
 }

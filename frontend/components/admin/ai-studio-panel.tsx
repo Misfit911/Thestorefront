@@ -84,6 +84,7 @@ export function AiStudioPanel({
   return (
     <section className="rounded-2xl bg-white p-4 sm:p-5">
       <h2 className="text-lg font-medium">AI Product Studio</h2>
+      <a className="mt-1 inline-block text-sm underline" href="/studio">Open Commerce Studio</a>
       <p className="mt-1 text-sm text-muted">
         {mode === "platform" ? "Platform" : "Store"}
       </p>

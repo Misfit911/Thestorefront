@@ -73,7 +73,7 @@ async function hmac(secret: string, value: string) {
 
 export async function signStaffState(
   secret: string,
-  payload: { state: string; nonce: string; returnTo: string; studio: "platform" | "store"; storeId: string | null },
+  payload: { state: string; nonce: string; returnTo: string; studio: "platform" | "store" | "signup"; storeId: string | null },
 ) {
   const body = base64url(
     encoder.encode(JSON.stringify({ ...payload, exp: Date.now() + 10 * 60 * 1000 })),
@@ -97,7 +97,7 @@ export async function readStaffState(secret: string, token: string | undefined |
       exp?: number;
     };
     if (!json.state || !json.nonce || !json.returnTo || typeof json.exp !== "number" || json.exp <= Date.now()) return null;
-    if (json.studio !== "platform" && json.studio !== "store") return null;
+    if (json.studio !== "platform" && json.studio !== "store" && json.studio !== "signup") return null;
     if (json.studio === "store" && !json.storeId) return null;
     return {
       state: json.state,

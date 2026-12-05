@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { ADMIN_COOKIE, readStoreSession, safeEqual, signSession, signStoreSession, STORE_ADMIN_COOKIE, verifyPlatformSession } from "@/lib/auth";
@@ -71,10 +71,14 @@ async function requireStoreEditor(storeId: string) {
 function refresh(slug?: string) {
   revalidatePath("/");
   revalidatePath("/admin");
+  revalidatePath("/shops");
   if (slug) {
+    revalidateTag(`storefront:${slug}`, "max");
     revalidatePath(`/${slug}`);
     revalidatePath(`/${slug}/admin`);
   }
+  revalidateTag(`storefront:${CUSTOMS_SLUG}`, "max");
+  revalidatePath(`/${CUSTOMS_SLUG}`);
 }
 
 function editError(error: unknown, fallback: string) {

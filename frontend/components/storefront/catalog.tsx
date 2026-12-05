@@ -115,7 +115,7 @@ export function Catalog() {
   return (
     <section id="catalog" className={`px-4 pb-0 pt-6 md:px-6 ${store.searchOpen ? "scroll-mt-32" : "scroll-mt-16"}`}>
       <h2 className="hidden text-[28px] font-medium leading-tight tracking-tight md:block">
-        {departmentHeading(department, data.departments)} ({products.length})
+        {searchQuery.trim() ? "Search" : departmentHeading(department, data.departments)} ({products.length})
       </h2>
       <div className="md:hidden">
         <div ref={navMeasureRef} className="pointer-events-none absolute -left-[9999px] flex gap-4" aria-hidden="true">

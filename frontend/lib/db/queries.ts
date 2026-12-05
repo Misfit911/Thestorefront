@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/index";
 import {
@@ -18,6 +19,7 @@ import {
   stores,
 } from "@/lib/db/schema";
 import { nairobiDate } from "@/lib/hours";
+import { pickupChoices, readProviders } from "@/lib/commerce/fulfilment";
 import { shopMethods } from "@/lib/shop-methods";
 import { ensureCustomsStore } from "@/lib/db/customs-store";
 import { ensureCustomsContent, ensureStoreContent, loadFooter, loadHelp } from "@/lib/db/store-content";
@@ -59,6 +61,8 @@ export type ManagedStore = {
   mpesaConsumerSecret: string;
   stripePublishableKey: string;
   stripeSecretKey: string;
+  deliveryProviders: unknown;
+  pickupLocations: unknown;
 };
 
 export type DirectoryStore = {
@@ -153,6 +157,8 @@ function mapStore(row: typeof stores.$inferSelect): ManagedStore {
     mpesaConsumerSecret: row.mpesaConsumerSecret,
     stripePublishableKey: row.stripePublishableKey,
     stripeSecretKey: row.stripeSecretKey,
+    deliveryProviders: row.deliveryProviders,
+    pickupLocations: row.pickupLocations,
   };
 }
 
@@ -196,10 +202,19 @@ export async function getStoreById(id: string) {
 }
 
 export async function loadCatalog(storeId: string, activeOnly: boolean): Promise<StorefrontPayload | null> {
+  const [row] = await db.select({ slug: stores.slug }).from(stores).where(eq(stores.id, storeId)).limit(1);
+  if (!row) return null;
+  return unstable_cache(() => readCatalog(storeId, activeOnly), ["catalog", storeId, activeOnly ? "public" : "all"], {
+    revalidate: 60,
+    tags: [`storefront:${row.slug}`],
+  })();
+}
+
+async function readCatalog(storeId: string, activeOnly: boolean): Promise<StorefrontPayload | null> {
   const [settingsRow] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
   if (!settingsRow) return null;
 
-  const [departmentRowsInit, heroRows, highlightRows, categoryRowsInit, productRowsInit, assignmentRows, colorRows, sizeRows, imageRows, stockRows] =
+  const [departmentRowsInit, heroRows, highlightRows, categoryRowsInit, productRowsInit] =
     await Promise.all([
       db.select().from(departments).where(eq(departments.storeId, storeId)).orderBy(asc(departments.sort)),
       db.select().from(heroes).where(eq(heroes.storeId, storeId)).orderBy(asc(heroes.sort)),
@@ -209,11 +224,6 @@ export async function loadCatalog(storeId: string, activeOnly: boolean): Promise
         .select()
         .from(products)
         .where(activeOnly ? and(eq(products.storeId, storeId), eq(products.active, true)) : eq(products.storeId, storeId)),
-      db.select().from(productDepartments),
-      db.select().from(productColors).orderBy(asc(productColors.sort)),
-      db.select().from(productSizes).orderBy(asc(productSizes.sort)),
-      db.select().from(productImages).orderBy(asc(productImages.sort)),
-      db.select().from(productInventory),
     ]);
 
   let departmentRows = [...departmentRowsInit];
@@ -238,7 +248,8 @@ export async function loadCatalog(storeId: string, activeOnly: boolean): Promise
             .from(products)
             .where(activeOnly ? and(inArray(products.storeId, ownerIds), eq(products.active, true)) : inArray(products.storeId, ownerIds));
     const included = new Set(productRows.map((product) => product.id));
-    const usedSlugs = new Set(assignmentRows.filter((entry) => included.has(entry.productId)).map((entry) => entry.department));
+    const ownerAssignments = included.size === 0 ? [] : await db.select().from(productDepartments).where(inArray(productDepartments.productId, [...included]));
+    const usedSlugs = new Set(ownerAssignments.map((entry) => entry.department));
     const ownSlugs = new Set(departmentRows.map((department) => department.slug));
     const sourceDepartments = await db.select().from(departments);
     let nextSort = departmentRows.reduce((max, row) => Math.max(max, row.sort), -1) + 1;
@@ -261,6 +272,17 @@ export async function loadCatalog(storeId: string, activeOnly: boolean): Promise
       categoryRows.push(category);
     }
   }
+
+  const productIds = productRows.map((product) => product.id);
+  const [assignmentRows, colorRows, sizeRows, imageRows, stockRows] = productIds.length === 0
+    ? [[], [], [], [], []] as const
+    : await Promise.all([
+        db.select().from(productDepartments).where(inArray(productDepartments.productId, productIds)),
+        db.select().from(productColors).where(inArray(productColors.productId, productIds)).orderBy(asc(productColors.sort)),
+        db.select().from(productSizes).where(inArray(productSizes.productId, productIds)).orderBy(asc(productSizes.sort)),
+        db.select().from(productImages).where(inArray(productImages.productId, productIds)).orderBy(asc(productImages.sort)),
+        db.select().from(productInventory).where(inArray(productInventory.productId, productIds)),
+      ]);
 
   const departmentSlugs = new Set(departmentRows.map((department) => department.slug));
 
@@ -384,6 +406,8 @@ export async function loadCatalog(storeId: string, activeOnly: boolean): Promise
       pickup: methods.pickup,
       delivery: methods.delivery,
       mtaani: methods.mtaani,
+      deliveryProviders: readProviders(settingsRow.deliveryProviders),
+      pickupLocations: pickupChoices(settingsRow),
     },
   };
 

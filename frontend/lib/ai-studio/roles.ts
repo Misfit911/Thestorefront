@@ -18,7 +18,7 @@ export function canSaveGeneratedProduct(role: StaffRole) {
 }
 
 export function staffScopeAllowed(input: { role: StaffRole; staffStoreId: string | null; storeId: string | null }) {
-  if (input.role === "owner") return input.staffStoreId === null;
+  if (input.role === "owner") return input.staffStoreId === null || input.staffStoreId === input.storeId;
   if (!input.staffStoreId || !input.storeId) return false;
   return input.staffStoreId === input.storeId;
 }

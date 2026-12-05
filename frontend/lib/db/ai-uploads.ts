@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, notInArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
+  aiGenerationJobs,
   aiStorageLedger,
   aiUploadColours,
   aiUploadImages,
@@ -67,6 +68,9 @@ export async function createUploadSession(input: {
   colours: { name: string; hex: string }[];
   sizes: { label: string }[];
   stock: { colourName: string; sizeLabel: string; quantity: number; hidden: boolean }[];
+  batchId?: string | null;
+  sort?: number;
+  sellerInput?: Record<string, unknown>;
 }) {
   const id = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + DAY_MS);
@@ -75,9 +79,12 @@ export async function createUploadSession(input: {
       id,
       storeId: input.storeId,
       staffUserId: input.staffUserId,
+      batchId: input.batchId ?? null,
+      sort: input.sort ?? 0,
       status: "open",
       sellingPriceCents: input.sellingPriceCents,
       additionalPrompt: input.additionalPrompt,
+      sellerInput: input.sellerInput ?? {},
       expiresAt,
     });
     await tx.insert(aiUploadColours).values(
@@ -128,9 +135,12 @@ export async function readUploadSession(id: string) {
     id: session.id,
     storeId: session.storeId,
     staffUserId: session.staffUserId,
+    batchId: session.batchId,
+    sort: session.sort,
     status: session.status,
     sellingPriceCents: session.sellingPriceCents,
     additionalPrompt: session.additionalPrompt,
+    sellerInput: session.sellerInput,
     expiresAt: session.expiresAt.toISOString(),
     expired: session.expiresAt.getTime() <= Date.now() || session.status === "expired",
     colours: colours.map((colour) => ({ id: colour.id, name: colour.name, hex: colour.hex, sort: colour.sort })),
@@ -206,6 +216,7 @@ export async function replaceUploadDetails(
         status: "open",
       })
       .where(eq(aiUploadSessions.id, id));
+    await detachGenerationImages(tx, id, removedImages.map((image) => image.id));
     for (const colour of removed) {
       await tx.delete(aiUploadImages).where(and(eq(aiUploadImages.sessionId, id), eq(aiUploadImages.colourName, colour.name)));
     }
@@ -295,7 +306,7 @@ export async function addUploadImage(input: {
       modelKey: input.modelKey,
       mimeType: "image/webp",
       byteSize: input.catalogueBytes,
-      isBaseline: false,
+      isBaseline: images.length === 0,
     });
     await tx.insert(aiStorageLedger).values([
       {
@@ -340,6 +351,30 @@ export async function addUploadImage(input: {
   return readUploadSession(input.sessionId);
 }
 
+type PhotoTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function detachGenerationImages(tx: PhotoTx, sessionId: string, imageIds: string[]) {
+  if (imageIds.length === 0) return null;
+  const [replacement] = await tx
+    .select({ id: aiUploadImages.id })
+    .from(aiUploadImages)
+    .where(and(eq(aiUploadImages.sessionId, sessionId), notInArray(aiUploadImages.id, imageIds)))
+    .orderBy(asc(aiUploadImages.sort))
+    .limit(1);
+  if (replacement) {
+    await tx.update(aiGenerationJobs).set({ baselineImageId: replacement.id }).where(inArray(aiGenerationJobs.baselineImageId, imageIds));
+  } else {
+    await tx.delete(aiGenerationJobs).where(inArray(aiGenerationJobs.baselineImageId, imageIds));
+  }
+  return replacement?.id ?? null;
+}
+
+async function forgetStoredPhoto(image: { storageKey: string; thumbKey: string; modelKey: string | null }) {
+  await deleteObject(image.storageKey).catch((error) => console.error("photo delete", error));
+  await deleteObject(image.thumbKey).catch((error) => console.error("photo delete", error));
+  if (image.modelKey) await deleteObject(image.modelKey).catch((error) => console.error("photo delete", error));
+}
+
 export async function removeUploadImage(sessionId: string, imageId: string) {
   const [image] = await db
     .select()
@@ -347,15 +382,18 @@ export async function removeUploadImage(sessionId: string, imageId: string) {
     .where(and(eq(aiUploadImages.id, imageId), eq(aiUploadImages.sessionId, sessionId)))
     .limit(1);
   if (!image) return null;
-  await deleteObject(image.storageKey);
-  await deleteObject(image.thumbKey);
-  if (image.modelKey) await deleteObject(image.modelKey);
   await db.transaction(async (tx) => {
+    const replacementId = await detachGenerationImages(tx, sessionId, [image.id]);
     await tx.delete(aiUploadImages).where(eq(aiUploadImages.id, image.id));
-    await tx.update(aiStorageLedger).set({ releasedAt: new Date() }).where(eq(aiStorageLedger.storageKey, image.storageKey));
-    await tx.update(aiStorageLedger).set({ releasedAt: new Date() }).where(eq(aiStorageLedger.storageKey, image.thumbKey));
-    if (image.modelKey) await tx.update(aiStorageLedger).set({ releasedAt: new Date() }).where(eq(aiStorageLedger.storageKey, image.modelKey));
+    const releasedAt = new Date();
+    await tx.update(aiStorageLedger).set({ releasedAt }).where(eq(aiStorageLedger.storageKey, image.storageKey));
+    await tx.update(aiStorageLedger).set({ releasedAt }).where(eq(aiStorageLedger.storageKey, image.thumbKey));
+    if (image.modelKey) await tx.update(aiStorageLedger).set({ releasedAt }).where(eq(aiStorageLedger.storageKey, image.modelKey));
+    if (image.isBaseline && replacementId) {
+      await tx.update(aiUploadImages).set({ isBaseline: true }).where(eq(aiUploadImages.id, replacementId));
+    }
   });
+  await forgetStoredPhoto(image);
   return readUploadSession(sessionId);
 }
 
@@ -411,6 +449,14 @@ export async function findSessionImageByKey(key: string) {
     .where(eq(aiUploadImages.thumbKey, key))
     .limit(1);
   return thumb ?? null;
+}
+
+export async function saveSellerInput(sessionId: string, sellerInput: Record<string, unknown>, additionalPrompt: string) {
+  await db
+    .update(aiUploadSessions)
+    .set({ sellerInput, additionalPrompt })
+    .where(eq(aiUploadSessions.id, sessionId));
+  return readUploadSession(sessionId);
 }
 
 export async function applyColourHex(sessionId: string, colours: { name: string; hex: string }[]) {

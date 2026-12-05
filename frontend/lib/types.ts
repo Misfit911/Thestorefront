@@ -120,6 +120,8 @@ export type StorefrontPayload = {
     pickup: boolean;
     delivery: boolean;
     mtaani: boolean;
+    deliveryProviders: { id: string; name: string; instructions: string }[];
+    pickupLocations: { id: string; name: string; address: string; instructions: string; isDefault?: boolean }[];
   };
 };
 

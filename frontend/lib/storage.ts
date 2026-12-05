@@ -1,4 +1,5 @@
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 function storageValue(name: string) {
   const value = process.env[name]?.trim().replace(/^["']|["']$/g, "");
@@ -38,6 +39,15 @@ function transientStorageError(error: unknown) {
   const status = failure.$metadata?.httpStatusCode ?? 0;
   if (status >= 500) return true;
   return /EPIPE|ECONNRESET|ETIMEDOUT|Timeout|NetworkingError|EAI_AGAIN/i.test(`${failure.code || ""} ${failure.name || ""}`);
+}
+
+export async function presignPut(key: string, contentType: string) {
+  const command = new PutObjectCommand({
+    Bucket: storageValue("NEON_STORAGE_BUCKET"),
+    Key: key,
+    ContentType: contentType,
+  });
+  return getSignedUrl(client(), command, { expiresIn: 60 });
 }
 
 export async function putObject(key: string, body: Buffer, contentType: string) {

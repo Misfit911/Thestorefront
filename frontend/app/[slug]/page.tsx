@@ -3,13 +3,13 @@ import { Storefront } from "@/components/storefront/storefront";
 import { runDueAlerts } from "@/lib/alerts";
 import { getStorefront } from "@/lib/db/queries";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 export const runtime = "nodejs";
 
 export default async function StorePage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   try {
-    await runDueAlerts();
+    void runDueAlerts().catch(() => undefined);
     const result = await getStorefront(slug);
     if (!result) notFound();
     if (!result.available) {

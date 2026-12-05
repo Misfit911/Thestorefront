@@ -3,7 +3,8 @@ import test from "node:test";
 import { decryptSecret, encryptSecret, randomToken, sha256Hex } from "./ai-studio/crypto";
 import { classifyProviderStatus, fallbackAllowed, localFailureFallsBack } from "./ai-studio/fallback";
 import { catalogueProductInput, checkedDepartments } from "./ai-studio/catalogue-product";
-import { buildGenerationRequest, buildLocalModelPrompt, colourHexFromGeneration, keepKnownDepartments, normalizeHex, parseProductGeneration, productCopyFromLocalText, GenerationParseError } from "./ai-studio/generation";
+import { buildGenerationRequest, buildCommerceGenerationRequest, buildLocalModelPrompt, colourHexFromGeneration, keepKnownDepartments, normalizeHex, parseProductGeneration, productCopyFromLocalText, GenerationParseError } from "./ai-studio/generation";
+import { draftFromModel, emptySeller, productSlotMessage } from "./commerce/draft";
 import { acceptGoogleIdentity, googleLinkDecision } from "./ai-studio/google-claims";
 import { canManageAiSettings, canSaveGeneratedProduct, staffScopeAllowed } from "./ai-studio/roles";
 import sharp from "sharp";
@@ -29,6 +30,44 @@ test("roles keep credentials with the owner and saving with the administrator", 
   assert.equal(staffScopeAllowed({ role: "administrator", staffStoreId: "store-a", storeId: "store-a" }), true);
   assert.equal(staffScopeAllowed({ role: "administrator", staffStoreId: "store-a", storeId: "store-b" }), false);
   assert.equal(staffScopeAllowed({ role: "owner", staffStoreId: null, storeId: "store-a" }), true);
+  assert.equal(staffScopeAllowed({ role: "owner", staffStoreId: "store-a", storeId: "store-a" }), true);
+  assert.equal(staffScopeAllowed({ role: "owner", staffStoreId: "store-a", storeId: "store-b" }), false);
+});
+
+test("commerce drafts keep provided values and mark estimates for review", () => {
+  const provided = draftFromModel(
+    { name: "Linen shirt", subtitle: "Washed Linen Shirt", description: "A light shirt.", category: "Shirts", gender: "men", kids: false, departments: ["Tops"], tags: ["linen"], colours: [{ name: "Blue", hex: "#224488" }], sizes: ["M"], priceKes: 9999, stock: [{ colorName: "Blue", sizeLabel: "M", quantity: 9 }] },
+    { ...emptySeller(), priceKes: 4500, sizes: ["S", "M"], stockQuantity: 3 },
+  );
+  assert.equal(provided.priceKes, 4500);
+  assert.equal(provided.fields.priceKes, "provided");
+  assert.deepEqual(provided.sizes, ["S", "M"]);
+  assert.equal(provided.fields.sizes, "provided");
+  assert.equal(provided.fields.stock, "provided");
+  const estimated = draftFromModel(
+    { name: "Coat", subtitle: "Wool Coat", description: "A long coat.", category: "Coats", gender: "women", kids: false, departments: ["Outerwear"], tags: ["coat"], colours: [{ name: "Black", hex: "#111111" }], sizes: ["M"], priceKes: 8000, stock: [{ colorName: "Black", sizeLabel: "M", quantity: 2 }] },
+    emptySeller(),
+  );
+  assert.equal(estimated.fields.priceKes, "verify");
+  assert.equal(estimated.fields.sizes, "verify");
+  assert.equal(estimated.fields.stock, "verify");
+  assert.equal(estimated.fields.name, "generated");
+  const missing = draftFromModel({}, emptySeller());
+  assert.equal(missing.fields.name, "missing");
+  const partial = draftFromModel(
+    { name: "Denim Jacket", subtitle: null, description: "Washed denim.", colours: null, stock: [{ colorName: "Blue", sizeLabel: "M", quantity: null }], departments: null, kids: null, priceKes: null, seoTitle: null },
+    emptySeller(),
+  );
+  assert.equal(partial.name, "Denim Jacket");
+  assert.equal(partial.description, "Washed denim.");
+  assert.equal(productSlotMessage("link", 20), "You can add 10 more products.");
+  assert.equal(productSlotMessage("link", 30), "You have no product slots left on the Link plan.");
+  assert.equal(productSlotMessage("custom", 400), "Unlimited products.");
+  const commerceRequest = buildCommerceGenerationRequest({ systemPrompt: "Write copy.", sizes: [], priceKes: null, additionalPrompt: "oversized, 90s, sale" });
+  assert.match(commerceRequest.user, /Seller notes: oversized, 90s, sale/);
+  assert.match(commerceRequest.system, /Seller notes are the most reliable source/);
+  assert.match(commerceRequest.system, /do not invent a price/i);
+  assert.equal(commerceRequest.user.includes("Estimate a Kenyan retail price"), false);
 });
 
 test("provider keys round-trip and a changed tag does not decrypt", () => {

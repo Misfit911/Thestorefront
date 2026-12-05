@@ -47,9 +47,10 @@ export function applyFilters(
 ) {
   const needle = query.trim().toLowerCase();
   return products.filter((product) => {
-    if (!product.departments.some((entry) => entry.department === department)) return false;
+    const inDepartment = product.departments.some((entry) => entry.department === department);
+    if (!needle && !inDepartment) return false;
     const category = categoryFor(product, department);
-    if (filters.category && category !== filters.category) return false;
+    if (!needle && filters.category && category !== filters.category) return false;
     if (!genderMatches(product, filters.genders)) return false;
     if (filters.kids.length === 1) {
       const wantsKids = filters.kids[0] === "kids";
@@ -76,6 +77,7 @@ export function applyFilters(
       product.subtitle,
       product.badge ?? "",
       category ?? "",
+      ...product.departments.flatMap((entry) => [entry.department, entry.category]),
       ...product.colors.map((color) => color.name),
       ...product.tags,
     ]

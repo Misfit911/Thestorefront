@@ -6,7 +6,7 @@ import { getStorefront } from "@/lib/db/queries";
 import { productShareCopy } from "@/lib/product-meta";
 import { absoluteImageUrl, absoluteUrl, productPath } from "@/lib/site";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 export const runtime = "nodejs";
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string; productId: string }> }): Promise<Metadata> {
@@ -35,7 +35,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 export default async function ProductPage({ params }: { params: Promise<{ slug: string; productId: string }> }) {
   const { slug, productId } = await params;
   try {
-    await runDueAlerts();
+    void runDueAlerts().catch(() => undefined);
     const result = await getStorefront(slug);
     if (!result) notFound();
     const product = result.catalog.products.find((item) => item.id === productId);
