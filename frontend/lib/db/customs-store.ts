@@ -16,7 +16,7 @@ export async function ensureCustomsStore() {
       id: CUSTOMS_STORE_ID,
       slug: CUSTOMS_SLUG,
       companyName: "Customs Kenya",
-      logo: "/customs_kenya_logo.png",
+      logo: "",
       description: "Customs Kenya connects shoppers with curated thrift fashion and rare finds from shops across Kenya.",
       socialUrl: "",
       announcement: "Stock is updated daily by the shops that list it.\nPay electronically to guarantee an order.",

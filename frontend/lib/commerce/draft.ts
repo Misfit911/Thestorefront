@@ -40,6 +40,7 @@ export type CommerceDraft = {
   seoTitle: string;
   seoDescription: string;
   marketing: string;
+  imageLinks: { colorName: string; links: string[] }[];
   fields: Record<string, FieldSource>;
 };
 
@@ -222,17 +223,115 @@ function text(value: string) {
   return value.trim();
 }
 
-function sourceFor(key: string, filled: boolean, provided: boolean): FieldSource {
+function sourceFor(_key: string, filled: boolean, provided: boolean): FieldSource {
   if (provided) return "provided";
   if (!filled) return "missing";
-  if (key === "priceKes" || key === "sizes" || key === "stock") return "verify";
   return "generated";
+}
+
+function clip(value: unknown, limit: number) {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value).slice(0, limit);
+  if (typeof value !== "string") return "";
+  return value.trim().slice(0, limit);
+}
+
+function labelList(value: unknown, limit: number): string[] {
+  if (typeof value === "string" || typeof value === "number") {
+    const text = clip(value, limit);
+    return text ? [text] : [];
+  }
+  if (Array.isArray(value)) {
+    const names: string[] = [];
+    for (const item of value) {
+      for (const name of labelList(item, limit)) {
+        if (names.some((existing) => existing.toLowerCase() === name.toLowerCase())) continue;
+        names.push(name);
+        if (names.length >= 5) return names;
+      }
+    }
+    return names;
+  }
+  if (value && typeof value === "object") {
+    const row = value as Record<string, unknown>;
+    return labelList(row.category ?? row.name, limit);
+  }
+  return [];
+}
+
+function listingRecord(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  if (!("departments" in record) && !("category" in record) && !("categories" in record) && record.product && typeof record.product === "object") {
+    return listingRecord(record.product);
+  }
+  return record;
+}
+
+function pushPair(rows: { department: string; category: string }[], department: string, category: string) {
+  if (rows.length >= 5) return;
+  const nextDepartment = department.trim().slice(0, 40);
+  const nextCategory = category.trim().slice(0, 80);
+  if (!nextDepartment && !nextCategory) return;
+  const duplicate = rows.some(
+    (item) => item.department.toLowerCase() === nextDepartment.toLowerCase() && item.category.toLowerCase() === nextCategory.toLowerCase(),
+  );
+  if (duplicate) return;
+  rows.push({ department: nextDepartment, category: nextCategory });
+}
+
+export function readAssignments(raw: unknown) {
+  const record = listingRecord(raw);
+  if (!record) return [];
+  const rows: { department: string; category: string }[] = [];
+  const loose = labelList(record.categories, 80);
+  for (const name of labelList(record.category, 80)) {
+    if (!loose.some((item) => item.toLowerCase() === name.toLowerCase())) loose.push(name);
+  }
+  const items = Array.isArray(record.departments) ? record.departments : record.departments ? [record.departments] : [];
+  if (items.length === 0) {
+    for (const category of loose) pushPair(rows, "", category);
+    return rows.map((row) => ({ ...row, category: row.category || "General" }));
+  }
+  let cursor = 0;
+  for (const item of items) {
+    if (rows.length >= 5) break;
+    if (typeof item === "string" || typeof item === "number") {
+      const category = loose[cursor] ?? loose[0] ?? "";
+      if (loose[cursor]) cursor += 1;
+      pushPair(rows, clip(item, 40), category);
+      continue;
+    }
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const department = clip(row.department ?? row.slug ?? row.name, 40);
+    const own = labelList(row.categories, 80);
+    for (const name of labelList(row.category, 80)) {
+      if (!own.some((entry) => entry.toLowerCase() === name.toLowerCase())) own.push(name);
+    }
+    if (own.length === 0) {
+      const category = loose[cursor] ?? loose[0] ?? "";
+      if (loose[cursor]) cursor += 1;
+      pushPair(rows, department, category);
+      continue;
+    }
+    for (const category of own) pushPair(rows, department, category);
+  }
+  const used = new Set(rows.map((row) => row.category.toLowerCase()).filter(Boolean));
+  const onlyDepartment = rows.length === 1 ? (rows[0]?.department ?? "") : "";
+  for (const category of loose) {
+    if (used.has(category.toLowerCase())) continue;
+    pushPair(rows, onlyDepartment, category);
+  }
+  return rows.map((row) => ({ ...row, category: row.category || (row.department ? "General" : "") }));
 }
 
 function coerceModel(raw: unknown) {
   if (!raw || typeof raw !== "object") return {};
   const record = { ...(raw as Record<string, unknown>) };
   for (const key of ["name", "subtitle", "description", "category", "seoTitle", "seoDescription", "marketing", "barcode", "weight", "sku"]) {
+    if (key === "category" && typeof record.category !== "string") {
+      record.category = labelList(record.category, 80)[0] ?? labelList(record.categories, 80)[0] ?? "";
+    }
     if (record[key] == null) record[key] = "";
     else if (typeof record[key] === "number") record[key] = String(record[key]);
   }
@@ -284,6 +383,7 @@ function coerceModel(raw: unknown) {
 }
 
 export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft {
+  const assignments = readAssignments(raw);
   const parsed = modelSchema.safeParse(coerceModel(raw));
   const model = parsed.success
     ? parsed.data
@@ -312,12 +412,12 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
   const rawRecord = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const ownedVariations = seller.variations.filter((section) => section.colour.trim() || section.sizes.some((row) => row.size.trim() || row.quantity != null));
   const providedPrice = seller.priceKes != null;
-  const priceKes = providedPrice ? seller.priceKes : (model.priceKes ?? null);
+  const priceKes = providedPrice ? seller.priceKes : null;
   const providedSizes = ownedVariations.length > 0 ? ownedVariations.some((section) => section.sizes.some((row) => row.size.trim())) : seller.sizes.length > 0;
   const providedColours = ownedVariations.length > 0 ? ownedVariations.some((section) => section.colour.trim()) : seller.colours.length > 0;
   const sizes = providedSizes
     ? (ownedVariations.length > 0 ? [...new Set(ownedVariations.flatMap((section) => section.sizes.map((row) => row.size).filter(Boolean)))] : seller.sizes)
-    : model.sizes;
+    : [];
   const colourSource = providedColours
     ? (ownedVariations.length > 0 ? ownedVariations.filter((section) => section.colour.trim()) : seller.colours.map((name) => ({ colour: name }))).map((section) => {
         const name = "colour" in section ? section.colour : "";
@@ -330,13 +430,7 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
       });
   const colours = colourSource.length > 0 ? colourSource : [];
   const providedStock = ownedVariations.some((section) => section.sizes.some((row) => row.quantity != null)) || seller.stockQuantity != null;
-  let stock = model.stock
-    .filter((row) => row.sizeLabel || row.colorName)
-    .map((row) => ({
-      colorName: row.colorName || colours[0]?.name || "",
-      sizeLabel: row.sizeLabel,
-      quantity: row.quantity,
-    }));
+  let stock: CommerceDraft["stock"] = [];
   if (providedStock && ownedVariations.length > 0) {
     stock = ownedVariations.flatMap((section) =>
       section.sizes.filter((row) => row.size.trim() || row.quantity != null).map((row) => ({
@@ -345,18 +439,11 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
         quantity: row.quantity ?? 0,
       })),
     );
-  } else if (providedStock) {
-    const labels = sizes.length > 0 ? sizes : ["One size"];
+  } else if (providedStock && sizes.length > 0) {
     const names = colours.length > 0 ? colours.map((colour) => colour.name) : [""];
-    stock = names.flatMap((colorName) => labels.map((sizeLabel) => ({ colorName, sizeLabel, quantity: seller.stockQuantity ?? 0 })));
+    stock = names.flatMap((colorName) => sizes.map((sizeLabel) => ({ colorName, sizeLabel, quantity: seller.stockQuantity ?? 0 })));
   }
-  if (stock.length === 0 && (colours.length > 0 || sizes.length > 0)) {
-    const labels = sizes.length > 0 ? sizes : ["One size"];
-    const names = colours.length > 0 ? colours.map((colour) => colour.name) : [""];
-    stock = names.flatMap((colorName) => labels.map((sizeLabel) => ({ colorName, sizeLabel, quantity: 1 })));
-  }
-  const category = text(model.category) || "General";
-  const departments = model.departments.map((name) => text(name)).filter(Boolean).slice(0, 5).map((department) => ({ department, category }));
+  const departments = assignments.slice(0, 5);
   const providedSku = seller.sku.trim().length > 0;
   const fields: Record<string, FieldSource> = {
     name: sourceFor("name", Boolean(text(model.name)), false),
@@ -403,6 +490,7 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
     seoTitle: text(model.seoTitle),
     seoDescription: text(model.seoDescription),
     marketing: text(model.marketing),
+    imageLinks: [],
     fields,
   };
 }
@@ -419,9 +507,6 @@ export function mergeGeneratedDraft(previous: CommerceDraft, next: CommerceDraft
     record[key] = incoming[key];
     const source = next.fields[key];
     draft.fields[key] = source === "provided" ? "generated" : (source ?? "generated");
-    if (key === "priceKes" || key === "sizes" || key === "stock" || key === "colours") {
-      if (draft.fields[key] === "generated") draft.fields[key] = "verify";
-    }
   }
   return draft;
 }
@@ -439,6 +524,18 @@ export function extractModelJson(raw: string) {
 }
 
 const OPTIONAL_FIELDS = new Set(["badge", "compareAtKes", "membersOnly", "barcode", "weight", "sku", "seoTitle", "seoDescription", "marketing", "tags", "deliveryReturns", "gender", "kids"]);
+
+export function stockIsSellable(draft: Pick<CommerceDraft, "colours" | "sizes" | "stock">) {
+  const colours = draft.colours.filter((colour) => colour.name.trim());
+  const sizes = draft.sizes.map((size) => size.trim()).filter(Boolean);
+  if (colours.length === 0 || sizes.length === 0) return false;
+  return colours.every((colour) =>
+    sizes.every((size) => {
+      const row = draft.stock.find((item) => item.colorName.toLowerCase() === colour.name.toLowerCase() && item.sizeLabel.toLowerCase() === size.toLowerCase());
+      return Boolean(row && row.quantity > 0);
+    }),
+  );
+}
 
 export function draftNeedsAttention(draft: CommerceDraft) {
   return Object.entries(draft.fields).some(([key, source]) => !OPTIONAL_FIELDS.has(key) && (source === "verify" || source === "missing"));

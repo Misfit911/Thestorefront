@@ -33,7 +33,7 @@ async function main() {
   await db.insert(schema.platformSettings).values({
     id: "platform",
     companyName: "Nike Nairobi",
-    logo: "/customs_kenya_logo.png",
+    logo: "",
   });
   await db.insert(schema.stores).values({
     id: NIKE_STORE_ID,

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, integer, jsonb, pgTable, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
+import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
 
 export { subscribers } from "@/lib/db/subscribers-table";
 
@@ -110,6 +110,7 @@ export const stockAlerts = pgTable(
 export const pushSubscriptions = pgTable("push_subscriptions", {
   id: text("id").primaryKey(),
   storeId: text("store_id").references(() => stores.id, { onDelete: "cascade" }),
+  userId: text("user_id"),
   orderId: text("order_id"),
   endpoint: text("endpoint").notNull().unique(),
   p256dh: text("p256dh").notNull(),
@@ -192,7 +193,7 @@ export const products = pgTable("products", {
   marketing: text("marketing").notNull().default(""),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (table) => [index("products_store_idx").on(table.storeId)]);
 
 export const highlights = pgTable("highlights", {
   id: text("id").primaryKey(),
@@ -213,7 +214,7 @@ export const productDepartments = pgTable(
     department: text("department").notNull(),
     category: text("category").notNull(),
   },
-  (table) => [primaryKey({ columns: [table.productId, table.department] })],
+  (table) => [primaryKey({ columns: [table.productId, table.department, table.category] })],
 );
 
 export const productColors = pgTable("product_colors", {
@@ -369,6 +370,7 @@ export const staffEmailVerifications = pgTable("staff_email_verifications", {
   tokenHash: text("token_hash").notNull().unique(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   usedAt: timestamp("used_at", { withTimezone: true }),
+  attempts: integer("attempts").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

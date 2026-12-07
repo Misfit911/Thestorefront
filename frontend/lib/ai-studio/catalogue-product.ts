@@ -62,17 +62,18 @@ export function catalogueProductInput(input: {
 
 export function checkedDepartments(
   chosen: { department: string; category: string }[],
-  catalogue: { slug: string; categories: string[] }[],
+  catalogue: { slug: string; name?: string; categories: string[] }[],
 ) {
   if (chosen.length === 0) throw new Error("Choose a department");
   const assigned = new Map<string, { department: string; category: string }>();
   for (const entry of chosen) {
-    const department = catalogue.find((item) => item.slug === entry.department);
+    const department = catalogue.find((item) => item.slug === entry.department || item.name?.toLowerCase() === entry.department.toLowerCase());
     if (!department) throw new Error("Assign the product to a main category this store has");
     const category = entry.category.trim();
     if (!category) throw new Error("Choose a category");
     const known = department.categories.find((name) => name.toLowerCase() === category.toLowerCase());
-    assigned.set(department.slug, { department: department.slug, category: known ?? category });
+    const label = known ?? category;
+    assigned.set(`${department.slug}\0${label.toLowerCase()}`, { department: department.slug, category: label });
   }
   return [...assigned.values()];
 }

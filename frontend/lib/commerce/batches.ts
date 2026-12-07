@@ -5,6 +5,7 @@ import type { StaffContext, StudioContext } from "@/lib/ai-studio/guard";
 import { createUploadSession, readUploadSession, saveSellerInput } from "@/lib/db/ai-uploads";
 import { storeCatalogue } from "@/lib/db/ai-generations";
 import { db } from "@/lib/db";
+import { deleteProduct } from "@/lib/db/mutations";
 import { aiGenerationJobs, aiGenerationResults, aiProductLinks, aiStudioBatches, aiUploadImages, aiUploadSessions } from "@/lib/db/schema";
 import { sendPush } from "@/lib/alerts";
 import { readSellerInput, type SellerInput } from "@/lib/commerce/draft";
@@ -110,7 +111,7 @@ export async function batchState(gate: Gate, batchId: string) {
       status: job?.status ?? "waiting",
       error: job?.errorMessage ?? "",
       seller: readSellerInput(session.sellerInput),
-      images: images.filter((image) => image.sessionId === session.id).map((image) => ({ id: image.id, thumbKey: image.thumbKey, isBaseline: image.isBaseline })),
+      images: images.filter((image) => image.sessionId === session.id).map((image) => ({ id: image.id, thumbKey: image.thumbKey, colourName: image.colourName, isBaseline: image.isBaseline })),
       commerce,
       jobId: job?.id ?? null,
       saved: job ? savedIds.has(job.id) : false,
@@ -125,9 +126,20 @@ export async function removeBatchItem(gate: Gate, batchId: string, sessionId: st
   if (!state) throw new GenerationActionError("Batch was not found", 404);
   const item = state.items.find((entry) => entry.sessionId === sessionId);
   if (!item) throw new GenerationActionError("Product was not found", 404);
-  if (item.saved) throw new GenerationActionError("This product is already in the catalogue.", 400);
+  if (item.saved && item.jobId) {
+    const [link] = await db.select({ productId: aiProductLinks.productId }).from(aiProductLinks).where(eq(aiProductLinks.jobId, item.jobId)).limit(1);
+    if (link) await deleteProduct(gate.studio.storeId, link.productId);
+  }
   await db.update(aiUploadSessions).set({ batchId: null }).where(and(eq(aiUploadSessions.id, sessionId), eq(aiUploadSessions.batchId, batchId)));
   return batchState(gate, batchId);
+}
+
+export async function markBatchRunning(gate: Gate, batchId: string) {
+  const state = await batchState(gate, batchId);
+  if (!state) throw new GenerationActionError("Batch was not found", 404);
+  if (state.status !== "running") {
+    await db.update(aiStudioBatches).set({ status: "running" }).where(eq(aiStudioBatches.id, batchId));
+  }
 }
 
 export async function runBatch(gate: Gate, batchId: string) {

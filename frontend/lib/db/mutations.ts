@@ -598,9 +598,15 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
       ),
     );
     const assigned = new Map<string, { department: string; category: string }>();
-    for (const entry of input.departments) assigned.set(entry.department, entry);
+    for (const entry of input.departments) {
+      const category = entry.category.trim();
+      if (!category) continue;
+      assigned.set(`${entry.department}\0${category.toLowerCase()}`, { department: entry.department, category });
+    }
+    const placements = [...assigned.values()];
+    if (placements.length === 0) throw new StoreEditError("Choose a category");
     await tx.insert(productDepartments).values(
-      [...assigned.values()].map((entry) => ({
+      placements.map((entry) => ({
         productId: id,
         department: entry.department,
         category: entry.category,

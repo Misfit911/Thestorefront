@@ -19,7 +19,8 @@ import { readUploadSession } from "@/lib/db/ai-uploads";
 import { addDepartment, deleteProduct, ensureCategory, StoreEditError, upsertProduct } from "@/lib/db/mutations";
 import { getStoreById } from "@/lib/db/queries";
 import { aiStorageLedger } from "@/lib/db/schema";
-import { deleteObject, getObject, putObject, storageConfigured } from "@/lib/storage";
+import sharp from "sharp";
+import { catalogueThumbKey, deleteObject, getObject, putObject, storageConfigured } from "@/lib/storage";
 import { CUSTOMS_SLUG, hasDepartmentRoom } from "@/lib/stores";
 import { productInputSchema } from "@/lib/validators";
 
@@ -61,6 +62,7 @@ export async function saveGeneratedCatalogue(
     seoTitle?: string;
     seoDescription?: string;
     marketing?: string;
+    imageLinks?: { colorName: string; links: string[] }[];
   },
 ) {
   if (!canSaveGeneratedProduct(gate.staff.role)) {
@@ -107,7 +109,7 @@ export async function saveGeneratedCatalogue(
     for (const entry of departments) {
       assigned.push({ department: entry.department, category: await ensureCategory(session.storeId, entry.department, entry.category) });
     }
-    const images = await copyCatalogueImages(session, copied);
+    const images = await copyCatalogueImages(session, copied, body.imageLinks ?? []);
     const input = catalogueProductInput({
       id: productId,
       copy: parsedCopy.data,
@@ -155,9 +157,15 @@ export async function saveGeneratedCatalogue(
   return { productId, alreadySaved: false };
 }
 
+async function writeThumb(key: string, bytes: Buffer) {
+  const thumb = await sharp(bytes).rotate().resize({ width: 400, height: 400, fit: "inside", withoutEnlargement: true }).webp({ quality: 76 }).toBuffer();
+  await putObject(catalogueThumbKey(key), thumb, "image/webp");
+}
+
 async function copyCatalogueImages(
   session: NonNullable<Awaited<ReturnType<typeof readUploadSession>>>,
   copied: string[],
+  imageLinks: { colorName: string; links: string[] }[],
 ) {
   const images: { key: string; colourName: string }[] = [];
   const year = new Date().getUTCFullYear();
@@ -168,8 +176,28 @@ async function copyCatalogueImages(
       if (!object) throw new GenerationActionError("A photograph could not be copied.", 400);
       const key = `uploads/${year}/${crypto.randomUUID()}.webp`;
       await putObject(key, Buffer.from(object.bytes), "image/webp");
+      await writeThumb(key, Buffer.from(object.bytes));
       copied.push(key);
       images.push({ key, colourName: colour.name });
+    }
+  }
+  for (const group of imageLinks) {
+    const colourName = group.colorName.trim();
+    if (!colourName) continue;
+    for (const link of group.links) {
+      const key = link.trim();
+      if (!key) continue;
+      if (key.startsWith("ai-studio/")) {
+        const object = await getObject(key).catch(() => null);
+        if (!object) throw new GenerationActionError("A photograph could not be copied.", 400);
+        const stored = `uploads/${year}/${crypto.randomUUID()}.webp`;
+        await putObject(stored, Buffer.from(object.bytes), object.contentType || "image/webp");
+        await writeThumb(stored, Buffer.from(object.bytes));
+        copied.push(stored);
+        images.push({ key: stored, colourName });
+      } else {
+        images.push({ key, colourName });
+      }
     }
   }
   if (images.length === 0) throw new GenerationActionError("Add a photograph before saving.", 400);

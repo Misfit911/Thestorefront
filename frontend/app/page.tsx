@@ -11,10 +11,10 @@ export default async function HomePage() {
   let name = "Customs Kenya - Your Online Patreon";
   try {
     const platform = await loadPlatformSettings();
-    logo = platform?.logo || "/customs_kenya_logo.png";
+    logo = platform?.logo || "";
     name = platform?.companyName || name;
   } catch {
-    logo = "/customs_kenya_logo.png";
+    logo = "";
   }
   return (
     <main className="min-h-screen bg-[#071422] text-canvas">

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { cookies } from "next/headers";
+import { readStaffContext } from "@/lib/ai-studio/guard";
 import { ADMIN_COOKIE, readStoreSession, STORE_ADMIN_COOKIE, verifyPlatformSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { pushSubscriptions } from "@/lib/db/schema";
@@ -22,14 +23,17 @@ export async function POST(request: Request) {
     const jar = await cookies();
     const platform = await verifyPlatformSession(jar.get(ADMIN_COOKIE)?.value);
     const session = await readStoreSession(jar.get(STORE_ADMIN_COOKIE)?.value);
-    const storeId = platform ? null : session?.storeId ?? null;
-    if (!platform && (!session || session.storeId !== input.storeId)) {
+    const staff = await readStaffContext();
+    const staffMatch = Boolean(staff?.storeId && staff.storeId === input.storeId);
+    const storeId = platform ? null : staffMatch ? staff?.storeId ?? null : session?.storeId ?? null;
+    if (!platform && !staffMatch && (!session || session.storeId !== input.storeId)) {
       return Response.json({ error: "Sign in to Studio first" }, { status: 401 });
     }
     await db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, input.subscription.endpoint));
     await db.insert(pushSubscriptions).values({
       id: crypto.randomUUID(),
       storeId,
+      userId: staffMatch ? staff?.userId ?? null : null,
       endpoint: input.subscription.endpoint,
       p256dh: input.subscription.keys.p256dh,
       auth: input.subscription.keys.auth,

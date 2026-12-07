@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Arimo } from "next/font/google";
+import Script from "next/script";
 import { circularFaviconUrl } from "@/lib/circular-favicon";
 import { resolveImageSrc } from "@/lib/images";
 import { loadPlatformSettings } from "@/lib/db/queries";
@@ -44,7 +45,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           }}
         />
       </head>
-      <body>{children}</body>
+      <body>
+        <Script id="install-prompt" strategy="beforeInteractive">
+          {`window.addEventListener("beforeinstallprompt",function(event){event.preventDefault();window.deferredInstall=event;});`}
+        </Script>
+        {children}
+      </body>
     </html>
   );
 }

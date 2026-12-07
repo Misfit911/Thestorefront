@@ -459,6 +459,32 @@ export async function saveSellerInput(sessionId: string, sellerInput: Record<str
   return readUploadSession(sessionId);
 }
 
+export async function ensureSessionColour(sessionId: string, name: string, hex = "#111111") {
+  const trimmed = name.trim().slice(0, 40);
+  if (!trimmed) return;
+  const rows = await db.select().from(aiUploadColours).where(eq(aiUploadColours.sessionId, sessionId));
+  if (rows.some((row) => row.name.toLowerCase() === trimmed.toLowerCase())) return;
+  await db.insert(aiUploadColours).values({
+    id: crypto.randomUUID(),
+    sessionId,
+    name: trimmed,
+    hex: /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : "#111111",
+    sort: rows.length,
+  });
+}
+
+export async function retagOrphanPhotos(sessionId: string, colourNames: string[]) {
+  const names = colourNames.map((name) => name.trim()).filter(Boolean);
+  if (names.length === 0) return;
+  const images = await db.select().from(aiUploadImages).where(eq(aiUploadImages.sessionId, sessionId));
+  const known = new Set(names.map((name) => name.toLowerCase()));
+  const target = names[0];
+  for (const image of images) {
+    if (known.has(image.colourName.toLowerCase())) continue;
+    await db.update(aiUploadImages).set({ colourName: target }).where(eq(aiUploadImages.id, image.id));
+  }
+}
+
 export async function applyColourHex(sessionId: string, colours: { name: string; hex: string }[]) {
   if (colours.length === 0) return;
   const rows = await db.select().from(aiUploadColours).where(eq(aiUploadColours.sessionId, sessionId));

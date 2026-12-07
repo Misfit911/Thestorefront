@@ -27,6 +27,35 @@ export function categoryFor(product: Product, department: Department) {
   return product.departments.find((entry) => entry.department === department)?.category ?? null;
 }
 
+function sameCategory(left: string, right: string) {
+  return left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
+export function productInCategory(product: Product, department: Department, category: string) {
+  return product.departments.some((entry) => entry.department === department && sameCategory(entry.category, category));
+}
+
+export function categoriesForDepartment(data: Pick<StorefrontPayload, "categories" | "products">, department: string) {
+  const seen = new Map<string, StorefrontPayload["categories"][number]>();
+  for (const category of data.categories) {
+    if (category.department !== department) continue;
+    const key = category.name.trim().toLowerCase();
+    if (key && !seen.has(key)) seen.set(key, category);
+  }
+  for (const product of data.products) {
+    for (const entry of product.departments) {
+      if (entry.department !== department) continue;
+      const name = entry.category.trim();
+      const key = name.toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.set(key, { id: `${department}:${key}`, name, department, sort: 1000 + seen.size });
+    }
+  }
+  return [...seen.values()]
+    .filter((category) => data.products.some((product) => productInCategory(product, department, category.name)))
+    .sort((left, right) => left.sort - right.sort || left.name.localeCompare(right.name));
+}
+
 export function onSale(product: Product) {
   if (product.membersOnly) return false;
   return product.compareAtPriceCents != null && product.compareAtPriceCents > product.priceCents;
@@ -50,7 +79,7 @@ export function applyFilters(
     const inDepartment = product.departments.some((entry) => entry.department === department);
     if (!needle && !inDepartment) return false;
     const category = categoryFor(product, department);
-    if (!needle && filters.category && category !== filters.category) return false;
+    if (!needle && filters.category && !productInCategory(product, department, filters.category)) return false;
     if (!genderMatches(product, filters.genders)) return false;
     if (filters.kids.length === 1) {
       const wantsKids = filters.kids[0] === "kids";
@@ -104,11 +133,8 @@ export function filterOptions(
   category: string | null,
   member = false,
 ): FilterOptions {
-  const pool = products.filter((product) => {
-    if (!product.departments.some((entry) => entry.department === department)) return false;
-    if (!category) return true;
-    return categoryFor(product, department) === category;
-  });
+  const inDepartment = products.filter((product) => product.departments.some((entry) => entry.department === department));
+  const pool = inDepartment.filter((product) => !category || productInCategory(product, department, category));
   const genders = new Set<Gender>();
   const prices = new Set<PriceBand>();
   const sizes = new Set<string>();
@@ -125,6 +151,8 @@ export function filterOptions(
     if (onSale(product)) sale = true;
     for (const size of product.sizes) sizes.add(size.label);
     for (const color of product.colors) colors.add(color.name);
+  }
+  for (const product of inDepartment) {
     for (const tag of product.tags) {
       const key = tag.toLowerCase();
       if (!tags.has(key)) tags.set(key, tag);

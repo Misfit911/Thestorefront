@@ -1,0 +1,330 @@
+"use client";
+
+import { Camera } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { stockMatrix, type CommerceDraft, type FieldSource } from "@/lib/commerce/draft";
+import { MAX_PRODUCT_IMAGES } from "@/lib/stores";
+
+const COLOUR_NAMES = ["Black", "White", "Navy", "Blue", "Grey", "Beige", "Brown", "Red", "Green", "Pink", "Yellow", "Orange", "Purple", "Cream", "Olive", "Khaki", "Burgundy"];
+const MAX_ASSIGNMENTS = 10;
+
+export type ReviewCatalogue = { slug: string; name: string; categories: string[] };
+export type ReviewImage = { id: string; thumbKey: string; colourName: string; isBaseline: boolean };
+
+function studioPhotoUrl(key: string) {
+  return `/api/admin/ai-studio/uploads/file?key=${encodeURIComponent(key)}`;
+}
+
+function catalogueDepartment(catalogue: ReviewCatalogue[], value: string) {
+  const key = value.trim().toLowerCase();
+  return catalogue.find((item) => item.slug.toLowerCase() === key || item.name.toLowerCase() === key);
+}
+
+const OPTIONAL_MARKS = new Set(["compareAtKes", "tags", "membersOnly", "barcode", "weight", "sku", "seoTitle", "seoDescription", "marketing", "gender", "kids"]);
+const REQUIRED_MARKS = new Set(["name", "subtitle", "description", "priceKes", "sizes", "stock", "colours", "departments"]);
+
+function fieldPill(field: string, source: FieldSource | undefined, empty: boolean) {
+  if (field === "badge" && empty) return { text: "Missing", className: "bg-orange-500/15 text-orange-700" };
+  if (OPTIONAL_MARKS.has(field) && empty) return { text: "Optional", className: "bg-canvas text-muted" };
+  if (REQUIRED_MARKS.has(field) && (empty || source === "missing")) return { text: "Missing", className: "bg-sale/15 text-sale" };
+  if (source === "generated" && !empty) return { text: "Generated", className: "bg-canvas text-muted" };
+  if (source === "provided") return { text: "Provided", className: "bg-canvas text-muted" };
+  if (source === "edited") return { text: "Edited", className: "bg-canvas text-muted" };
+  if (source === "verify") return { text: "Verify", className: "bg-canvas text-muted" };
+  return null;
+}
+
+export function ReviewFields({
+  draft,
+  catalogue,
+  images,
+  busy,
+  onChange,
+  onApprove,
+  onUpload,
+  onRemovePhoto,
+  onBindFlush,
+  imageSrc = studioPhotoUrl,
+}: {
+  draft: CommerceDraft;
+  catalogue: ReviewCatalogue[];
+  images: ReviewImage[];
+  busy: boolean;
+  onChange: (draft: CommerceDraft) => Promise<void> | void;
+  onApprove: () => void;
+  onUpload: (colour: string, files: FileList | null) => Promise<void>;
+  onRemovePhoto: (imageId: string) => Promise<void>;
+  onBindFlush: (flush: (() => Promise<CommerceDraft | void>) | null) => void;
+  imageSrc?: (key: string) => string;
+}) {
+  const [local, setLocal] = useState(draft);
+  const localRef = useRef(draft);
+  const committed = useRef(JSON.stringify(draft));
+  localRef.current = local;
+  useEffect(() => {
+    const incoming = JSON.stringify(draft);
+    if (incoming === JSON.stringify(localRef.current)) {
+      committed.current = incoming;
+      return;
+    }
+    if (JSON.stringify(localRef.current) !== committed.current) return;
+    committed.current = incoming;
+    setLocal(draft);
+  }, [draft]);
+  useEffect(() => {
+    onBindFlush(async () => {
+      const next = localRef.current;
+      await onChange(next);
+      return next;
+    });
+    return () => onBindFlush(null);
+  }, [onBindFlush, onChange]);
+
+  function remember(next: CommerceDraft) {
+    localRef.current = next;
+    committed.current = JSON.stringify(next);
+    setLocal(next);
+    return next;
+  }
+  function stage(patch: Partial<CommerceDraft>, key: string) {
+    const fields = { ...localRef.current.fields, ...(patch.fields ?? {}), [key]: patch.fields?.[key] ?? "edited" as const };
+    const next = { ...localRef.current, ...patch, imageLinks: patch.imageLinks ?? localRef.current.imageLinks ?? [], fields };
+    localRef.current = next;
+    setLocal(next);
+    return next;
+  }
+  function commit(patch?: Partial<CommerceDraft>, key?: string) {
+    const next = patch && key ? stage(patch, key) : localRef.current;
+    remember(next);
+    void onChange(next);
+  }
+  const colours = local.colours.length > 0 ? local.colours : [{ name: "", hex: "#111111" }];
+  const sizes = local.sizes.length > 0 ? local.sizes : [""];
+  const departments = local.departments.length > 0 ? local.departments : [{ department: "", category: "" }];
+  const stock = stockMatrix(colours, sizes, local.stock);
+  const departmentEmpty = !local.departments.some((entry) => entry.department.trim() && entry.category.trim());
+  const colourEmpty = !local.colours.some((colour) => colour.name.trim());
+  const sizeEmpty = !local.sizes.some((size) => size.trim());
+  const stockEmpty = local.stock.length === 0;
+  const listId = useId();
+  return (
+    <>
+      <Field field="name" label="Name" value={local.name} source={local.fields.name} onChange={(name) => stage({ name }, "name")} onBlur={() => commit()} />
+      <Field field="subtitle" label="Subtitle" value={local.subtitle} source={local.fields.subtitle} onChange={(subtitle) => stage({ subtitle }, "subtitle")} onBlur={() => commit()} />
+      <Field field="priceKes" label="Price in KES" value={local.priceKes ? String(local.priceKes) : ""} source={local.fields.priceKes} onChange={(value) => stage({ priceKes: Number(value) || null }, "priceKes")} onBlur={() => commit()} onApprove={onApprove} />
+      <Field field="compareAtKes" label="Compare-at price in KES" value={local.compareAtKes ? String(local.compareAtKes) : ""} source={local.fields.compareAtKes} onChange={(value) => stage({ compareAtKes: Number(value) || null }, "compareAtKes")} onBlur={() => commit()} />
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={Boolean(local.membersOnly)} onChange={(event) => commit({ membersOnly: event.target.checked }, "membersOnly")} />
+        Members only
+      </label>
+      <p className="text-sm text-muted">Members pay the set price. Everyone else pays the compare-at price.</p>
+      <Field field="badge" label="Badge" value={local.badge} source={local.fields.badge} onChange={(badgeText) => stage({ badge: badgeText }, "badge")} onBlur={() => commit()} />
+      <label className="block text-sm">
+        Gender
+        <select className="mt-1 h-11 w-full rounded-lg border border-line bg-transparent px-3" value={local.gender} onChange={(event) => commit({ gender: event.target.value as CommerceDraft["gender"] }, "gender")}>
+          <option value="men">Men</option>
+          <option value="women">Women</option>
+          <option value="unisex">Unisex</option>
+        </select>
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={local.kids} onChange={(event) => commit({ kids: event.target.checked }, "kids")} />
+        Kids product
+      </label>
+      <Field field="description" label="Description" value={local.description} source={local.fields.description} multiline onChange={(description) => stage({ description }, "description")} onBlur={() => commit()} />
+      <Field field="tags" label="Tags" value={(local.tags ?? []).join(", ")} source={local.fields.tags} onChange={(value) => stage({ tags: value.split(",").map((tag) => tag.trim()).filter(Boolean) }, "tags")} onBlur={() => commit()} />
+      <div>
+        <p className="text-sm font-medium">Departments and categories <Mark field="departments" source={local.fields.departments} empty={departmentEmpty} /></p>
+        {departments.map((entry, index) => {
+          const match = catalogueDepartment(catalogue, entry.department);
+          const choices = match?.categories ?? [];
+          const departmentText = match?.name ?? entry.department;
+          return (
+            <div key={`department-${index}`} className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+              <input className="h-11 rounded-lg border border-line bg-transparent px-2 text-sm" list={`${listId}-department-${index}`} placeholder="Department" value={departmentText} onChange={(event) => {
+                const current = localRef.current.departments.length > 0 ? localRef.current.departments : [{ department: "", category: "" }];
+                const next = current.map((item, itemIndex) => itemIndex === index ? { ...item, department: event.target.value } : item);
+                stage({ departments: next }, "departments");
+              }} onBlur={(event) => {
+                const known = catalogueDepartment(catalogue, event.target.value);
+                const current = localRef.current.departments.length > 0 ? localRef.current.departments : [{ department: "", category: "" }];
+                const next = current.map((item, itemIndex) => itemIndex === index ? { ...item, department: known?.slug ?? event.target.value.trim() } : item);
+                commit({ departments: next }, "departments");
+              }} />
+              <datalist id={`${listId}-department-${index}`}>
+                {catalogue.map((department) => <option key={department.slug} value={department.name} />)}
+              </datalist>
+              <input className="h-11 rounded-lg border border-line bg-transparent px-2 text-sm" list={`${listId}-category-${index}`} placeholder="Category" value={entry.category} onChange={(event) => {
+                const current = localRef.current.departments.length > 0 ? localRef.current.departments : [{ department: "", category: "" }];
+                const next = current.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item);
+                stage({ departments: next }, "departments");
+              }} onBlur={() => commit()} />
+              <datalist id={`${listId}-category-${index}`}>
+                {choices.map((category) => <option key={category} value={category} />)}
+              </datalist>
+              <button type="button" className="text-sm underline" onClick={() => commit({ departments: departments.filter((_, item) => item !== index) }, "departments")}>Remove</button>
+            </div>
+          );
+        })}
+        {departments.length < MAX_ASSIGNMENTS ? (
+          <button type="button" className="mt-2 text-sm underline" onClick={() => commit({ departments: [...departments, { department: "", category: "" }] }, "departments")}>Add department</button>
+        ) : null}
+      </div>
+      <div>
+        <p className="text-sm font-medium">Colours <Mark field="colours" source={local.fields.colours} empty={colourEmpty} /></p>
+        {colours.map((colour, index) => (
+          <div key={`colour-${index}`} className="mt-2 grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2">
+            <input className="h-11 rounded-lg border border-line bg-transparent px-2 text-sm" list={`${listId}-colour-${index}`} placeholder="Colour name" value={colour.name} onChange={(event) => {
+              const name = event.target.value;
+              const current = localRef.current;
+              const list = current.colours.length > 0 ? current.colours : [{ name: "", hex: "#111111" }];
+              const previous = list[index]?.name ?? "";
+              const next = list.map((item, itemIndex) => itemIndex === index ? { ...item, name } : item);
+              const imageLinks = (current.imageLinks ?? []).map((group) => group.colorName.toLowerCase() === previous.trim().toLowerCase() ? { ...group, colorName: name } : group);
+              const renamed = current.stock.map((row) => row.colorName.toLowerCase() === previous.trim().toLowerCase() ? { ...row, colorName: name } : row);
+              stage({ colours: next, imageLinks, stock: renamed }, "colours");
+            }} onBlur={() => commit()} />
+            <datalist id={`${listId}-colour-${index}`}>
+              {COLOUR_NAMES.map((name) => <option key={name} value={name} />)}
+            </datalist>
+            <input type="color" aria-label="Colour" className="h-10 w-14 cursor-pointer rounded-lg border border-line bg-transparent p-1" value={/^#[0-9a-fA-F]{6}$/.test(colour.hex) ? colour.hex : "#111111"} onChange={(event) => commit({ colours: colours.map((item, itemIndex) => itemIndex === index ? { ...item, hex: event.target.value } : item) }, "colours")} />
+            <button type="button" className="text-sm underline" onClick={() => {
+              const next = colours.filter((_, item) => item !== index);
+              commit({ colours: next, stock: stockMatrix(next, sizes, local.stock) }, "colours");
+            }}>Remove</button>
+          </div>
+        ))}
+        <button type="button" className="mt-2 text-sm underline" onClick={() => commit({ colours: [...colours, { name: "", hex: "#111111" }] }, "colours")}>Add colour</button>
+      </div>
+      <div>
+        <p className="text-sm font-medium">Sizes <Mark field="sizes" source={local.fields.sizes} empty={sizeEmpty} /></p>
+        {sizes.map((size, index) => (
+          <div key={`size-${index}`} className="mt-2 flex flex-wrap items-center gap-2">
+            <input className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-transparent px-2 text-sm" placeholder="Size" value={size} onChange={(event) => {
+              const current = localRef.current;
+              const list = current.sizes.length > 0 ? current.sizes : [""];
+              const previous = list[index] ?? "";
+              const next = list.map((item, itemIndex) => itemIndex === index ? event.target.value : item);
+              const renamed = current.stock.map((row) => row.sizeLabel.toLowerCase() === previous.trim().toLowerCase() ? { ...row, sizeLabel: event.target.value } : row);
+              stage({ sizes: next, stock: renamed }, "sizes");
+            }} onBlur={() => commit()} />
+            <button type="button" className="text-sm underline" onClick={() => {
+              const next = sizes.filter((_, item) => item !== index);
+              commit({ sizes: next, stock: stockMatrix(colours, next, local.stock) }, "sizes");
+            }}>Remove</button>
+          </div>
+        ))}
+        <button type="button" className="mt-2 text-sm underline" onClick={() => commit({ sizes: [...sizes, ""] }, "sizes")}>Add size</button>
+      </div>
+      <div>
+        <p className="text-sm font-medium">Stock by colour and size <Mark field="stock" source={local.fields.stock} empty={stockEmpty} /></p>
+        <p className="mt-1 text-xs text-muted">Available to sell for that colour and size.</p>
+        {stock.map((row) => (
+          <div key={`${row.colorName}|${row.sizeLabel}`} className="mt-2 grid grid-cols-1 items-center gap-2 text-sm sm:grid-cols-[minmax(0,1fr)_6rem]">
+            <span>{[row.colorName, row.sizeLabel].filter(Boolean).join(" / ") || "Add a colour and size"}</span>
+            <input type="number" min={0} className="h-11 rounded-lg border border-line bg-transparent px-2" value={local.stock.some((item) => item.colorName.toLowerCase() === row.colorName.toLowerCase() && item.sizeLabel.toLowerCase() === row.sizeLabel.toLowerCase()) ? row.quantity : ""} onChange={(event) => {
+              const quantity = Math.max(0, Math.floor(Number(event.target.value) || 0));
+              stage({ stock: stock.map((entry) => entry.colorName === row.colorName && entry.sizeLabel === row.sizeLabel ? { ...entry, quantity } : entry) }, "stock");
+            }} onBlur={() => commit()} />
+          </div>
+        ))}
+      </div>
+      <div className="space-y-3">
+        <p className="text-sm font-medium">Images</p>
+        <p className="text-xs text-muted">Each colour can have up to {MAX_PRODUCT_IMAGES} photos.</p>
+        {colours.map((colour, index) => {
+          const name = colour.name.trim();
+          const photos = images.filter((image) => image.colourName.toLowerCase() === name.toLowerCase());
+          const links = name ? ((local.imageLinks ?? []).find((group) => group.colorName.toLowerCase() === name.toLowerCase())?.links ?? [""]) : [""];
+          const used = photos.length + links.filter((link) => link.trim()).length;
+          const full = !name || used >= MAX_PRODUCT_IMAGES;
+          return (
+            <div key={`images-${index}`} className="space-y-2 rounded-xl border border-line p-3">
+              <p className="text-sm">{name || "Name the colour before adding photos"}</p>
+              {photos.length > 0 ? (
+                <div className="flex gap-2 overflow-x-auto">
+                  {photos.map((image) => (
+                    <div key={image.id} className="relative">
+                      <img alt="" src={imageSrc(image.thumbKey)} className={`h-16 w-16 rounded-lg object-cover ${image.isBaseline ? "outline outline-2 outline-offset-2 outline-emerald-500" : ""}`} />
+                      <button type="button" className="mt-1 text-xs underline" onClick={() => void onRemovePhoto(image.id)}>Remove</button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {links.map((link, linkIndex) => (
+                <div key={`link-${index}-${linkIndex}`}>
+                  <input className="h-11 w-full rounded-lg border border-line bg-transparent px-2 text-sm" placeholder="Image link" value={link} onChange={(event) => {
+                    const next = links.map((item, itemIndex) => itemIndex === linkIndex ? event.target.value : item);
+                    const imageLinks = [...(local.imageLinks ?? []).filter((group) => group.colorName.toLowerCase() !== name.toLowerCase()), { colorName: name, links: next }];
+                    stage({ imageLinks }, "colours");
+                  }} onBlur={() => commit()} />
+                  {links.length > 1 ? <button type="button" className="mt-1 text-sm underline" onClick={() => {
+                    const next = links.filter((_, itemIndex) => itemIndex !== linkIndex);
+                    const imageLinks = [...(local.imageLinks ?? []).filter((group) => group.colorName.toLowerCase() !== name.toLowerCase()), { colorName: name, links: next.length > 0 ? next : [""] }];
+                    commit({ imageLinks }, "colours");
+                  }}>Remove link</button> : null}
+                </div>
+              ))}
+              <div className="flex flex-wrap gap-3">
+                <label className={`inline-flex h-11 items-center rounded-lg border border-line px-3 text-sm ${full || busy ? "pointer-events-none opacity-40" : ""}`}>
+                  Choose file
+                  <input className="sr-only" type="file" accept="image/*,.heic,.heif" multiple disabled={full || busy} onChange={(event) => {
+                    const files = event.target.files;
+                    event.target.value = "";
+                    const next = remember(localRef.current);
+                    void Promise.resolve(onChange(next)).then(() => onUpload(name, files));
+                  }} />
+                </label>
+                <label className={`inline-flex h-11 items-center gap-2 rounded-lg border border-line px-3 text-sm ${full || busy ? "pointer-events-none opacity-40" : ""}`}>
+                  <Camera className="h-4 w-4" aria-hidden /> Take a photo
+                  <input className="sr-only" type="file" accept="image/*" capture="environment" disabled={full || busy} onChange={(event) => {
+                    const files = event.target.files;
+                    event.target.value = "";
+                    const next = remember(localRef.current);
+                    void Promise.resolve(onChange(next)).then(() => onUpload(name, files));
+                  }} />
+                </label>
+                <button type="button" className="text-sm underline disabled:opacity-40" disabled={full} onClick={() => {
+                  const imageLinks = [...(local.imageLinks ?? []).filter((group) => group.colorName.toLowerCase() !== name.toLowerCase()), { colorName: name, links: [...links, ""] }];
+                  commit({ imageLinks }, "colours");
+                }}>Add image link</button>
+                <button type="button" className="text-sm underline" onClick={() => {
+                  const imageLinks = (local.imageLinks ?? []).filter((group) => group.colorName.toLowerCase() !== name.toLowerCase());
+                  commit({ imageLinks }, "colours");
+                  for (const image of photos) void onRemovePhoto(image.id);
+                }}>Remove images</button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {["priceKes", "sizes", "colours", "stock"].some((key) => local.fields[key] === "verify") ? (
+        <button type="button" className="h-11 rounded-full border border-line px-4 text-sm" onClick={() => {
+          const fields = { ...local.fields };
+          for (const key of ["priceKes", "sizes", "colours", "stock"]) if (fields[key] === "verify") fields[key] = "approved";
+          commit({ fields } as Partial<CommerceDraft>, "priceKes");
+        }}>Approve suggested price, colour, size, and stock</button>
+      ) : null}
+    </>
+  );
+}
+
+function Mark({ field, source, empty }: { field: string; source?: FieldSource; empty: boolean }) {
+  const pill = fieldPill(field, source, empty);
+  if (!pill) return null;
+  return <span className={`rounded-full px-2 py-0.5 text-[11px] ${pill.className}`}>{pill.text}</span>;
+}
+
+function Field({ field, label, value, source, onChange, onBlur, onApprove, multiline }: { field: string; label: string; value: string; source?: FieldSource; onChange: (value: string) => void; onBlur: () => void; onApprove?: () => void; multiline?: boolean }) {
+  const pill = fieldPill(field, source, !value.trim());
+  return (
+    <label className="block text-sm">
+      <span className="flex items-center justify-between gap-2">
+        {label}
+        {pill ? <span className={`rounded-full px-2 py-0.5 text-[11px] ${pill.className}`}>{pill.text}</span> : null}
+      </span>
+      {multiline ? <textarea aria-invalid={source === "verify" || (!value.trim() && REQUIRED_MARKS.has(field))} className="mt-1 w-full rounded-lg border border-line bg-transparent px-3 py-2" rows={4} value={value} onChange={(event) => onChange(event.target.value)} onBlur={onBlur} /> : <input aria-invalid={source === "verify" || (!value.trim() && REQUIRED_MARKS.has(field))} className="mt-1 h-11 w-full rounded-lg border border-line bg-transparent px-3" value={value} onChange={(event) => onChange(event.target.value)} onBlur={onBlur} />}
+      {source === "verify" && onApprove ? <button type="button" className="mt-2 h-11 rounded-full border border-line px-4 text-sm" onClick={onApprove}>Approve</button> : null}
+    </label>
+  );
+}

@@ -76,6 +76,31 @@ export async function deleteObject(key: string) {
   );
 }
 
+export function catalogueThumbKey(key: string) {
+  return key.replace(/\.webp$/i, "") + "-thumb.webp";
+}
+
+export async function putPublicObject(key: string, body: Buffer, contentType: string) {
+  const bucket = storageValue("NEON_STORAGE_BUCKET2");
+  if (!bucket) throw new Error("PUBLIC_BUCKET_MISSING");
+  await client().send(
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      Body: body,
+      ContentLength: body.byteLength,
+      ContentType: contentType,
+    }),
+  );
+}
+
+export function publicObjectUrl(key: string) {
+  const endpoint = storageValue("NEON_STORAGE_ENDPOINT")?.replace(/\/$/, "");
+  const bucket = storageValue("NEON_STORAGE_BUCKET2");
+  if (!endpoint || !bucket) return "";
+  return `${endpoint}/${bucket}/${key.split("/").map(encodeURIComponent).join("/")}`;
+}
+
 export async function getObject(key: string) {
   const result = await client().send(
     new GetObjectCommand({

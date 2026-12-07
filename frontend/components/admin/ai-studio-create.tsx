@@ -253,10 +253,20 @@ export function AiStudioCreate({
 
   useEffect(() => {
     if (assignments.length > 0 || catalogue.length === 0 || !draft) return;
-    const match = catalogue.find((department) => draft.departments.some((name) => name.toLowerCase() === department.name.toLowerCase())) ?? catalogue[0];
-    const known = match?.categories.find((name) => name.toLowerCase() === draft.category.trim().toLowerCase());
-    const category = known ?? (draft.category.trim() || match?.categories[0] || "");
-    if (match && category) setAssignments([{ department: match.slug, category }]);
+    const named = draft.departments.filter(Boolean);
+    const matches = named.flatMap((name) => {
+      const key = name.toLowerCase();
+      const match = catalogue.find((department) => department.name.toLowerCase() === key || department.slug.toLowerCase() === key);
+      return match ? [match] : [];
+    });
+    const chosen = matches.length > 0 ? matches : catalogue.slice(0, 1);
+    const next = chosen.flatMap((department) => {
+      const known = department.categories.find((name) => name.toLowerCase() === draft.category.trim().toLowerCase());
+      const category = known ?? (draft.category.trim() || department.categories[0] || "");
+      return category ? [{ department: department.slug, category }] : [];
+    });
+    const unique = next.filter((entry, index) => next.findIndex((item) => item.department === entry.department && item.category.toLowerCase() === entry.category.toLowerCase()) === index);
+    if (unique.length > 0) setAssignments(unique);
   }, [assignments.length, catalogue, draft]);
 
   function payload() {

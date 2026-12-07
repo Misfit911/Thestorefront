@@ -1,16 +1,23 @@
 import { desc, eq } from "drizzle-orm";
+import { decryptSecret } from "@/lib/ai-studio/crypto";
+import { providerFailureMessage } from "@/lib/ai-studio/fallback";
+import { createAiProvider } from "@/lib/ai-studio/providers";
 import { GenerationActionError, processGeneration, startCommerceGeneration } from "@/lib/ai-studio/run-generation";
 import { saveGeneratedCatalogue } from "@/lib/ai-studio/save-generation";
 import { canReadSession } from "@/lib/ai-studio/upload-actions";
+import type { ProviderKind } from "@/lib/ai-studio/validators";
+import { providerReady } from "@/lib/ai-studio/validators";
 import type { StaffContext, StudioContext } from "@/lib/ai-studio/guard";
-import { readGeneration, saveGenerationEdits } from "@/lib/db/ai-generations";
+import { activeGeneration, failGenerationJob, readGeneration, saveGenerationEdits } from "@/lib/db/ai-generations";
+import { listProviders, providerSecret } from "@/lib/db/ai-studio";
 import { db } from "@/lib/db";
 import { aiGenerationJobs, productImages } from "@/lib/db/schema";
-import { readUploadSession, replaceUploadDetails } from "@/lib/db/ai-uploads";
-import { approveField, draftNeedsAttention, mergeGeneratedDraft, type CommerceDraft } from "@/lib/commerce/draft";
+import { readUploadSession, replaceUploadDetails, retagOrphanPhotos } from "@/lib/db/ai-uploads";
+import { approveField, draftNeedsAttention, mergeGeneratedDraft, stockIsSellable, type CommerceDraft } from "@/lib/commerce/draft";
 import { canPublish } from "@/lib/commerce/access";
 import { publishInstagram, recordWebsitePost } from "@/lib/commerce/instagram";
 import { kesToCents } from "@/lib/money";
+import { siteOrigin } from "@/lib/site";
 
 type Gate = { studio: Extract<StudioContext, { kind: "store" }>; staff: StaffContext; slug: string };
 
@@ -40,6 +47,36 @@ export async function approveDraftField(gate: Gate, jobId: string, key: string) 
   return editDraft(gate, jobId, approveField(current.draft, key));
 }
 
+async function assertModelConnected() {
+  const providers = await listProviders();
+  const primary = providers.find((provider) => provider.enabled && provider.isDefault && providerReady(provider));
+  if (!primary || primary.kind === "local") throw new GenerationActionError("The model is not connected.", 400);
+  const row = await providerSecret(primary.id);
+  if (!row) throw new GenerationActionError("The model is not connected.", 400);
+  try {
+    const provider = await createAiProvider({
+      kind: row.kind as ProviderKind,
+      apiKey: decryptSecret(row),
+      model: row.model,
+      endpoint: row.endpoint,
+    });
+    const result = await provider.testConnection();
+    if (!result.ok) throw new GenerationActionError(providerFailureMessage(result.category), 400);
+  } catch (error) {
+    if (error instanceof GenerationActionError) throw error;
+    throw new GenerationActionError("The model is not connected.", 400);
+  }
+}
+
+export async function retryFailedDraft(gate: Gate, sessionId: string, idempotencyKey: string) {
+  const session = await readUploadSession(sessionId);
+  if (!session || !canReadSession(gate, session.storeId)) throw new GenerationActionError("Draft was not found", 404);
+  await assertModelConnected();
+  const running = await activeGeneration(sessionId);
+  if (running) await failGenerationJob(running.id, "cancelled", "Stopped so this product can be generated again.", running.startedAt);
+  return regenerateDraft(gate, sessionId, "all", [], idempotencyKey);
+}
+
 export async function regenerateDraft(gate: Gate, sessionId: string, scope: string, keys: string[], idempotencyKey: string) {
   const session = await readUploadSession(sessionId);
   if (!session || !canReadSession(gate, session.storeId)) throw new GenerationActionError("Draft was not found", 404);
@@ -64,21 +101,28 @@ export async function regenerateDraft(gate: Gate, sessionId: string, scope: stri
   return { ...next, draft: merged };
 }
 
-export async function publishDraft(gate: Gate, jobId: string, publish: boolean, instagram: boolean) {
+export async function publishDraft(gate: Gate, jobId: string, channel: "draft" | "website" | "instagram" | "all") {
   if (!canPublish(gate.staff.role)) throw new GenerationActionError("Only an owner or administrator can save this product.", 403);
   const current = await readCommerceDraft(jobId);
   if (!current?.draft || !canReadSession(gate, current.generation.storeId)) throw new GenerationActionError("Draft was not found", 404);
   const draft = current.draft;
-  if (publish && draftNeedsAttention(draft)) {
-    throw new GenerationActionError("Approve every field that needs verification, and fill any missing field, before publishing.", 400);
+  const website = channel === "website" || channel === "all";
+  const instagram = channel === "instagram" || channel === "all";
+  if (channel !== "draft" && draftNeedsAttention(draft)) {
+    throw new GenerationActionError("Review every field marked verify before publishing.", 400);
   }
-  if (!draft.name || !draft.subtitle || !draft.description || !draft.priceKes || draft.colours.length === 0 || draft.departments.length === 0) {
-    throw new GenerationActionError("Name, subtitle, description, price, colour, and category are required.", 400);
+  const colours = draft.colours.filter((colour) => colour.name.trim());
+  const sizes = draft.sizes.map((size) => size.trim()).filter(Boolean);
+  const departments = draft.departments.filter((entry) => entry.department.trim() && entry.category.trim());
+  if (!draft.name.trim() || !draft.subtitle.trim() || !draft.description.trim() || !draft.priceKes || colours.length === 0 || sizes.length === 0 || draft.stock.length === 0 || departments.length === 0) {
+    throw new GenerationActionError("Name, subtitle, description, price, size, stock, colour, and category are required.", 400);
+  }
+  if (channel !== "draft" && !stockIsSellable({ colours, sizes, stock: draft.stock })) {
+    throw new GenerationActionError("Enter a stock quantity above 0 before publishing.", 400);
   }
   const session = await readUploadSession(current.generation.sessionId);
   if (!session) throw new GenerationActionError("Draft was not found", 404);
-  const sizes = draft.sizes.length > 0 ? draft.sizes : ["One size"];
-  const colours = draft.colours;
+  await retagOrphanPhotos(session.id, colours.map((colour) => colour.name));
   const stock = colours.flatMap((colour) =>
     sizes.map((size) => {
       const row = draft.stock.find((item) => item.colorName.toLowerCase() === colour.name.toLowerCase() && item.sizeLabel.toLowerCase() === size.toLowerCase());
@@ -88,23 +132,26 @@ export async function publishDraft(gate: Gate, jobId: string, publish: boolean, 
   await replaceUploadDetails(session.id, {
     sellingPriceCents: kesToCents(draft.priceKes),
     additionalPrompt: session.additionalPrompt,
-    colours: colours.map((colour, index) => ({ id: session.colours[index]?.id, name: colour.name, hex: colour.hex })),
+    colours: colours.map((colour) => {
+      const match = session.colours.find((item) => item.name.toLowerCase() === colour.name.toLowerCase());
+      return { id: match?.id, name: colour.name, hex: colour.hex };
+    }),
     sizes: sizes.map((label) => ({ label })),
     stock,
   });
   const saved = await saveGeneratedCatalogue(gate, jobId, {
-    publish,
+    publish: website,
     copy: {
       name: draft.name,
       subtitle: draft.subtitle,
       description: draft.description,
-      category: draft.departments[0]?.category || "General",
+      category: departments[0]?.category || "General",
       gender: draft.gender,
       kids: draft.kids,
-      departments: draft.departments.map((entry) => entry.department),
+      departments: departments.map((entry) => entry.department),
       tags: draft.tags,
     },
-    departments: draft.departments.map((entry) => ({ department: entry.department, category: entry.category || "General" })),
+    departments,
     deliveryReturns: draft.deliveryReturns,
     compareAtKes: draft.compareAtKes,
     membersOnly: draft.membersOnly,
@@ -115,17 +162,22 @@ export async function publishDraft(gate: Gate, jobId: string, publish: boolean, 
     seoTitle: draft.seoTitle,
     seoDescription: draft.seoDescription,
     marketing: draft.marketing || undefined,
+    imageLinks: draft.imageLinks ?? [],
   });
-  if (saved.alreadySaved) return { productId: saved.productId, instagram: { skipped: true }, alreadySaved: true };
-  await recordWebsitePost(gate.studio.storeId, saved.productId, publish ? "published" : "draft", "", `website:${jobId}`);
-  let instagramResult: { ok?: boolean; skipped?: boolean; detail?: string } = { skipped: true };
-  if (publish && instagram) {
-    const [image] = await db.select({ image: productImages.image }).from(productImages).where(eq(productImages.productId, saved.productId)).limit(1);
-    const imageKey = image?.image;
-    if (imageKey) {
-      const caption = (draft.marketing ?? "").trim() || [draft.name, draft.subtitle, draft.description, `KES ${draft.priceKes.toLocaleString("en-KE")}`].filter(Boolean).join("\n\n");
-      instagramResult = await publishInstagram({ storeId: gate.studio.storeId, productId: saved.productId, imageKey, caption, operationKey: `instagram:${jobId}` });
-    }
+  if (saved.alreadySaved) return { productId: saved.productId, results: [{ channel: "Shop", ok: true, detail: "Already saved." }], alreadySaved: true };
+  await recordWebsitePost(gate.studio.storeId, saved.productId, website ? "published" : "draft", "", `website:${jobId}`);
+  const results: { channel: string; ok: boolean; detail: string }[] = [
+    { channel: "Shop", ok: true, detail: website ? "Published on the shop." : "Saved as a draft." },
+  ];
+  if (instagram) {
+    const images = await db.select({ image: productImages.image }).from(productImages).where(eq(productImages.productId, saved.productId));
+    const imageKeys = images.map((row) => row.image).filter(Boolean);
+    const captionBase = (draft.marketing ?? "").trim() || [draft.name, draft.subtitle, draft.description, `KES ${draft.priceKes.toLocaleString("en-KE")}`].filter(Boolean).join("\n\n");
+    const caption = `${captionBase}\n\n${siteOrigin()}/${gate.slug}/p/${saved.productId}`;
+    const posted = imageKeys.length
+      ? await publishInstagram({ storeId: gate.studio.storeId, productId: saved.productId, imageKeys, caption, operationKey: `instagram:${jobId}` })
+      : { ok: false as const, detail: "Instagram needs a photograph." };
+    results.push({ channel: "Instagram", ok: posted.ok === true, detail: "detail" in posted && posted.detail ? posted.detail : posted.ok ? "Posted to Instagram." : "Instagram is not connected." });
   }
-  return { productId: saved.productId, instagram: instagramResult };
+  return { productId: saved.productId, results };
 }

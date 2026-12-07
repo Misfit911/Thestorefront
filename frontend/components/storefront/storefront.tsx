@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { departmentLabel, type Department, type StorefrontPayload } from "@/lib/types";
 import { shopDepartments } from "@/lib/catalog";
 import { MediaImage } from "@/components/media-image";
+import { ShopMark } from "@/components/shop-mark";
 import { Catalog, HeroPanel } from "@/components/storefront/catalog";
 import { StoreProvider, useStore } from "@/components/storefront/context";
 import { Footer } from "@/components/storefront/footer";
@@ -215,7 +216,7 @@ function Shell() {
       <h1 className="sr-only">{store.data.settings.companyName}</h1>
       <header ref={headerRef} className="fixed inset-x-0 top-0 z-50 grid h-16 grid-cols-[auto_minmax(0,1fr)_auto] items-center bg-white px-4">
         <button ref={logoRef} type="button" aria-label={store.data.settings.companyName} onClick={store.goHome} className="relative z-10">
-          <MediaImage src={store.data.settings.logo} alt="" className="h-9 w-auto" />
+          <ShopMark name={store.data.settings.companyName} logo={store.data.settings.logo} />
         </button>
         <div ref={slotRef} className="flex min-w-0 items-center justify-center">
           <div ref={navMeasureRef} className="pointer-events-none absolute -left-[9999px] flex gap-4" aria-hidden="true">

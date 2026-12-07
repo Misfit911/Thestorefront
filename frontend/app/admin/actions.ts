@@ -3,6 +3,7 @@
 import { revalidatePath, revalidateTag } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { readStaffContext } from "@/lib/ai-studio/guard";
 import { ADMIN_COOKIE, readStoreSession, safeEqual, signSession, signStoreSession, STORE_ADMIN_COOKIE, verifyPlatformSession } from "@/lib/auth";
 import { listAdminOrders, paymentReadiness } from "@/lib/admin-orders";
 import {
@@ -60,6 +61,8 @@ async function requirePlatform() {
 async function requireStoreEditor(storeId: string) {
   const jar = await cookies();
   if (await verifyPlatformSession(jar.get(ADMIN_COOKIE)?.value)) return;
+  const staff = await readStaffContext();
+  if (staff?.storeId === storeId) return;
   const session = await readStoreSession(jar.get(STORE_ADMIN_COOKIE)?.value);
   const store = await getStoreById(storeId);
   const slug = store?.slug ?? session?.slug ?? "";

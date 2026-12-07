@@ -8,7 +8,9 @@ export async function GET(request: Request) {
   try {
     const bytes = await readLogoBytes(src);
     if (!bytes) return new Response("Not found", { status: 404 });
-    const png = await circularPng(bytes);
+    const requested = Number(new URL(request.url).searchParams.get("size") || 64);
+    const edge = requested === 192 || requested === 512 ? requested : 64;
+    const png = await circularPng(bytes, edge);
     return new Response(new Uint8Array(png), {
       headers: {
         "Content-Type": "image/png",

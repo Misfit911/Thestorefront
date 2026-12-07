@@ -9,6 +9,8 @@ import { hasDepartmentRoom, MAX_DEPARTMENTS, MAX_PRODUCT_IMAGES } from "./stores
 import { applyReservation, mergeDemand, selectionQuantity, stockCombinations, variantQuantity } from "./stock";
 import type { StoreSettings } from "./types";
 import { productInputSchema } from "./validators";
+import { filterOptions } from "./catalog";
+import type { Product } from "./types";
 
 test("members pay the set price and guests pay compare-at only on members-only products", () => {
   const deal = { membersOnly: true, priceCents: 1000, compareAtPriceCents: 1500 };
@@ -320,6 +322,42 @@ test("member welcome and order emails use the right copy", async () => {
   assert.match(cancelled.text, /5 business days/);
   assert.match(cancelled.html, /5 business days/);
   assert.match(cancelled.html, /KES 1,000/);
+});
+
+test("shop tag filters list every tag in the open department", () => {
+  const shop = { id: "shop", slug: "shop", name: "Shop", location: "", locationUrl: "", pickupAddress: "" };
+  function product(id: string, department: string, category: string, tags: string[]): Product {
+    return {
+      id,
+      name: id,
+      subtitle: "",
+      description: "",
+      deliveryReturns: "",
+      priceCents: 100000,
+      compareAtPriceCents: null,
+      badge: null,
+      gender: "unisex",
+      kids: false,
+      active: true,
+      membersOnly: false,
+      departments: [{ department, category }],
+      colors: [],
+      sizes: [],
+      stock: [],
+      images: [],
+      tags,
+      sourceShop: shop,
+    };
+  }
+  const products = [
+    product("shirt", "tops", "Shirts", ["linen"]),
+    product("jacket", "tops", "Jackets", ["wool"]),
+    product("shoe", "shoes", "Sneakers", ["leather"]),
+  ];
+  const tops = filterOptions(products, "tops", "Shirts");
+  assert.deepEqual(tops.tags, ["linen", "wool"]);
+  const shoes = filterOptions(products, "shoes", null);
+  assert.deepEqual(shoes.tags, ["leather"]);
 });
 
 test("a favicon is cropped to a circle", async () => {

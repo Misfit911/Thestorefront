@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type SyntheticEvent } from "react";
-import { applyFilters, filterOptions, filtersActive, shopDepartments } from "@/lib/catalog";
+import { applyFilters, categoriesForDepartment, filterOptions, filtersActive, shopDepartments } from "@/lib/catalog";
 import { departmentHeading, departmentLabel, type Product } from "@/lib/types";
 import { MediaImage } from "@/components/media-image";
 import { IconChevron, IconSliders } from "@/components/storefront/icons";
@@ -92,13 +92,7 @@ export function Catalog() {
   const signedIn = Boolean(store.member);
   const products = applyFilters(data.products, department, filters, searchQuery, signedIn);
   const options = filterOptions(data.products, department, filters.category, signedIn);
-  const categories = data.categories.filter(
-    (category) =>
-      category.department === department &&
-      data.products.some((product) =>
-        product.departments.some((entry) => entry.department === department && entry.category === category.name),
-      ),
-  );
+  const categories = categoriesForDepartment(data, department);
   const categoryHeroes = data.heroes
     .filter((item) => item.department === department)
     .sort((left, right) => left.sort - right.sort);

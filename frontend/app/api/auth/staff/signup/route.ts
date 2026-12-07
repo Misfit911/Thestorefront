@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { setStaffCookie } from "@/lib/ai-studio/guard";
-import { createTrialShop, sessionForUser } from "@/lib/commerce/accounts";
+import { createTrialShop } from "@/lib/commerce/accounts";
+import { issueVerificationCode } from "@/lib/commerce/verify";
+import { sendVerificationCode } from "@/lib/email";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
@@ -19,9 +20,11 @@ export async function POST(request: Request) {
   }
   const parsed = schema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: parsed.error.issues[0]?.message ?? "Check the account details" }, { status: 400 });
-  const created = await createTrialShop(parsed.data);
+  const created = await createTrialShop({ ...parsed.data, verified: false });
   if ("error" in created) return Response.json({ error: created.error }, { status: 400 });
-  const session = await sessionForUser(created.userId, request);
-  await setStaffCookie(session.token);
-  return Response.json({ slug: created.slug });
+  const issued = await issueVerificationCode(created.userId);
+  if ("error" in issued) return Response.json({ error: issued.error }, { status: 429 });
+  const sent = await sendVerificationCode({ to: parsed.data.email, code: issued.code });
+  if (!sent) return Response.json({ pending: true, email: parsed.data.email, error: "The verification email could not be sent. Use Resend code." }, { status: 200 });
+  return Response.json({ pending: true, email: parsed.data.email });
 }

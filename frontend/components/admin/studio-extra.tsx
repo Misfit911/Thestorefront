@@ -13,7 +13,7 @@ import { IconDownload } from "@/components/storefront/icons";
 export function Accordion({ title, children, inset = false }: { title: string; children: React.ReactNode; inset?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
-    <section className={inset ? "overflow-hidden rounded-xl border border-line bg-[#f6f6f6]" : "overflow-hidden rounded-2xl bg-white"}>
+    <section className={inset ? "overflow-hidden rounded-xl border border-line bg-canvas text-ink" : "overflow-hidden rounded-2xl bg-white text-ink"}>
       <button type="button" aria-expanded={open} className="flex w-full items-center justify-between px-4 py-4 text-left text-lg font-medium" onClick={() => setOpen((value) => !value)}>
         <span>{title}</span>
         <span aria-hidden="true">{open ? "–" : "+"}</span>
@@ -247,6 +247,7 @@ export function FooterEditor({ data, embedded = false }: { data: StorefrontPaylo
   const [items, setItems] = useState<FooterItem[]>(data.footer);
   const [help, setHelp] = useState<HelpItem[]>(data.help);
   const [message, setMessage] = useState<string | null>(null);
+  const field = "w-full rounded-lg border border-line bg-white px-3 py-2 text-ink placeholder:text-muted";
   return (
     <div className="space-y-4">
       <Accordion title="Footer" inset={embedded}>
@@ -262,9 +263,9 @@ export function FooterEditor({ data, embedded = false }: { data: StorefrontPaylo
         <h2 className="sr-only">Footer</h2>
         {items.map((item, index) => (
           <div key={item.id} className="grid gap-2 rounded-xl border border-line p-3">
-            <input className="rounded-lg border border-line px-3 py-2" value={item.title} onChange={(event) => setItems(items.map((row, itemIndex) => itemIndex === index ? { ...row, title: event.target.value } : row))} />
+            <input className={field} value={item.title} onChange={(event) => setItems(items.map((row, itemIndex) => itemIndex === index ? { ...row, title: event.target.value } : row))} />
             {item.kind === "contact" ? <p className="text-xs text-muted">Opens the shop phone and email.</p> : (
-              <textarea className="rounded-lg border border-line px-3 py-2" rows={3} value={item.body} onChange={(event) => setItems(items.map((row, itemIndex) => itemIndex === index ? { ...row, body: event.target.value } : row))} />
+              <textarea className={field} rows={3} value={item.body} onChange={(event) => setItems(items.map((row, itemIndex) => itemIndex === index ? { ...row, body: event.target.value } : row))} />
             )}
             <button type="button" className="text-left text-sm underline" onClick={() => setItems(items.filter((_, itemIndex) => itemIndex !== index))}>Remove</button>
           </div>
@@ -289,8 +290,8 @@ export function FooterEditor({ data, embedded = false }: { data: StorefrontPaylo
         <h2 className="sr-only">Help questions</h2>
         {help.map((item, index) => (
           <div key={item.id} className="grid gap-2 rounded-xl border border-line p-3">
-            <input className="rounded-lg border border-line px-3 py-2" value={item.question} onChange={(event) => setHelp(help.map((row, itemIndex) => itemIndex === index ? { ...row, question: event.target.value } : row))} />
-            <textarea className="rounded-lg border border-line px-3 py-2" rows={3} value={item.answer} onChange={(event) => setHelp(help.map((row, itemIndex) => itemIndex === index ? { ...row, answer: event.target.value } : row))} />
+            <input className={field} value={item.question} onChange={(event) => setHelp(help.map((row, itemIndex) => itemIndex === index ? { ...row, question: event.target.value } : row))} />
+            <textarea className={field} rows={3} value={item.answer} onChange={(event) => setHelp(help.map((row, itemIndex) => itemIndex === index ? { ...row, answer: event.target.value } : row))} />
             <button type="button" className="text-left text-sm underline" onClick={() => setHelp(help.filter((_, itemIndex) => itemIndex !== index))}>Remove</button>
           </div>
         ))}

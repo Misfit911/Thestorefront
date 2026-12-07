@@ -2,6 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { decryptSecret, encryptSecret } from "@/lib/ai-studio/crypto";
 import { db } from "@/lib/db";
 import { channelPosts, productImages, products, socialAccounts } from "@/lib/db/schema";
+import { getObject, publicObjectUrl, putPublicObject } from "@/lib/storage";
 import { siteOrigin } from "@/lib/site";
 
 export const CHANNELS = ["instagram", "facebook", "x"] as const;
@@ -122,7 +123,34 @@ export async function connectInstagram(storeId: string) {
   return { ok: true as const, accountName: values.accountName };
 }
 
-export async function publishInstagram(input: { storeId: string; productId: string; imageKey: string; caption: string; operationKey?: string }) {
+function graphMessage(body: { error?: { message?: string; code?: number } }, fallback: string) {
+  const message = body.error?.message || fallback;
+  if (body.error?.code === 4 || body.error?.code === 17 || body.error?.code === 32 || /rate/i.test(message)) {
+    return `Instagram is rate limiting this account. ${message}`;
+  }
+  return message;
+}
+
+async function publicImageUrl(imageKey: string) {
+  const object = await getObject(imageKey);
+  if (!object) return "";
+  const key = `instagram/${imageKey.split("/").pop() || crypto.randomUUID()}`;
+  await putPublicObject(key, Buffer.from(object.bytes), object.contentType || "image/webp");
+  return publicObjectUrl(key);
+}
+
+async function graphPost(path: string, payload: Record<string, unknown>) {
+  const response = await fetch(`https://graph.facebook.com/v21.0/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = (await response.json()) as { id?: string; error?: { message?: string; code?: number } };
+  if (!response.ok || !body.id) throw new Error(graphMessage(body, "Instagram did not accept the photograph"));
+  return body.id;
+}
+
+export async function publishInstagram(input: { storeId: string; productId: string; imageKeys: string[]; caption: string; operationKey?: string }) {
   if (input.operationKey) {
     const [existing] = await db.select().from(channelPosts).where(and(eq(channelPosts.storeId, input.storeId), eq(channelPosts.operationKey, input.operationKey))).limit(1);
     if (existing?.status === "published") return { ok: true as const, detail: existing.detail };
@@ -137,38 +165,75 @@ export async function publishInstagram(input: { storeId: string; productId: stri
     return { skipped: true as const };
   }
   const token = decryptSecret({ ciphertext: account.ciphertext, iv: account.iv, authTag: account.authTag });
-  const imageUrl = `${siteOrigin()}/api/media/${input.imageKey.split("/").map(encodeURIComponent).join("/")}`;
   try {
-    const container = await fetch(`https://graph.facebook.com/v21.0/${account.externalId}/media`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ image_url: imageUrl, caption: input.caption.slice(0, 2200), access_token: token }),
-    });
-    const created = (await container.json()) as { id?: string; error?: { message?: string } };
-    if (!container.ok || !created.id) {
-      const detail = created.error?.message || "Instagram did not accept the photograph";
-      await recordPost({ storeId: input.storeId, productId: input.productId, provider: "instagram", status: "failed", detail, operationKey: input.operationKey });
-      return { ok: false as const, detail };
-    }
-    const published = await fetch(`https://graph.facebook.com/v21.0/${account.externalId}/media_publish`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ creation_id: created.id, access_token: token }),
-    });
-    const result = (await published.json()) as { id?: string; error?: { message?: string } };
-    if (!published.ok || !result.id) {
-      const detail = result.error?.message || "Instagram did not publish the post";
-      await recordPost({ storeId: input.storeId, productId: input.productId, provider: "instagram", status: "failed", detail, operationKey: input.operationKey });
-      return { ok: false as const, detail };
-    }
-    await recordPost({ storeId: input.storeId, productId: input.productId, provider: "instagram", status: "published", detail: result.id, operationKey: input.operationKey });
-    return { ok: true as const };
-  } catch {
-    await recordPost({ storeId: input.storeId, productId: input.productId, provider: "instagram", status: "failed", detail: "Instagram could not be reached", operationKey: input.operationKey });
-    return { ok: false as const, detail: "Instagram could not be reached" };
+    const urls = (await Promise.all(input.imageKeys.map((key) => publicImageUrl(key)))).filter(Boolean);
+    if (urls.length === 0) return { ok: false as const, detail: "Instagram needs a public photograph." };
+    const caption = input.caption.slice(0, 2200);
+    const creationId = urls.length === 1
+      ? await graphPost(`${account.externalId}/media`, { image_url: urls[0], caption, access_token: token })
+      : await graphPost(`${account.externalId}/media`, {
+          media_type: "CAROUSEL",
+          children: (await Promise.all(urls.map((url) => graphPost(`${account.externalId}/media`, { image_url: url, is_carousel_item: true, access_token: token })))).join(","),
+          caption,
+          access_token: token,
+        });
+    const mediaId = await graphPost(`${account.externalId}/media_publish`, { creation_id: creationId, access_token: token });
+    await recordPost({ storeId: input.storeId, productId: input.productId, provider: "instagram", status: "published", detail: mediaId, operationKey: input.operationKey });
+    return { ok: true as const, detail: "Posted to Instagram." };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "Instagram could not be reached";
+    await recordPost({ storeId: input.storeId, productId: input.productId, provider: "instagram", status: "failed", detail, operationKey: input.operationKey });
+    return { ok: false as const, detail };
   }
 }
 
 export async function recordWebsitePost(storeId: string, productId: string, status: "published" | "draft" | "failed", detail = "", operationKey?: string) {
   await recordPost({ storeId, productId, provider: "website", status, detail, operationKey });
+}
+
+const CHANNEL_LABEL: Record<string, string> = {
+  website: "Website",
+  instagram: "Instagram",
+  facebook: "Facebook",
+  x: "X",
+};
+
+export async function publishSavedProduct(input: {
+  storeId: string;
+  slug: string;
+  productId: string;
+  name: string;
+  subtitle: string;
+  description: string;
+  priceKes: number;
+  marketing: string;
+  imageKeys: string[];
+  channel: "website" | "instagram" | "facebook" | "x" | "all";
+  operationKey: string;
+}) {
+  const connected = (await listChannels(input.storeId)).filter((item) => item.connected).map((item) => item.provider);
+  const website = input.channel === "website" || input.channel === "all";
+  const socials = input.channel === "all" ? connected : input.channel === "website" ? [] : [input.channel];
+  const results: { channel: string; ok: boolean; detail: string }[] = [];
+  if (website) {
+    await recordWebsitePost(input.storeId, input.productId, "published", "Published on the shop.", `website:${input.operationKey}`);
+    results.push({ channel: "Website", ok: true, detail: "Published on the shop." });
+  }
+  const captionBase = input.marketing.trim() || [input.name, input.subtitle, input.description, `KES ${input.priceKes.toLocaleString("en-KE")}`].filter(Boolean).join("\n\n");
+  const caption = `${captionBase}\n\n${siteOrigin()}/${input.slug}/p/${input.productId}`;
+  for (const provider of socials) {
+    const label = CHANNEL_LABEL[provider] ?? provider;
+    if (provider === "instagram") {
+      const posted = input.imageKeys.length
+        ? await publishInstagram({ storeId: input.storeId, productId: input.productId, imageKeys: input.imageKeys, caption, operationKey: `instagram:${input.operationKey}` })
+        : { ok: false as const, detail: "Instagram needs a photograph." };
+      const ok = "ok" in posted && posted.ok === true;
+      const detail = "detail" in posted && posted.detail ? posted.detail : ok ? "Posted to Instagram." : "skipped" in posted ? "Instagram is not connected." : "Instagram could not be posted.";
+      results.push({ channel: "Instagram", ok, detail });
+      continue;
+    }
+    await recordPost({ storeId: input.storeId, productId: input.productId, provider, status: "failed", detail: `${label} posting is not available yet.`, operationKey: `${provider}:${input.operationKey}` });
+    results.push({ channel: label, ok: false, detail: `${label} posting is not available yet.` });
+  }
+  return { active: website, results };
 }

@@ -19,7 +19,7 @@ async function freeSlug(name: string) {
   return `${root.slice(0, 24)}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-export async function createTrialShop(input: { fullName: string; email: string; password: string | null; shopName: string; googleSub?: string }) {
+export async function createTrialShop(input: { fullName: string; email: string; password: string | null; shopName: string; googleSub?: string; verified?: boolean }) {
   const email = input.email.trim().toLowerCase();
   const existing = await findStaffByEmail(email);
   if (existing) return { error: "An account with this email already exists" as const };
@@ -53,7 +53,7 @@ export async function createTrialShop(input: { fullName: string; email: string; 
     email,
     fullName: input.fullName.trim() || email,
     passwordHash,
-    emailVerifiedAt: new Date(),
+    emailVerifiedAt: input.verified === false ? null : new Date(),
     googleSub: input.googleSub,
     role: "owner",
     storeId,

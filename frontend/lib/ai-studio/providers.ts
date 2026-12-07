@@ -169,7 +169,7 @@ async function openAiComplete(config: ProviderConfig, input: GenerationInput, re
 const commerceResponseSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["name", "subtitle", "description", "category", "gender", "kids", "membersOnly", "departments", "tags", "colours", "sizes", "priceKes", "compareAtKes", "badge", "stock"],
+  required: ["name", "subtitle", "description", "category", "gender", "kids", "membersOnly", "departments", "tags", "colours", "compareAtKes", "badge"],
   properties: {
     name: { type: "string" },
     subtitle: { type: "string" },
@@ -178,7 +178,19 @@ const commerceResponseSchema = {
     gender: { type: "string", enum: ["men", "women", "unisex"] },
     kids: { type: "boolean" },
     membersOnly: { type: "boolean" },
-    departments: { type: "array", maxItems: 5, items: { type: "string" } },
+    departments: {
+      type: "array",
+      maxItems: 5,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["department", "category"],
+        properties: {
+          department: { type: "string" },
+          category: { type: "string" },
+        },
+      },
+    },
     tags: { type: "array", maxItems: 8, items: { type: "string" } },
     colours: {
       type: "array",
@@ -188,18 +200,8 @@ const commerceResponseSchema = {
         properties: { name: { type: "string" }, hex: { type: "string" } },
       },
     },
-    sizes: { type: "array", items: { type: "string" } },
-    priceKes: { type: "number" },
     compareAtKes: { anyOf: [{ type: "number" }, { type: "null" }] },
     badge: { type: "string", enum: ["", "new", "sale", "rare"] },
-    stock: {
-      type: "array",
-      items: {
-        type: "object",
-        required: ["colorName", "sizeLabel", "quantity"],
-        properties: { colorName: { type: "string" }, sizeLabel: { type: "string" }, quantity: { type: "integer" } },
-      },
-    },
   },
 };
 

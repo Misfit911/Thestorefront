@@ -13,6 +13,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     description: store.description || store.companyName,
     applicationName: store.companyName,
     icons: icon ? { icon: [{ url: circularFaviconUrl(icon), type: "image/png" }] } : undefined,
+    manifest: `/api/manifest?start=/${slug}`,
   };
 }
 

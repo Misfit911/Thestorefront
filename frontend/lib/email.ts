@@ -1,12 +1,12 @@
 import { enquiryEmail, orderReceiptEmail, orderStatusEmail, placedOrderNotificationEmail, staffAccessEmail, welcomeEmail } from "@/lib/email-templates";
 import type { OrderReceipt } from "@/lib/types";
 
-export async function sendMail(input: { to: string; subject: string; text: string; html: string }) {
+export async function sendMail(input: { to: string; subject: string; text: string; html: string; from?: string }) {
   const key = process.env.RESEND_API_KEY;
-  const from = process.env.EMAIL_FROM;
+  const from = input.from || process.env.EMAIL_FROM;
   if (!key || !from) {
     console.warn("Email skipped: RESEND_API_KEY or EMAIL_FROM is not set");
-    return;
+    return false;
   }
   try {
     const { Resend } = await import("resend");
@@ -17,10 +17,22 @@ export async function sendMail(input: { to: string; subject: string; text: strin
       text: input.text,
       html: input.html,
     });
-    if (result.error) console.error("Email failed", result.error);
+    if (result.error) {
+      console.error("Email failed", result.error);
+      return false;
+    }
+    return true;
   } catch (error) {
     console.error("Email failed", error);
+    return false;
   }
+}
+
+export async function sendVerificationCode(input: { to: string; code: string }) {
+  const from = process.env.VERIFICATION_EMAIL_FROM || process.env.EMAIL_FROM;
+  const text = `Your Commerce Studio verification code is ${input.code}. It expires in 10 minutes. Check your inbox and spam folder. If you did not create an account, you can ignore this email.`;
+  const html = `<p>Your Commerce Studio verification code is <strong>${input.code}</strong>.</p><p>It expires in 10 minutes. Check your inbox and your spam folder.</p><p>If you did not create an account, you can ignore this email.</p>`;
+  return sendMail({ to: input.to, from, subject: "Your Commerce Studio verification code", text, html });
 }
 
 export async function sendWelcomeEmail(input: { to: string; fullName: string }) {

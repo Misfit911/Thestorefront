@@ -1,10 +1,14 @@
-import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
-import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { revalidatePath, revalidateTag } from "next/cache";
+import { and, asc, eq } from "drizzle-orm";
 import { requireCommerce, canPublish } from "@/lib/commerce/access";
+import { publishSavedProduct } from "@/lib/commerce/instagram";
+import { listStudioProducts } from "@/lib/commerce/product-list";
 import { withIdempotency } from "@/lib/commerce/idempotency";
 import { db } from "@/lib/db";
-import { deleteProduct, setProductActive, setVariantQuantity, upsertProduct, StoreEditError } from "@/lib/db/mutations";
+import { deleteProduct, ensureCategory, setProductActive, setVariantQuantity, upsertProduct, StoreEditError } from "@/lib/db/mutations";
 import { productColors, productDepartments, productImages, productInventory, productSizes, products } from "@/lib/db/schema";
+import { isSafeObjectKey } from "@/lib/images";
+import { putObject, storageConfigured } from "@/lib/storage";
 import { CUSTOMS_SLUG } from "@/lib/stores";
 import { productInputSchema } from "@/lib/validators";
 import { shillingsFromCents } from "@/lib/money";
@@ -29,41 +33,13 @@ export async function GET(request: Request, context: { params: Promise<{ slug: s
     ]);
     return Response.json({ product, colors, sizes, stock, images, departments });
   }
-  const q = url.searchParams.get("q")?.trim() ?? "";
-  const status = url.searchParams.get("status") ?? "all";
-  const page = Math.max(1, Number(url.searchParams.get("page") || 1));
-  const pageSize = Math.min(48, Math.max(1, Number(url.searchParams.get("pageSize") || 20)));
-  const sort = url.searchParams.get("sort") ?? "updated";
-  const filters = [eq(products.storeId, access.store.id)];
-  if (status === "active") filters.push(eq(products.active, true));
-  if (status === "draft") filters.push(eq(products.active, false));
-  if (q) {
-    const like = `%${q}%`;
-    filters.push(or(ilike(products.name, like), ilike(products.subtitle, like), ilike(products.sku, like), ilike(products.barcode, like))!);
-  }
-  const where = and(...filters);
-  const list = await unstable_cache(async () => {
-    const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(products).where(where);
-    const rows = await db.select().from(products).where(where).orderBy(sort === "name" ? asc(products.name) : desc(products.updatedAt)).limit(pageSize).offset((page - 1) * pageSize);
-    const ids = rows.map((product) => product.id);
-    const [photos, stockRows] = ids.length === 0
-      ? [[], []]
-      : await Promise.all([
-          db.select().from(productImages).where(inArray(productImages.productId, ids)).orderBy(asc(productImages.sort)),
-          db.select({ productId: productInventory.productId, quantity: productInventory.quantity }).from(productInventory).where(inArray(productInventory.productId, ids)),
-        ]);
-    const catalogue = rows.map((product) => ({
-      id: product.id,
-      name: product.name,
-      subtitle: product.subtitle,
-      priceCents: product.priceCents,
-      active: product.active,
-      image: photos.find((photo) => photo.productId === product.id)?.image ?? "",
-      stock: stockRows.filter((row) => row.productId === product.id).reduce((sum, row) => sum + row.quantity, 0),
-      sku: product.sku,
-    }));
-    return { products: catalogue, total: count ?? 0, page, pageSize };
-  }, ["studio-products", access.store.id, q, status, String(page), String(pageSize), sort], { revalidate: 20, tags: [`studio:${access.store.id}`] })();
+  const list = await listStudioProducts(access.store.id, {
+    q: url.searchParams.get("q") ?? "",
+    status: url.searchParams.get("status") ?? "all",
+    page: Number(url.searchParams.get("page") || 1),
+    pageSize: Number(url.searchParams.get("pageSize") || 20),
+    sort: url.searchParams.get("sort") ?? "updated",
+  });
   return Response.json(list);
 }
 
@@ -72,6 +48,9 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
   const access = await requireCommerce(slug);
   if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
   if (!canPublish(access.gate.staff.role)) return Response.json({ error: "Only an owner or administrator can change products." }, { status: 403 });
+  if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) {
+    return storeProductPhoto(request);
+  }
   const body = (await request.json().catch(() => null)) as {
     action?: string;
     id?: string;
@@ -82,10 +61,11 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     expected?: number;
     idempotencyKey?: string;
     product?: unknown;
+    channel?: string;
   } | null;
   if (!body?.action) return Response.json({ error: "Choose an action" }, { status: 400 });
   const key = body.idempotencyKey || request.headers.get("idempotency-key") || "";
-  const result = await withIdempotency<{ ok?: boolean; error?: string; priceKes?: number }>({
+  const result = await withIdempotency<{ ok?: boolean; error?: string; priceKes?: number; active?: boolean; results?: { channel: string; ok: boolean; detail: string }[] }>({
     key,
     storeId: access.store.id,
     userId: access.gate.staff.userId,
@@ -108,10 +88,36 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
           if (!saved) return { status: 404, body: { error: "That variation was not found" } };
           return { status: 200, body: { ok: true } };
         }
-        if (body.action === "update" && body.product && typeof body.product === "object") {
+        if ((body.action === "update" || body.action === "publish") && body.product && typeof body.product === "object") {
+          const channel = body.channel;
+          const publishChannel = channel === "website" || channel === "instagram" || channel === "facebook" || channel === "x" || channel === "all" ? channel : null;
+          if (body.action === "publish" && !publishChannel) return { status: 400, body: { error: "Choose where to publish" } };
           const parsed = productInputSchema.safeParse(body.product);
           if (!parsed.success) return { status: 400, body: { error: parsed.error.issues[0]?.message ?? "Check the product" } };
-          await upsertProduct(access.store.id, parsed.data);
+          if (!parsed.data.id) return { status: 400, body: { error: "Product was not found" } };
+          const website = publishChannel === "website" || publishChannel === "all";
+          const departments: { department: string; category: string }[] = [];
+          for (const entry of parsed.data.departments) {
+            departments.push({ department: entry.department, category: await ensureCategory(access.store.id, entry.department, entry.category) });
+          }
+          const saved = { ...parsed.data, departments, active: website || parsed.data.active };
+          await upsertProduct(access.store.id, saved);
+          if (body.action === "publish" && publishChannel) {
+            const published = await publishSavedProduct({
+              storeId: access.store.id,
+              slug,
+              productId: parsed.data.id,
+              name: saved.name,
+              subtitle: saved.subtitle,
+              description: saved.description,
+              priceKes: saved.priceKes,
+              marketing: saved.marketing ?? "",
+              imageKeys: saved.images.map((image) => image.image),
+              channel: publishChannel,
+              operationKey: key,
+            });
+            return { status: 200, body: { ok: true, active: published.active, results: published.results } };
+          }
           return { status: 200, body: { ok: true, priceKes: shillingsFromCents(Math.round(parsed.data.priceKes * 100)) } };
         }
         return { status: 400, body: { error: "Choose an action" } };
@@ -127,4 +133,41 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
   revalidatePath(`/${slug}`);
   revalidatePath(`/${CUSTOMS_SLUG}`);
   return Response.json(result.body, { status: result.status });
+}
+
+function sniffImage(buffer: Buffer) {
+  if (buffer.length > 12 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") {
+    return { type: "image/webp", ext: "webp" };
+  }
+  if (buffer.length > 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { type: "image/jpeg", ext: "jpg" };
+  }
+  if (buffer.length > 8 && buffer[0] === 0x89 && buffer.toString("ascii", 1, 4) === "PNG") {
+    return { type: "image/png", ext: "png" };
+  }
+  return null;
+}
+
+async function storeProductPhoto(request: Request) {
+  if (!storageConfigured()) return Response.json({ error: "Image storage is not configured" }, { status: 503 });
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return Response.json({ error: "That photo did not arrive. Try a smaller JPEG." }, { status: 400 });
+  }
+  const file = form.get("file");
+  if (!(file instanceof File) || file.size < 32) return Response.json({ error: "Choose an image" }, { status: 400 });
+  if (file.size > 5_000_000) return Response.json({ error: "Image must be under 5 MB after compression" }, { status: 400 });
+  const buffer = Buffer.from(await file.arrayBuffer());
+  const kind = sniffImage(buffer);
+  if (!kind) return Response.json({ error: "Use a JPEG, PNG, or WebP image" }, { status: 400 });
+  const key = `uploads/${new Date().getUTCFullYear()}/${crypto.randomUUID()}.${kind.ext}`;
+  if (!isSafeObjectKey(key)) return Response.json({ error: "Could not store that image" }, { status: 400 });
+  try {
+    await putObject(key, buffer, kind.type);
+  } catch {
+    return Response.json({ error: "Image storage failed. Try again." }, { status: 500 });
+  }
+  return Response.json({ key });
 }

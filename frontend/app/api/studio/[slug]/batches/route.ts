@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { requireCommerce, shopCapacity } from "@/lib/commerce/access";
-import { activeBatch, addBatchProduct, batchState, createBatch, drainBatch } from "@/lib/commerce/batches";
+import { activeBatch, addBatchProduct, batchState, createBatch, drainBatch, markBatchRunning } from "@/lib/commerce/batches";
 import { GenerationActionError } from "@/lib/ai-studio/run-generation";
 
 export const runtime = "nodejs";
@@ -41,8 +41,16 @@ export async function PUT(request: Request, context: { params: Promise<{ slug: s
   if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
   const body = (await request.json().catch(() => ({}))) as { batchId?: string };
   if (!body.batchId) return Response.json({ error: "Choose a batch" }, { status: 400 });
+  try {
+    await markBatchRunning(access.gate, body.batchId);
+  } catch (error) {
+    if (error instanceof GenerationActionError) return Response.json({ error: error.message }, { status: error.status });
+    console.error(error);
+    return Response.json({ error: "Generation could not start" }, { status: 500 });
+  }
+  const batchId = body.batchId;
   after(async () => {
-    await drainBatch(access.gate, body.batchId!).catch((error) => console.error("batch", error));
+    await drainBatch(access.gate, batchId).catch((error) => console.error("batch", error));
   });
   return Response.json({ ok: true });
 }

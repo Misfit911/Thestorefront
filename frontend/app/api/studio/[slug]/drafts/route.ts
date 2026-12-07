@@ -1,6 +1,6 @@
 import { requireCommerce } from "@/lib/commerce/access";
 import { removeBatchItem } from "@/lib/commerce/batches";
-import { approveDraftField, editDraft, publishDraft, regenerateDraft } from "@/lib/commerce/publish";
+import { approveDraftField, editDraft, publishDraft, regenerateDraft, retryFailedDraft } from "@/lib/commerce/publish";
 import type { CommerceDraft } from "@/lib/commerce/draft";
 import { GenerationActionError } from "@/lib/ai-studio/run-generation";
 
@@ -21,6 +21,7 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     keys?: string[];
     publish?: boolean;
     instagram?: boolean;
+    channel?: "draft" | "website" | "instagram" | "all";
     idempotencyKey?: string;
   } | null;
   try {
@@ -29,6 +30,12 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     }
     if (body?.action === "approve" && body.jobId && body.key) {
       return Response.json({ draft: await approveDraftField(access.gate, body.jobId, body.key) });
+    }
+    if (body?.action === "retry" && body.sessionId) {
+      const key = body.idempotencyKey?.trim() || request.headers.get("idempotency-key")?.trim();
+      if (!key) return Response.json({ error: "This generation needs an idempotency key." }, { status: 400 });
+      const result = await retryFailedDraft(access.gate, body.sessionId, key);
+      return Response.json({ draft: result.draft, result });
     }
     if (body?.action === "regenerate" && body.sessionId) {
       const key = body.idempotencyKey?.trim() || request.headers.get("idempotency-key")?.trim();
@@ -40,7 +47,8 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
       return Response.json({ batch: await removeBatchItem(access.gate, body.batchId, body.sessionId) });
     }
     if (body?.action === "save" && body.jobId) {
-      return Response.json(await publishDraft(access.gate, body.jobId, body.publish === true, body.instagram !== false));
+      const channel = body.channel ?? (body.publish ? (body.instagram === false ? "website" : "all") : "draft");
+      return Response.json(await publishDraft(access.gate, body.jobId, channel));
     }
     return Response.json({ error: "Choose an action" }, { status: 400 });
   } catch (error) {

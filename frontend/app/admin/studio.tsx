@@ -284,7 +284,7 @@ function Notice({ message }: { message: string | null }) {
   return <p className="mt-3 text-sm text-sale">{message}</p>;
 }
 
-function AnnouncementForm({ data }: { data: StorefrontPayload }) {
+export function AnnouncementForm({ data }: { data: StorefrontPayload }) {
   const router = useRouter();
   const [announcement, setAnnouncement] = useState(data.settings.announcement);
   const [message, setMessage] = useState<string | null>(null);
@@ -461,7 +461,7 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
   );
 }
 
-function StoreForm({ data, allowPassword, credentials }: { data: StorefrontPayload; allowPassword: boolean; credentials: boolean }) {
+export function StoreForm({ data, allowPassword, credentials }: { data: StorefrontPayload; allowPassword: boolean; credentials: boolean }) {
   const router = useRouter();
   const [form, setForm] = useState({
     companyName: data.settings.companyName,
@@ -532,11 +532,11 @@ function StoreForm({ data, allowPassword, credentials }: { data: StorefrontPaylo
           <label className="block text-sm">Delivery fee (KES)<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.deliveryFeeKes} onChange={(event) => setForm({ ...form, deliveryFeeKes: event.target.value })} /></label>
           <label className="block text-sm">Free delivery from (KES)<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.freeDeliveryThresholdKes} onChange={(event) => setForm({ ...form, freeDeliveryThresholdKes: event.target.value })} /></label>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.deliveryEnabled} onChange={(event) => setForm({ ...form, deliveryEnabled: event.target.checked })} /> Offer delivery</label>
+          <label className="block text-sm">Till or paybill number<input className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 text-ink" value={form.mpesaShortcode} onChange={(event) => setForm({ ...form, mpesaShortcode: event.target.value })} /></label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.pickupEnabled} onChange={(event) => setForm({ ...form, pickupEnabled: event.target.checked })} /> Offer pick up</label>
           {credentials ? (
             <>
-              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.pickupEnabled} onChange={(event) => setForm({ ...form, pickupEnabled: event.target.checked })} /> Offer pickup</label>
               <label className="block text-sm">Pickup Mtaani account<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mtaaniAccount} onChange={(event) => setForm({ ...form, mtaaniAccount: event.target.value })} placeholder="Leave blank until this shop has an account" /></label>
-              <label className="block text-sm">Till or paybill<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaShortcode} onChange={(event) => setForm({ ...form, mpesaShortcode: event.target.value })} /></label>
               <label className="block text-sm">Passkey<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaPasskey} onChange={(event) => setForm({ ...form, mpesaPasskey: event.target.value })} /></label>
               <label className="block text-sm">Consumer key<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaConsumerKey} onChange={(event) => setForm({ ...form, mpesaConsumerKey: event.target.value })} /></label>
               <label className="block text-sm">Consumer secret<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaConsumerSecret} onChange={(event) => setForm({ ...form, mpesaConsumerSecret: event.target.value })} /></label>
@@ -648,7 +648,7 @@ function HeroCreate({ storeId, department }: { storeId: string; department: stri
   );
 }
 
-function Highlights({ data }: { data: StorefrontPayload }) {
+export function Highlights({ data }: { data: StorefrontPayload }) {
   const router = useRouter();
   const [image, setImage] = useState("");
   const [productQuery, setProductQuery] = useState("");
@@ -786,7 +786,7 @@ function moveIds(ids: string[], index: number, direction: -1 | 1) {
   return swapped;
 }
 
-function Categories({ data }: { data: StorefrontPayload }) {
+export function Categories({ data }: { data: StorefrontPayload }) {
   const router = useRouter();
   const [department, setDepartment] = useState<Department>(data.departments.find((entry) => !entry.shared)?.slug ?? "");
   const [name, setName] = useState("");
@@ -1489,5 +1489,47 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
       </div>
       <Notice message={message} />
     </form>
+  );
+}
+
+export function StorefrontPanels({ data }: { data: StorefrontPayload }) {
+  return (
+    <div className="space-y-4">
+      <Accordion title="Announcement"><AnnouncementForm data={data} /></Accordion>
+      <Accordion title="Highlight strip"><Highlights data={data} /></Accordion>
+      <Accordion title="Main categories"><Categories data={data} /></Accordion>
+    </div>
+  );
+}
+
+export function ShopSettingsPanels({ data }: { data: StorefrontPayload }) {
+  return (
+    <div className="space-y-4">
+      <StoreForm data={data} allowPassword={false} credentials={false} />
+      <Accordion title="Business rules">
+        <FooterEditor data={data} embedded />
+      </Accordion>
+    </div>
+  );
+}
+
+export function AlertsPanel({ data, alerts }: { data: StorefrontPayload; alerts: StockAlert[] }) {
+  return (
+    <section className="rounded-2xl bg-white p-4">
+      <h2 className="text-lg font-medium">Alerts</h2>
+      {alerts.length === 0 ? <p className="mt-2 text-sm text-muted">No new sold-out alerts.</p> : (
+        <ul className="mt-3 space-y-2 text-sm">
+          {alerts.map((alert) => {
+            const product = data.products.find((item) => item.id === alert.productId);
+            return (
+              <li key={alert.id} className="flex items-center gap-2 border-t border-line py-2">
+                <SeenDot id={alert.id} />
+                <span>{[product?.name, alert.colorName, alert.sizeLabel].filter(Boolean).join(" · ")} is sold out</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }

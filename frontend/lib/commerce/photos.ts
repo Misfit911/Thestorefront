@@ -1,4 +1,5 @@
 import { isSafeObjectKey } from "@/lib/images";
+import { MAX_PRODUCT_IMAGES } from "@/lib/stores";
 import { UploadActionError, assertSession } from "@/lib/ai-studio/upload-actions";
 import type { StaffContext, StudioContext } from "@/lib/ai-studio/guard";
 import { deleteObject, getObject, presignPut, storageConfigured } from "@/lib/storage";
@@ -17,13 +18,14 @@ export function keyBelongsToSession(key: string, storeId: string, sessionId: str
   return key.startsWith(prefix) && key.endsWith(".webp") && isSafeObjectKey(key) && !key.includes("..");
 }
 
-export async function signStudioPhoto(gate: Gate, sessionId: string, contentType: string) {
+export async function signStudioPhoto(gate: Gate, sessionId: string, contentType: string, colourName = "Default") {
   if (!storageConfigured()) throw new UploadActionError("Image storage is not configured", 503);
   if (contentType !== "image/webp" && contentType !== "image/jpeg") {
     throw new UploadActionError("Upload a WebP or JPEG photograph", 400);
   }
   const session = await assertSession(gate, sessionId);
-  if (session.images.length >= 5) throw new UploadActionError("A product can have 5 photographs.", 400);
+  const count = session.images.filter((image) => image.colourName.toLowerCase() === colourName.trim().toLowerCase()).length;
+  if (count >= MAX_PRODUCT_IMAGES) throw new UploadActionError(`A colour can have at most ${MAX_PRODUCT_IMAGES} photographs.`, 400);
   const key = incomingKey(session.storeId, session.id);
   const uploadUrl = await presignPut(key, contentType);
   return { uploadUrl, key };

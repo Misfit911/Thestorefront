@@ -73,7 +73,7 @@ async function hmac(secret: string, value: string) {
 
 export async function signStaffState(
   secret: string,
-  payload: { state: string; nonce: string; returnTo: string; studio: "platform" | "store" | "signup"; storeId: string | null },
+  payload: { state: string; nonce: string; returnTo: string; studio: "platform" | "store" | "signup" | "signin"; storeId: string | null; shopName?: string },
 ) {
   const body = base64url(
     encoder.encode(JSON.stringify({ ...payload, exp: Date.now() + 10 * 60 * 1000 })),
@@ -94,10 +94,11 @@ export async function readStaffState(secret: string, token: string | undefined |
       returnTo?: string;
       studio?: string;
       storeId?: string | null;
+      shopName?: string;
       exp?: number;
     };
     if (!json.state || !json.nonce || !json.returnTo || typeof json.exp !== "number" || json.exp <= Date.now()) return null;
-    if (json.studio !== "platform" && json.studio !== "store" && json.studio !== "signup") return null;
+    if (json.studio !== "platform" && json.studio !== "store" && json.studio !== "signup" && json.studio !== "signin") return null;
     if (json.studio === "store" && !json.storeId) return null;
     return {
       state: json.state,
@@ -105,6 +106,7 @@ export async function readStaffState(secret: string, token: string | undefined |
       returnTo: json.returnTo,
       studio: json.studio,
       storeId: json.studio === "store" ? json.storeId ?? null : null,
+      shopName: typeof json.shopName === "string" ? json.shopName : "",
     };
   } catch {
     return null;

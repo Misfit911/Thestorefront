@@ -43,7 +43,7 @@ export async function GET(_request: Request, context: { params: Promise<{ slug: 
   ]);
   const { counts, capacity, activity } = summary;
   return Response.json({
-    shop: { name: access.store.companyName, plan: access.store.plan, slug: access.store.slug },
+    shop: { id: access.store.id, name: access.store.companyName, plan: access.store.plan, slug: access.store.slug, logo: access.store.logo },
     staff: { fullName: access.gate.staff.fullName, role: access.gate.staff.role },
     counts,
     capacity,

@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pencil, Trash2, Warehouse } from "lucide-react";
+import { ProductReview } from "@/components/commerce/product-review";
 import { Toast } from "@/components/commerce/toast";
 import { useActionLocks } from "@/lib/commerce/lock";
 
@@ -23,7 +24,7 @@ function forget(slug: string) {
 }
 
 function media(image: string) {
-  return image ? `/api/media/${image.split("/").map(encodeURIComponent).join("/")}` : "";
+  return image ? `/api/media/${image.split("/").map(encodeURIComponent).join("/")}?w=400` : "";
 }
 
 function Pager({ page, pageSize, total, onPage }: { page: number; pageSize: number; total: number; onPage: (page: number) => void }) {
@@ -89,24 +90,35 @@ export function OverviewView({ slug }: { slug: string }) {
   );
 }
 
-export function ProductsView({ slug }: { slug: string }) {
-  type Row = { id: string; name: string; subtitle: string; priceCents: number; active: boolean; stock: number; image: string; sku: string };
-  const [rows, setRows] = useState<Row[]>([]);
-  const [total, setTotal] = useState(0);
+type ProductListRow = { id: string; name: string; subtitle: string; priceCents: number; active: boolean; stock: number; image: string; sku: string };
+
+export function ProductsView({ slug, initial }: { slug: string; initial?: { products: ProductListRow[]; total: number } }) {
+  type Row = ProductListRow;
+  const [rows, setRows] = useState<Row[]>(initial?.products ?? []);
+  const [total, setTotal] = useState(initial?.total ?? 0);
+  const [loading, setLoading] = useState(false);
+  const primed = useRef(Boolean(initial));
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("all");
   const [page, setPage] = useState(1);
+  const [reviewId, setReviewId] = useState<string | null>(null);
   const [note, setNote] = useState<{ kind: "success" | "error"; message: string } | null>(null);
   const [edit, setEdit] = useState<{ id: string; name: string; subtitle: string; priceKes: string; payload: Record<string, unknown> } | null>(null);
   const locks = useActionLocks();
   const pageSize = 20;
   async function reload(nextPage = page) {
-    const params = new URLSearchParams({ q: query, status, page: String(nextPage), pageSize: String(pageSize), sort: "updated" });
+    const params = new URLSearchParams({ q: query, status: "active", page: String(nextPage), pageSize: String(pageSize), sort: "updated" });
     const json = await load<{ products: Row[]; total: number }>(`/api/studio/${slug}/products?${params}`);
     setRows(json.products);
     setTotal(json.total);
   }
-  useEffect(() => { void reload(1).catch(() => undefined); }, [slug, query, status]);
+  useEffect(() => {
+    if (primed.current) {
+      primed.current = false;
+      return;
+    }
+    setLoading(true);
+    void reload(1).finally(() => setLoading(false));
+  }, [slug, query]);
   async function mutate(action: string, body: Record<string, unknown>, lockName: string) {
     await locks.run(lockName, async () => {
       const key = locks.operationKey(lockName);
@@ -164,13 +176,9 @@ export function ProductsView({ slug }: { slug: string }) {
       {note ? <Toast kind={note.kind} message={note.message} onClose={() => setNote(null)} /> : null}
       <div className="flex flex-wrap gap-2">
         <input className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-transparent px-3" placeholder="Search name, SKU, or barcode" value={query} onChange={(event) => { setPage(1); setQuery(event.target.value); }} />
-        <select className="h-11 rounded-lg border border-line bg-transparent px-3" value={status} onChange={(event) => { setPage(1); setStatus(event.target.value); }}>
-          <option value="all">All</option>
-          <option value="active">Visible</option>
-          <option value="draft">Hidden</option>
-        </select>
       </div>
-      {rows.length === 0 ? <p className="text-sm text-muted">No products match.</p> : null}
+      {loading && rows.length === 0 ? <div className="h-24 animate-pulse rounded-xl bg-canvas" /> : null}
+      {!loading && rows.length === 0 ? <p className="text-sm text-muted">No products match.</p> : null}
       <ul className="space-y-2">
         {rows.map((row) => (
           <li key={row.id} className="rounded-xl border border-line p-3">
@@ -179,7 +187,7 @@ export function ProductsView({ slug }: { slug: string }) {
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{row.name}</p>
                 <p className="truncate text-xs text-muted">{row.subtitle}</p>
-                <p className="text-xs">KES {(row.priceCents / 100).toLocaleString("en-KE")} · {row.stock} in stock · {row.active ? "Visible" : "Hidden"}</p>
+                <p className="text-xs">KES {(row.priceCents / 100).toLocaleString("en-KE")} · {row.stock} in stock</p>
               </div>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -187,14 +195,16 @@ export function ProductsView({ slug }: { slug: string }) {
                 <input type="checkbox" checked={row.active} onChange={(event) => void mutate("visibility", { id: row.id, active: event.target.checked }, `visible:${row.id}`)} />
                 Visible in the storefront
               </label>
+              <button type="button" className="h-11 shrink-0 rounded-full border border-line px-3 text-sm" aria-expanded={reviewId === row.id} onClick={() => setReviewId((current) => (current === row.id ? null : row.id))}>{reviewId === row.id ? "Hide" : "Review"}</button>
               <button type="button" className="grid h-11 w-11 place-items-center rounded-full border border-line" title="Edit" aria-label={`Edit ${row.name}`} aria-expanded={edit?.id === row.id} onClick={() => { if (edit?.id === row.id) setEdit(null); else void openEdit(row.id); }}><Pencil className="h-4 w-4" /></button>
               <button type="button" className="grid h-11 w-11 place-items-center rounded-full border border-line text-sale" title="Delete" aria-label={`Delete ${row.name}`} onClick={() => { if (window.confirm(`Delete ${row.name}?`)) void mutate("delete", { id: row.id }, `delete:${row.id}`); }}><Trash2 className="h-4 w-4" /></button>
             </div>
+            {reviewId === row.id ? <ProductReview slug={slug} id={row.id} /> : null}
             {edit?.id === row.id ? (
               <form className="mt-3 grid gap-2" onSubmit={(event) => { event.preventDefault(); if (!edit) return; void mutate("update", { product: { ...edit.payload, name: edit.name, subtitle: edit.subtitle, priceKes: Number(edit.priceKes) } }, `edit:${row.id}`); }}>
-                <input className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Name" value={edit.name} onChange={(event) => setEdit({ ...edit, name: event.target.value })} />
-                <input className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Subtitle" value={edit.subtitle} onChange={(event) => setEdit({ ...edit, subtitle: event.target.value })} />
-                <input className="h-11 w-32 rounded-lg border border-line bg-transparent px-3" aria-label="Price" inputMode="decimal" value={edit.priceKes} onChange={(event) => setEdit({ ...edit, priceKes: event.target.value })} />
+                <input aria-invalid={note?.kind === "error"} className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Name" value={edit.name} onChange={(event) => setEdit({ ...edit, name: event.target.value })} />
+                <input aria-invalid={note?.kind === "error"} className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Subtitle" value={edit.subtitle} onChange={(event) => setEdit({ ...edit, subtitle: event.target.value })} />
+                <input aria-invalid={note?.kind === "error"} className="h-11 w-32 rounded-lg border border-line bg-transparent px-3" aria-label="Price" inputMode="decimal" value={edit.priceKes} onChange={(event) => setEdit({ ...edit, priceKes: event.target.value })} />
                 <button type="submit" className="h-11 w-fit rounded-full bg-ink px-4 text-[#07111f]">Save product</button>
               </form>
             ) : null}
@@ -217,6 +227,7 @@ export function InventoryView({ slug }: { slug: string }) {
   const [sort, setSort] = useState("name");
   const [page, setPage] = useState(1);
   const [stockFor, setStockFor] = useState<string | null>(null);
+  const [reviewId, setReviewId] = useState<string | null>(null);
   async function reload(nextPage = page) {
     const params = new URLSearchParams({ q: query, status, category, sort, page: String(nextPage), pageSize: "20" });
     setData(await load(`/api/studio/${slug}/inventory?${params}`));
@@ -287,14 +298,18 @@ export function InventoryView({ slug }: { slug: string }) {
       {data.rows.length === 0 ? <p className="text-sm text-muted">No inventory matches.</p> : null}
       <ul className="space-y-2">
         {data.rows.map((row) => (
-          <li key={row.id} className="flex gap-3 rounded-xl border border-line p-3 text-sm">
+          <li key={row.id} className="rounded-xl border border-line p-3 text-sm">
+            <div className="flex gap-3">
             {row.image ? <img alt="" src={media(row.image)} className="h-14 w-14 shrink-0 rounded-lg object-cover" /> : <span className="grid h-14 w-14 shrink-0 place-items-center rounded-lg bg-canvas text-[10px] text-muted">No image</span>}
-            <div>
+            <div className="min-w-0 flex-1">
               <p className="font-medium">{row.name}</p>
               <p className="text-xs text-muted">{row.colorName || "One colour"} · {row.sizeLabel || "One size"}</p>
               <p className="mt-1">Current {row.current} · Available {row.available} · Reserved {row.reserved}</p>
               {row.low ? <p className="text-xs text-sale">Low stock</p> : null}
-              <button type="button" className="mt-2 grid h-11 w-11 place-items-center rounded-full border border-line" title="Stock" aria-label={`Stock for ${row.name}`} aria-expanded={stockFor === row.id} onClick={() => setStockFor((current) => (current === row.id ? null : row.id))}><Warehouse className="h-4 w-4" /></button>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button type="button" className="h-11 rounded-full border border-line px-3 text-sm" aria-expanded={reviewId === row.id} onClick={() => setReviewId((current) => (current === row.id ? null : row.id))}>{reviewId === row.id ? "Hide" : "Review"}</button>
+                <button type="button" className="grid h-11 w-11 place-items-center rounded-full border border-line" title="Stock" aria-label={`Stock for ${row.name}`} aria-expanded={stockFor === row.id} onClick={() => setStockFor((current) => (current === row.id ? null : row.id))}><Warehouse className="h-4 w-4" /></button>
+              </div>
               {stockFor === row.id ? (
                 <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); void updateStock(row, Number(data.get("quantity"))); }}>
                   <input name="quantity" defaultValue={row.available} inputMode="numeric" className="h-11 w-20 rounded-lg border border-line bg-transparent px-2" aria-label="Quantity" />
@@ -302,6 +317,8 @@ export function InventoryView({ slug }: { slug: string }) {
                 </form>
               ) : null}
             </div>
+            </div>
+            {reviewId === row.id ? <ProductReview slug={slug} id={row.productId} /> : null}
           </li>
         ))}
       </ul>
@@ -432,92 +449,19 @@ export function ActivityView({ slug }: { slug: string }) {
 }
 
 export function SettingsView({ slug }: { slug: string }) {
-  type Provider = { id: string; name: string; instructions: string };
-  type Location = { id: string; name: string; address: string; instructions: string; isDefault?: boolean };
-  type Settings = {
-    deliveryFeeKes: number;
-    freeDeliveryThresholdKes: number;
-    deliveryEnabled: boolean;
-    pickupEnabled: boolean;
-    mpesaShortcode: string;
-    deliveryProviders: Provider[];
-    pickupLocations: Location[];
-    companyName: string;
-  };
   const [data, setData] = useState<{ shop: { name: string; plan: string }; staff: { fullName: string; role: string }; capacity: { message: string } } | null>(null);
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [note, setNote] = useState<{ kind: "success" | "error"; message: string } | null>(null);
-  const locks = useActionLocks();
   useEffect(() => {
     void load<NonNullable<typeof data>>(`/api/studio/${slug}`).then(setData).catch(() => undefined);
-    void load<{ settings: Settings }>(`/api/studio/${slug}/settings`).then((json) => setSettings(json.settings)).catch(() => undefined);
   }, [slug]);
-  if (!data || !settings) return <p className="text-sm text-muted">Loading…</p>;
-  const extras = settings.pickupLocations.filter((location) => !location.isDefault);
-  async function save() {
-    await locks.run("settings", async () => {
-      const key = locks.operationKey("settings");
-      const response = await fetch(`/api/studio/${slug}/settings`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "idempotency-key": key },
-        body: JSON.stringify({ ...settings, pickupLocations: extras, idempotencyKey: key }),
-      });
-      const json = (await response.json()) as { error?: string };
-      if (!response.ok) setNote({ kind: "error", message: json.error || "Settings could not be saved" });
-      else {
-        locks.clearKey("settings");
-        setNote({ kind: "success", message: "Settings saved." });
-      }
-    });
-  }
+  if (!data) return <p className="text-sm text-muted">Loading…</p>;
   return (
-    <div className="space-y-4 text-sm">
+    <div className="space-y-1 text-sm">
       <h1 className="text-lg font-semibold">Settings</h1>
       <p>{data.shop.name}</p>
       <p className="text-muted">Plan {data.shop.plan} · {data.capacity.message}</p>
       <p>Category: Fashion and clothing</p>
       <p>Currency: KES</p>
       <p>Signed in as {data.staff.fullName} · {data.staff.role.replaceAll("_", " ")}</p>
-      {note ? <Toast kind={note.kind} message={note.message} onClose={() => setNote(null)} /> : null}
-      <section className="space-y-3 rounded-2xl border border-line p-4">
-        <h2 className="font-semibold">Payment and fulfilment</h2>
-        <label className="block">Delivery fee (KES)<input className="mt-1 h-11 w-full rounded-lg border border-line bg-transparent px-3" value={settings.deliveryFeeKes} onChange={(event) => setSettings({ ...settings, deliveryFeeKes: Number(event.target.value) || 0 })} /></label>
-        <label className="block">Free delivery from (KES)<input className="mt-1 h-11 w-full rounded-lg border border-line bg-transparent px-3" value={settings.freeDeliveryThresholdKes} onChange={(event) => setSettings({ ...settings, freeDeliveryThresholdKes: Number(event.target.value) || 0 })} /></label>
-        <label className="block">Till number / Paybill number<input className="mt-1 h-11 w-full rounded-lg border border-line bg-transparent px-3" value={settings.mpesaShortcode} onChange={(event) => setSettings({ ...settings, mpesaShortcode: event.target.value })} /></label>
-        <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={settings.deliveryEnabled} onChange={(event) => setSettings({ ...settings, deliveryEnabled: event.target.checked })} /> Offer delivery</label>
-        {settings.deliveryEnabled ? (
-          <div className="space-y-2">
-            <h3 className="font-medium">Delivery providers</h3>
-            {settings.deliveryProviders.map((provider, index) => (
-              <div key={provider.id} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-                <input className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Provider name" value={provider.name} onChange={(event) => setSettings({ ...settings, deliveryProviders: settings.deliveryProviders.map((entry, entryIndex) => entryIndex === index ? { ...entry, name: event.target.value } : entry) })} />
-                <input className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Delivery instructions" placeholder="Instructions (optional)" value={provider.instructions} onChange={(event) => setSettings({ ...settings, deliveryProviders: settings.deliveryProviders.map((entry, entryIndex) => entryIndex === index ? { ...entry, instructions: event.target.value } : entry) })} />
-                <button type="button" className="h-11 text-sale" onClick={() => setSettings({ ...settings, deliveryProviders: settings.deliveryProviders.filter((_, entryIndex) => entryIndex !== index) })}>Remove</button>
-              </div>
-            ))}
-            <button type="button" className="h-11 rounded-full border border-line px-3" onClick={() => setSettings({ ...settings, deliveryProviders: [...settings.deliveryProviders, { id: crypto.randomUUID(), name: "", instructions: "" }] })}>Add delivery provider</button>
-          </div>
-        ) : null}
-        <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={settings.pickupEnabled} onChange={(event) => setSettings({ ...settings, pickupEnabled: event.target.checked })} /> Offer pick up</label>
-        {settings.pickupEnabled ? (
-          <div className="space-y-2">
-            <h3 className="font-medium">Pickup locations</h3>
-            {settings.pickupLocations.filter((location) => location.isDefault).map((location) => (
-              <p key={location.id} className="rounded-lg border border-line p-3">{location.name} · {location.address}. This is the store location and stays while that address is configured.</p>
-            ))}
-            {extras.map((location, index) => (
-              <div key={location.id} className="grid gap-2">
-                <input className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Location name" value={location.name} onChange={(event) => setSettings({ ...settings, pickupLocations: settings.pickupLocations.map((entry) => entry.id === location.id ? { ...entry, name: event.target.value } : entry) })} />
-                <input className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Address" value={location.address} onChange={(event) => setSettings({ ...settings, pickupLocations: settings.pickupLocations.map((entry) => entry.id === location.id ? { ...entry, address: event.target.value } : entry) })} />
-                <input className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Collection instructions" placeholder="Collection instructions (optional)" value={location.instructions} onChange={(event) => setSettings({ ...settings, pickupLocations: settings.pickupLocations.map((entry) => entry.id === location.id ? { ...entry, instructions: event.target.value } : entry) })} />
-                <button type="button" className="h-11 text-left text-sale" onClick={() => setSettings({ ...settings, pickupLocations: settings.pickupLocations.filter((entry) => entry.id !== location.id) })}>Remove {index + 1}</button>
-              </div>
-            ))}
-            <button type="button" className="h-11 rounded-full border border-line px-3" onClick={() => setSettings({ ...settings, pickupLocations: [...settings.pickupLocations, { id: crypto.randomUUID(), name: "", address: "", instructions: "" }] })}>Add pickup location</button>
-          </div>
-        ) : null}
-        <button type="button" className="h-11 rounded-full bg-ink px-4 text-[#07111f]" disabled={locks.busy("settings")} onClick={() => void save()}>{locks.busy("settings") ? "Saving…" : "Save settings"}</button>
-      </section>
     </div>
   );
 }

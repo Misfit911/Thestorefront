@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { AnimatePresence } from "framer-motion";
-import { filterOptions, PRICE_LABELS } from "@/lib/catalog";
+import { categoriesForDepartment, filterOptions, PRICE_LABELS } from "@/lib/catalog";
 import { deliveryFeeFor, formatKes } from "@/lib/money";
 import { orderStatusLabel } from "@/lib/order-status";
 import { bagDeliveryNote } from "@/lib/policy";
@@ -118,18 +118,6 @@ function OverlayBody({ overlay }: { overlay: Overlay }) {
   }
 }
 
-function categoriesFor(data: ReturnType<typeof useStore>["data"], department: string) {
-  return data.categories
-    .filter(
-      (category) =>
-        category.department === department &&
-        data.products.some((product) =>
-          product.departments.some((entry) => entry.department === department && entry.category === category.name),
-        ),
-    )
-    .sort((left, right) => left.sort - right.sort);
-}
-
 function MenuSheet() {
   const { data, chooseDepartment, chooseCategory, push, back, toggleBag, navDepartments } = useStore();
   const [openDepartment, setOpenDepartment] = useState<string | null>(null);
@@ -144,7 +132,7 @@ function MenuSheet() {
       {drawerDepartments.length > 0 ? (
         <nav className="mt-8 space-y-5">
           {drawerDepartments.map((department) => {
-            const categories = categoriesFor(data, department);
+            const categories = categoriesForDepartment(data, department);
             const open = openDepartment === department;
             return (
               <div key={department}>
@@ -611,6 +599,15 @@ function SuccessSheet({ receipt }: { receipt: OrderReceipt }) {
   );
 }
 
+type InstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+};
+
+function installEvent() {
+  return (window as Window & { deferredInstall?: InstallPromptEvent }).deferredInstall ?? null;
+}
+
 function InstallPrompt({ receipt }: { receipt: OrderReceipt }) {
   const [installed, setInstalled] = useState(false);
   const [tip, setTip] = useState(false);
@@ -621,9 +618,10 @@ function InstallPrompt({ receipt }: { receipt: OrderReceipt }) {
     setInstalled(standalone);
     function onPrompt(event: Event) {
       event.preventDefault();
-      (window as Window & { deferredInstall?: { prompt: () => Promise<void> } }).deferredInstall = event as Event & { prompt: () => Promise<void> };
+      (window as Window & { deferredInstall?: InstallPromptEvent }).deferredInstall = event as InstallPromptEvent;
     }
     window.addEventListener("beforeinstallprompt", onPrompt);
+    if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);
   }, []);
   if (installed) return null;
@@ -631,7 +629,17 @@ function InstallPrompt({ receipt }: { receipt: OrderReceipt }) {
     if (pending) return;
     setPending(true);
     setNote(null);
+    const prompt = installEvent();
+    if (!prompt) {
+      setNote("Open the browser menu and choose Install app or Create shortcut.");
+      setPending(false);
+      return;
+    }
     try {
+      (window as Window & { deferredInstall?: InstallPromptEvent }).deferredInstall = undefined;
+      await prompt.prompt();
+      const choice = await prompt.userChoice;
+      if (choice.outcome !== "accepted") return;
       const registration = await navigator.serviceWorker.register("/sw.js");
       const permission = await Notification.requestPermission();
       if (permission === "granted" && process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY) {
@@ -645,9 +653,7 @@ function InstallPrompt({ receipt }: { receipt: OrderReceipt }) {
           body: JSON.stringify({ orderNumber: receipt.orderNumber, email: receipt.email, subscription }),
         });
       }
-      const prompt = (window as Window & { deferredInstall?: { prompt: () => Promise<void> } }).deferredInstall;
-      if (prompt) await prompt.prompt();
-      setNote(permission === "denied" ? "Updates are not sent if permission is denied." : "Add the shop to your home screen to finish installing.");
+      setNote(permission === "denied" ? "Updates are not sent if permission is denied." : "The shop was added to your home screen.");
     } catch {
       setNote("The app could not be installed from this browser.");
     } finally {

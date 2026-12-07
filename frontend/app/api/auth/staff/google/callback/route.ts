@@ -77,11 +77,14 @@ export async function GET(request: Request) {
     const linked = await linkGoogleAccount(identity);
     let user = linked.user;
     if (!user && linked.decision === "unknown") {
+      if (saved.studio === "signin") return back(returnTo, "unknown", origin);
+      const shopName = saved.shopName?.trim() ?? "";
+      if (saved.studio === "signup" && shopName.length < 2) return back("/studio", "shop", origin);
       const created = await createTrialShop({
         fullName: googleName(tokens.id_token) || identity.email,
         email: identity.email,
         password: null,
-        shopName: googleName(tokens.id_token) || "Shop",
+        shopName: shopName || googleName(tokens.id_token) || "Shop",
         googleSub: identity.sub,
       });
       if ("error" in created) return back(returnTo, "google", origin);
@@ -97,7 +100,7 @@ export async function GET(request: Request) {
     }
     if (!user) return back(returnTo, linked.decision === "unknown" ? "unknown" : "denied", origin);
     if (saved.studio !== "signup" && !staffFitsStudio(user, studio)) return back(returnTo, "denied", origin);
-    const destination = saved.studio === "signup" && user.storeId ? await shopStudio(user.storeId) : returnTo;
+    const destination = (saved.studio === "signup" || saved.studio === "signin") && user.storeId ? await shopStudio(user.storeId) : returnTo;
     const session = await openStaffSession({
       userId: user.id,
       userAgent: request.headers.get("user-agent") ?? "",

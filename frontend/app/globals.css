@@ -20,6 +20,12 @@ body {
   font-family: var(--font-sans);
 }
 
+html:has(.commerce-studio:not(.studio-auth)),
+html:has(.commerce-studio:not(.studio-auth)) body {
+  height: 100%;
+  overflow: hidden;
+}
+
 html.dark {
   color-scheme: dark;
   --color-ink: #e8eefc;
@@ -55,7 +61,48 @@ html.dark .bg-canvas {
   --color-signup: #ffffff;
   background: #07111f;
   color: var(--color-ink);
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.commerce-studio:not(.studio-auth) {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 100lvh;
+}
+
+.commerce-studio label:has(> input[type="file"]) {
+  position: relative;
+}
+
+.commerce-studio label > input[type="file"] {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip: auto;
+  clip-path: none;
+  white-space: normal;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.commerce-studio [aria-invalid="true"] {
+  border-color: var(--color-sale);
+  box-shadow: 0 0 0 1px var(--color-sale);
+}
+
+.commerce-studio.studio-auth {
+  height: auto;
   min-height: 100dvh;
+  overflow-y: auto;
 }
 
 .commerce-studio.light {
@@ -75,6 +122,28 @@ html.dark .bg-canvas {
 .commerce-studio:not(.light) .bg-canvas {
   background-color: #10182e;
   color: #e8eefc;
+}
+
+.commerce-studio:not(.light) input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]),
+.commerce-studio:not(.light) textarea {
+  background-color: #10182e;
+  color: #e8eefc;
+}
+
+.commerce-studio.light .bg-white,
+.commerce-studio.light .bg-canvas {
+  background-color: #ffffff;
+  color: #111111;
+}
+
+.commerce-studio.light .bg-canvas {
+  background-color: #f6f6f6;
+}
+
+.commerce-studio.light input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]),
+.commerce-studio.light textarea {
+  background-color: #ffffff;
+  color: #111111;
 }
 
 .commerce-studio select,
@@ -123,5 +192,10 @@ summary::-webkit-details-marker {
   .scrollbar-none-sm::-webkit-scrollbar {
     display: none;
   }
+}
+
+[aria-invalid="true"] {
+  border-color: var(--color-sale);
+  box-shadow: 0 0 0 1px var(--color-sale);
 }
 

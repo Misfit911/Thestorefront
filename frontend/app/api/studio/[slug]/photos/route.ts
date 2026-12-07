@@ -1,7 +1,8 @@
 import { requireCommerce } from "@/lib/commerce/access";
 import { finishSignedPhoto, signStudioPhoto } from "@/lib/commerce/photos";
 import { acceptUpload, canReadSession, uploadFailure, UploadActionError } from "@/lib/ai-studio/upload-actions";
-import { readUploadSession, removeUploadImage, setUploadBaseline } from "@/lib/db/ai-uploads";
+import { ensureSessionColour, readUploadSession, removeUploadImage, setUploadBaseline } from "@/lib/db/ai-uploads";
+import { MAX_PRODUCT_IMAGES } from "@/lib/stores";
 
 export const runtime = "nodejs";
 
@@ -18,7 +19,9 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
       const colourName = String(form.get("colourName") ?? "Default");
       if (!(file instanceof File) || !sessionId) return Response.json({ error: "Choose a photograph" }, { status: 400 });
       const current = await readUploadSession(sessionId);
-      if (current && current.images.length >= 5) return Response.json({ error: "A product can have 5 photographs." }, { status: 400 });
+      const used = current?.images.filter((image) => image.colourName.toLowerCase() === colourName.trim().toLowerCase()).length ?? 0;
+      if (used >= MAX_PRODUCT_IMAGES) return Response.json({ error: `A colour can have at most ${MAX_PRODUCT_IMAGES} photographs.` }, { status: 400 });
+      if (current) await ensureSessionColour(sessionId, colourName);
       const session = await acceptUpload(access.gate, sessionId, colourName, file);
       return Response.json({ session });
     }
@@ -32,10 +35,11 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
       return Response.json({ session });
     }
     if (body.key) {
+      await ensureSessionColour(body.sessionId, body.colourName || "Default");
       const session = await finishSignedPhoto(access.gate, body.sessionId, body.key, body.colourName || "Default");
       return Response.json({ session });
     }
-    const signed = await signStudioPhoto(access.gate, body.sessionId, body.contentType || "image/webp");
+    const signed = await signStudioPhoto(access.gate, body.sessionId, body.contentType || "image/webp", body.colourName || "Default");
     return Response.json(signed);
   } catch (error) {
     if (error instanceof UploadActionError) return uploadFailure(error);

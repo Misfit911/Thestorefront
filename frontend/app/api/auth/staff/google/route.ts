@@ -7,9 +7,13 @@ export const runtime = "nodejs";
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const signup = url.searchParams.get("intent") === "signup";
+  const intent = url.searchParams.get("intent");
+  const signup = intent === "signup";
+  const signin = intent === "signin";
+  const shopName = url.searchParams.get("shopName")?.trim() ?? "";
   const studio = await readStudioContext();
-  if (!studio && !signup) return NextResponse.redirect(new URL("/admin/login", authOrigin(request)));
+  if (signup && shopName.length < 2) return NextResponse.redirect(new URL("/studio?staffError=shop", authOrigin(request)));
+  if (!studio && !signup && !signin) return NextResponse.redirect(new URL("/admin/login", authOrigin(request)));
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const secret = process.env.SESSION_SECRET;
   if (!clientId || !process.env.GOOGLE_CLIENT_SECRET || !secret) {
@@ -17,14 +21,15 @@ export async function GET(request: Request) {
   }
   const state = randomToken();
   const nonce = randomToken();
-  const returnTo = safeReturnPath(url.searchParams.get("return") ?? (signup ? "/studio" : null));
+  const returnTo = safeReturnPath(url.searchParams.get("return") ?? (signup || signin ? "/studio" : null));
   const response = NextResponse.redirect(googleUrl(clientId, state, nonce, authOrigin(request)));
   response.cookies.set(GOOGLE_STATE_COOKIE, await signStaffState(secret, {
     state,
     nonce,
     returnTo,
-    studio: signup || !studio ? "signup" : studio.kind,
+    studio: signup ? "signup" : signin ? "signin" : studio?.kind ?? "platform",
     storeId: studio?.kind === "store" ? studio.storeId : null,
+    shopName: signup ? shopName : "",
   }), {
     httpOnly: true,
     sameSite: "lax",

@@ -13,7 +13,7 @@ export async function inventorySnapshot(storeId: string) {
 }
 
 async function readInventory(storeId: string) {
-  const productRows = await db.select({ id: products.id, name: products.name, active: products.active, sku: products.sku, barcode: products.barcode, updatedAt: products.updatedAt }).from(products).where(eq(products.storeId, storeId));
+  const productRows = (await db.select({ id: products.id, name: products.name, active: products.active, sku: products.sku, barcode: products.barcode, updatedAt: products.updatedAt }).from(products).where(eq(products.storeId, storeId))).filter((product) => product.active);
   const ids = productRows.map((product) => product.id);
   const [stockRows, heldOrders, images, departments] = ids.length === 0
     ? [[], [], [], []] as const
@@ -72,7 +72,7 @@ async function readInventory(storeId: string) {
   const value = rows.reduce((sum, row) => sum + row.available, 0);
   return {
     rows,
-    proposals: proposals.map((proposal) => ({
+    proposals: proposals.filter((proposal) => names.has(proposal.productId)).map((proposal) => ({
       id: proposal.id,
       productId: proposal.productId,
       name: names.get(proposal.productId)?.name ?? "Product",

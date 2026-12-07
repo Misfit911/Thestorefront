@@ -10,16 +10,8 @@ function vapidReady() {
   return Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY && process.env.VAPID_SUBJECT);
 }
 
-export async function sendPush(storeId: string, message: PushMessage) {
-  if (!vapidReady()) {
-    console.error("Push skipped: VAPID keys are not set");
-    return;
-  }
-  const subs = await db
-    .select()
-    .from(pushSubscriptions)
-    .where(and(or(eq(pushSubscriptions.storeId, storeId), isNull(pushSubscriptions.storeId)), isNull(pushSubscriptions.orderId)));
-  if (subs.length === 0) return;
+async function deliver(subs: { id: string; endpoint: string; p256dh: string; auth: string }[], message: PushMessage) {
+  if (!vapidReady() || subs.length === 0) return;
   const webpush = await import("web-push");
   webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? "mailto:studio@customskenya.com", process.env.VAPID_PUBLIC_KEY ?? "", process.env.VAPID_PRIVATE_KEY ?? "");
   await Promise.all(
@@ -39,6 +31,28 @@ export async function sendPush(storeId: string, message: PushMessage) {
       }
     }),
   );
+}
+
+export async function sendPush(storeId: string, message: PushMessage) {
+  if (!vapidReady()) {
+    console.error("Push skipped: VAPID keys are not set");
+    return;
+  }
+  const subs = await db
+    .select()
+    .from(pushSubscriptions)
+    .where(and(or(eq(pushSubscriptions.storeId, storeId), isNull(pushSubscriptions.storeId)), isNull(pushSubscriptions.orderId)));
+  await deliver(subs, message);
+}
+
+export async function sendPushToUser(storeId: string, userId: string, message: PushMessage) {
+  if (!vapidReady()) return { sent: 0 };
+  const subs = await db
+    .select()
+    .from(pushSubscriptions)
+    .where(and(eq(pushSubscriptions.storeId, storeId), eq(pushSubscriptions.userId, userId), isNull(pushSubscriptions.orderId)));
+  await deliver(subs, message);
+  return { sent: subs.length };
 }
 
 export async function sendOrderPush(orderId: string, message: PushMessage) {

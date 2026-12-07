@@ -18,7 +18,7 @@ export async function POST(request: Request) {
   if (!user?.passwordHash || user.disabledAt || !(await verifyPassword(parsed.data.password, user.passwordHash))) {
     return Response.json({ error: "Incorrect email or password" }, { status: 401 });
   }
-  if (!user.emailVerifiedAt) return Response.json({ error: "Set a password from the email link before signing in" }, { status: 403 });
+  if (!user.emailVerifiedAt) return Response.json({ pending: true, email: user.email, error: "Enter the verification code from your email." }, { status: 403 });
   const session = await openStaffSession({
     userId: user.id,
     userAgent: request.headers.get("user-agent") ?? "",

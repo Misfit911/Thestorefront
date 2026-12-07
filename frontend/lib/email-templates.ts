@@ -32,7 +32,7 @@ function wrapEmail(title: string, inner: string, footer?: string) {
           <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="width:560px;max-width:100%;background:#ffffff;">
             <tr>
               <td style="padding:28px 32px 20px;border-bottom:1px solid #e5e5e5;">
-                <img src="${siteUrl()}/customs_kenya_logo.png" alt="Customs_Kenya" width="50" height="50" style="display:block;border:0;outline:none;height:50px;width:50px;" />
+                <p style="margin:0;font-size:16px;font-weight:600;letter-spacing:0.04em;">Customs Kenya</p>
               </td>
             </tr>
             <tr>

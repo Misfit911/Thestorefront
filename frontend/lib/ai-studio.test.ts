@@ -4,7 +4,7 @@ import { decryptSecret, encryptSecret, randomToken, sha256Hex } from "./ai-studi
 import { classifyProviderStatus, fallbackAllowed, localFailureFallsBack } from "./ai-studio/fallback";
 import { catalogueProductInput, checkedDepartments } from "./ai-studio/catalogue-product";
 import { buildGenerationRequest, buildCommerceGenerationRequest, buildLocalModelPrompt, colourHexFromGeneration, keepKnownDepartments, normalizeHex, parseProductGeneration, productCopyFromLocalText, GenerationParseError } from "./ai-studio/generation";
-import { draftFromModel, emptySeller, productSlotMessage } from "./commerce/draft";
+import { draftFromModel, emptySeller, productSlotMessage, stockIsSellable } from "./commerce/draft";
 import { acceptGoogleIdentity, googleLinkDecision } from "./ai-studio/google-claims";
 import { canManageAiSettings, canSaveGeneratedProduct, staffScopeAllowed } from "./ai-studio/roles";
 import sharp from "sharp";
@@ -48,10 +48,38 @@ test("commerce drafts keep provided values and mark estimates for review", () =>
     { name: "Coat", subtitle: "Wool Coat", description: "A long coat.", category: "Coats", gender: "women", kids: false, departments: ["Outerwear"], tags: ["coat"], colours: [{ name: "Black", hex: "#111111" }], sizes: ["M"], priceKes: 8000, stock: [{ colorName: "Black", sizeLabel: "M", quantity: 2 }] },
     emptySeller(),
   );
-  assert.equal(estimated.fields.priceKes, "verify");
-  assert.equal(estimated.fields.sizes, "verify");
-  assert.equal(estimated.fields.stock, "verify");
+  assert.equal(estimated.priceKes, null);
+  assert.deepEqual(estimated.sizes, []);
+  assert.deepEqual(estimated.stock, []);
+  assert.equal(estimated.fields.priceKes, "missing");
+  assert.equal(estimated.fields.sizes, "missing");
+  assert.equal(estimated.fields.stock, "missing");
   assert.equal(estimated.fields.name, "generated");
+  assert.deepEqual(estimated.departments, [{ department: "Outerwear", category: "Coats" }]);
+  const several = draftFromModel(
+    {
+      name: "Runner",
+      subtitle: "Road shoe",
+      description: "A road shoe.",
+      departments: [
+        { department: "Men", category: "Shoes" },
+        { department: "Sport", category: "Running" },
+      ],
+    },
+    emptySeller(),
+  );
+  assert.deepEqual(several.departments, [
+    { department: "Men", category: "Shoes" },
+    { department: "Sport", category: "Running" },
+  ]);
+  const listed = draftFromModel(
+    { name: "Runner", subtitle: "Road shoe", description: "A road shoe.", categories: ["Shoes", "Running"], departments: ["Men", "Sport"] },
+    emptySeller(),
+  );
+  assert.deepEqual(listed.departments, [
+    { department: "Men", category: "Shoes" },
+    { department: "Sport", category: "Running" },
+  ]);
   const missing = draftFromModel({}, emptySeller());
   assert.equal(missing.fields.name, "missing");
   const partial = draftFromModel(
@@ -60,13 +88,21 @@ test("commerce drafts keep provided values and mark estimates for review", () =>
   );
   assert.equal(partial.name, "Denim Jacket");
   assert.equal(partial.description, "Washed denim.");
+  assert.equal(stockIsSellable({ colours: [{ name: "Blue", hex: "#111111" }], sizes: ["M"], stock: [{ colorName: "Blue", sizeLabel: "M", quantity: 0 }] }), false);
+  assert.equal(stockIsSellable({ colours: [{ name: "Blue", hex: "#111111" }], sizes: ["M"], stock: [{ colorName: "Blue", sizeLabel: "M", quantity: 2 }] }), true);
   assert.equal(productSlotMessage("link", 20), "You can add 10 more products.");
   assert.equal(productSlotMessage("link", 30), "You have no product slots left on the Link plan.");
   assert.equal(productSlotMessage("custom", 400), "Unlimited products.");
   const commerceRequest = buildCommerceGenerationRequest({ systemPrompt: "Write copy.", sizes: [], priceKes: null, additionalPrompt: "oversized, 90s, sale" });
   assert.match(commerceRequest.user, /Seller notes: oversized, 90s, sale/);
   assert.match(commerceRequest.system, /Seller notes are the most reliable source/);
+  assert.match(commerceRequest.system, /more than one category/);
+  assert.match(commerceRequest.user, /one or more/);
   assert.match(commerceRequest.system, /do not invent a price/i);
+  assert.match(commerceRequest.system, /only when the seller notes explicitly name/i);
+  assert.match(commerceRequest.user, /Do not include priceKes, sizes, or stock/);
+  assert.equal(/keys:.*priceKes/.test(commerceRequest.user), false);
+  assert.equal(commerceRequest.user.includes("One size"), false);
   assert.equal(commerceRequest.user.includes("Estimate a Kenyan retail price"), false);
 });
 
@@ -189,6 +225,21 @@ test("generation keeps the system rules around untrusted notes and rejects a bad
       tags: ["linen", "shirt"],
     }),
   );
+  const grouped = parseProductGeneration(
+    JSON.stringify({
+      name: "Runner",
+      subtitle: "Road shoe",
+      description: "A road shoe.",
+      departments: [
+        { department: "Men", category: "Shoes" },
+        { department: "Sport", category: "Running" },
+      ],
+      gender: "men",
+      kids: false,
+    }),
+  );
+  assert.equal(grouped.category, "Shoes");
+  assert.deepEqual(grouped.departments, ["Men", "Sport"]);
   assert.equal(copy.name, "Linen shirt");
   assert.equal("price" in copy, false);
   assert.equal("brand" in copy, false);
@@ -218,6 +269,19 @@ test("generation keeps the system rules around untrusted notes and rejects a bad
   assert.deepEqual(checkedDepartments([{ department: "tops", category: "Jackets" }], [{ slug: "tops", categories: ["Shirts"] }]), [
     { department: "tops", category: "Jackets" },
   ]);
+  assert.deepEqual(
+    checkedDepartments(
+      [
+        { department: "tops", category: "Shirts" },
+        { department: "tops", category: "Jackets" },
+      ],
+      [{ slug: "tops", categories: ["Shirts", "Jackets"] }],
+    ),
+    [
+      { department: "tops", category: "Shirts" },
+      { department: "tops", category: "Jackets" },
+    ],
+  );
   assert.throws(() => checkedDepartments([{ department: "invented", category: "Shirts" }], [{ slug: "tops", categories: ["Shirts"] }]));
   assert.deepEqual(keepKnownDepartments({ ...copy, departments: ["tops", "Invented"] }, ["Tops"]).departments, ["Tops"]);
   assert.throws(() => parseProductGeneration("not json"), GenerationParseError);
