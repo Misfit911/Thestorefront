@@ -88,7 +88,14 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
           return;
         }
         const created = await send<{ id: string }>(`/api/studio/${slug}/batches`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-        if (!stop) await refresh(created.id);
+        if (stop) return;
+        const json = await send<{ batch: Batch }>(`/api/studio/${slug}/batches/${created.id}`);
+        let next = json.batch;
+        if (next.status === "pending") next = await dropEmptyExtraProducts(next);
+        if (stop) return;
+        setBatch(next);
+        if (next.status === "ready") setStep("review");
+        else if (next.status === "running") setStep("generating");
       } catch (reason) {
         if (!stop) setError(reason instanceof Error ? reason.message : "Studio could not be opened");
       }
@@ -182,6 +189,21 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     }
   }
 
+  async function dropEmptyExtraProducts(current: Batch) {
+    const extras = current.items.slice(1).filter((item) => item.images.length === 0);
+    if (!extras.length) return current;
+    let latest = current;
+    for (const item of extras) {
+      const json = await send<{ batch: Batch }>(`/api/studio/${slug}/drafts`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "discard", batchId: current.id, sessionId: item.sessionId }),
+      });
+      if (json.batch) latest = json.batch;
+    }
+    return latest;
+  }
+
   async function addProduct() {
     if (!batch) return;
     await locks.run("add-product", async () => {
@@ -191,6 +213,27 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
         await refresh(batch.id);
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : "Could not add a product");
+      }
+    });
+  }
+
+  async function removeProduct(item: Item) {
+    if (!batch) return;
+    const index = batch.items.findIndex((entry) => entry.sessionId === item.sessionId);
+    if (index <= 0) return;
+    await locks.run(`remove-product:${item.sessionId}`, async () => {
+      setError(null);
+      setBatch((current) => current && { ...current, items: current.items.filter((entry) => entry.sessionId !== item.sessionId) });
+      try {
+        const json = await send<{ batch: Batch }>(`/api/studio/${slug}/drafts`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "discard", batchId: batch.id, sessionId: item.sessionId }),
+        });
+        if (json.batch) setBatch(json.batch);
+      } catch (reason) {
+        await refresh(batch.id).catch(() => undefined);
+        setError(reason instanceof Error ? reason.message : "The product could not be removed");
       }
     });
   }
@@ -500,8 +543,15 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       {step === "products" ? (
         <div className="space-y-4">
           {batch.items.map((item, index) => (
-            <article key={item.sessionId} className="space-y-3 rounded-2xl border border-line p-3">
-              <p className="text-sm font-medium">Product {index + 1}</p>
+            <article key={item.sessionId} className="relative space-y-3 rounded-2xl border border-line p-3">
+              <div className={`flex items-start justify-between gap-2 ${index > 0 ? "pr-10" : ""}`}>
+                <p className="text-sm font-medium">Product {index + 1}</p>
+                {index > 0 ? (
+                  <button type="button" className="absolute right-2 top-2 grid h-11 w-11 place-items-center" aria-label="Remove product" disabled={locks.busy(`remove-product:${item.sessionId}`)} onClick={() => void removeProduct(item)}>
+                    <X className="h-4 w-4" />
+                  </button>
+                ) : null}
+              </div>
               {item.images.length === 0 ? <div className="grid h-24 place-items-center rounded-xl border border-dashed border-line text-sm text-muted">Add upto 5 photographs</div> : null}
               <div className="flex gap-2 overflow-x-auto p-2">
                 {item.images.map((image) => (
@@ -529,7 +579,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
               </div>
             </article>
           ))}
-          {batch.items.some((item) => item.images.length > 0) && batch.items.length < 20 ? (
+          {batch.items.length < 20 ? (
             <button type="button" className="inline-flex h-11 w-full items-center justify-center rounded-full border border-line px-4 text-sm" disabled={locks.busy("add-product")} onClick={() => void addProduct()}>Add product</button>
           ) : null}
         </div>
