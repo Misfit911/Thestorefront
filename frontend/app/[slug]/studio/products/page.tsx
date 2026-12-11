@@ -1,12 +1,13 @@
 import { redirect } from "next/navigation";
-import { ProductsView } from "@/components/commerce/views";
+import { CommerceProducts } from "@/components/commerce/commerce-products";
 import { requireCommerce } from "@/lib/commerce/access";
-import { listStudioProducts } from "@/lib/commerce/product-list";
+import { getAdminCatalog, listUnseenStockAlerts } from "@/lib/db/queries";
 
 export default async function ProductsPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const access = await requireCommerce(slug);
   if (!access.ok) redirect("/studio");
-  const initial = await listStudioProducts(access.store.id, { page: 1, pageSize: 20, status: "active" });
-  return <ProductsView slug={slug} initial={initial} />;
+  const [data, alerts] = await Promise.all([getAdminCatalog(access.store.id), listUnseenStockAlerts(access.store.id)]);
+  if (!data) redirect("/studio");
+  return <CommerceProducts slug={slug} data={data} alerts={alerts} />;
 }

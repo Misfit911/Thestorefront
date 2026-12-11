@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 
 export async function GET(request: Request) {
   const opened = await requireStaff();
-  const staff = opened.ok ? opened.staff : await readStaffContext();
+  const staff = opened.ok ? opened.staff : await readStaffContext("either");
   const studio: StudioContext | null = opened.ok ? opened.studio : staff?.storeId ? { kind: "store", storeId: staff.storeId } : staff?.role === "owner" ? { kind: "platform" } : null;
   if (!staff || !studio) return opened.ok ? new Response("Not found", { status: 404 }) : opened.response;
   const gate = { staff, studio };

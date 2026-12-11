@@ -19,7 +19,8 @@ export function decideStripe(
   if (intent.metadataOrderId !== order.id) {
     return { action: "mismatch", detail: "Card payment is linked to a different order" };
   }
-  if (intent.currency.toLowerCase() !== "kes" || intent.amount !== order.totalCents) {
+  const currency = intent.currency.toLowerCase();
+  if ((currency !== "kes" && currency !== "gbp") || intent.amount !== order.totalCents) {
     return { action: "mismatch", detail: "Card payment amount does not match the order" };
   }
   if (intent.status === "succeeded") return { action: "mark_paid", detail: "Card payment succeeded" };

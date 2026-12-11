@@ -14,9 +14,9 @@ export async function requireCommerce(slug: string): Promise<{ ok: true; gate: C
   if (!slug || slug === CUSTOMS_SLUG) return { ok: false, status: 404, error: "This shop cannot use Commerce Studio" };
   const store = await getStoreBySlug(slug);
   if (!store) return { ok: false, status: 404, error: "Shop was not found" };
-  const staff = await readStaffContext();
+  const staff = await readStaffContext("commerce");
   if (!staff) return { ok: false, status: 401, error: "Sign in to Commerce Studio" };
-  const owns = staff.storeId === store.id || (staff.role === "owner" && staff.storeId === null);
+  const owns = staff.storeId === store.id;
   if (!owns) return { ok: false, status: 403, error: "This account cannot open this shop" };
   if (!canGenerate(staff.role)) return { ok: false, status: 403, error: "This account cannot use Commerce Studio" };
   return { ok: true, gate: { studio: { kind: "store", storeId: store.id }, staff, slug }, store };

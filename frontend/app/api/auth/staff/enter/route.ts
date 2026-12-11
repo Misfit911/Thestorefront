@@ -1,7 +1,9 @@
 import { setStaffCookie } from "@/lib/ai-studio/guard";
 import { staffLoginSchema } from "@/lib/ai-studio/validators";
-import { findStaffByEmail, openStaffSession } from "@/lib/db/ai-studio";
-import { storeSlugForStaff } from "@/lib/commerce/access";
+import { findStaffRowsByEmail, openStaffSession } from "@/lib/db/ai-studio";
+import { db } from "@/lib/db";
+import { stores } from "@/lib/db/schema";
+import { inArray } from "drizzle-orm";
 import { verifyPassword } from "@/lib/passwords";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 
@@ -14,24 +16,32 @@ export async function POST(request: Request) {
   }
   const parsed = staffLoginSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "Enter the email and password" }, { status: 400 });
-  const user = await findStaffByEmail(parsed.data.email.toLowerCase());
-  if (!user?.passwordHash || user.disabledAt || !(await verifyPassword(parsed.data.password, user.passwordHash))) {
-    return Response.json({ error: "Incorrect email or password" }, { status: 401 });
+  const rows = await findStaffRowsByEmail(parsed.data.email.toLowerCase());
+  const matches = [];
+  for (const user of rows) {
+    if (!user.storeId || !user.passwordHash || user.disabledAt) continue;
+    if (!(await verifyPassword(parsed.data.password, user.passwordHash))) continue;
+    matches.push(user);
   }
-  if (!user.emailVerifiedAt) return Response.json({ pending: true, email: user.email, error: "Enter the verification code from your email." }, { status: 403 });
+  if (matches.length === 0) return Response.json({ error: "Incorrect email or password" }, { status: 401 });
+  const ready = matches.filter((user) => user.emailVerifiedAt);
+  if (ready.length === 0) return Response.json({ pending: true, email: matches[0].email, error: "Enter the verification code from your email." }, { status: 403 });
+  const chosen = parsed.data.storeId ? ready.find((user) => user.storeId === parsed.data.storeId) : ready.length === 1 ? ready[0] : null;
+  if (!chosen && ready.length > 1) {
+    const shops = await db
+      .select({ id: stores.id, name: stores.companyName, slug: stores.slug })
+      .from(stores)
+      .where(inArray(stores.id, ready.map((user) => user.storeId!).filter(Boolean)));
+    return Response.json({ shops });
+  }
+  if (!chosen) return Response.json({ error: "Choose the shop for this account" }, { status: 400 });
   const session = await openStaffSession({
-    userId: user.id,
+    userId: chosen.id,
     userAgent: request.headers.get("user-agent") ?? "",
     ip,
+    remember: parsed.data.remember,
   });
-  await setStaffCookie(session.token);
-  const slug = await storeSlugForStaff({
-    sessionId: "",
-    userId: user.id,
-    email: user.email,
-    fullName: user.fullName,
-    role: user.role as "owner" | "administrator" | "content_editor",
-    storeId: user.storeId,
-  });
-  return Response.json({ slug });
+  await setStaffCookie(session.token, parsed.data.remember, "commerce");
+  const [shop] = await db.select({ slug: stores.slug }).from(stores).where(inArray(stores.id, [chosen.storeId!])).limit(1);
+  return Response.json({ slug: shop?.slug ?? null });
 }

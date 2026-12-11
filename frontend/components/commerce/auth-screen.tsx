@@ -12,15 +12,24 @@ export function AuthScreen() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [shopName, setShopName] = useState("");
+  const [industry, setIndustry] = useState("apparel");
+  const [country, setCountry] = useState("KE");
+  const [plan, setPlan] = useState("link");
   const [shopInvalid, setShopInvalid] = useState(false);
   const [codeEmail, setCodeEmail] = useState<string | null>(null);
   const [codeInvalid, setCodeInvalid] = useState(false);
+  const [shops, setShops] = useState<{ id: string; name: string; slug: string }[] | null>(null);
+  const [credentials, setCredentials] = useState<{ email: string; password: string; remember: boolean } | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    if (params.get("create") === "1") setMode("create");
+    const chosen = params.get("plan");
+    if (chosen === "link" || chosen === "growth" || chosen === "custom") setPlan(chosen);
     const staffError = params.get("staffError");
     if (staffError === "google") setError("Google sign-in did not finish. Try again.");
     if (staffError === "unknown") setError("No account uses that Google email. Create an account first.");
+    if (staffError === "choose") setError("This email is on more than one shop. Sign in with your password and choose the shop.");
     if (staffError === "shop") {
       setMode("create");
       setShopInvalid(true);
@@ -35,15 +44,20 @@ export function AuthScreen() {
     setError(null);
     setCodeInvalid(false);
     const payload = mode === "create"
-      ? { fullName: String(form.get("fullName") ?? ""), email: String(form.get("email") ?? ""), password: String(form.get("password") ?? ""), shopName: String(form.get("shopName") ?? "") }
-      : { email: String(form.get("email") ?? ""), password: String(form.get("password") ?? "") };
+      ? { fullName: String(form.get("fullName") ?? ""), email: String(form.get("email") ?? ""), password: String(form.get("password") ?? ""), shopName: String(form.get("shopName") ?? ""), industry, country, plan }
+      : { email: String(form.get("email") ?? ""), password: String(form.get("password") ?? ""), remember: form.get("remember") === "on" };
     const response = await fetch(mode === "create" ? "/api/auth/staff/signup" : "/api/auth/staff/enter", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const json = (await response.json().catch(() => ({}))) as { error?: string; slug?: string | null; pending?: boolean; email?: string };
+    const json = (await response.json().catch(() => ({}))) as { error?: string; slug?: string | null; pending?: boolean; email?: string; shops?: { id: string; name: string; slug: string }[] };
     setPending(false);
+    if (json.shops && json.shops.length > 1) {
+      setShops(json.shops);
+      setCredentials({ email: String(form.get("email") ?? ""), password: String(form.get("password") ?? ""), remember: form.get("remember") === "on" });
+      return;
+    }
     if (json.pending && json.email) {
       setCodeEmail(json.email);
       setError(json.error ?? null);
@@ -94,13 +108,18 @@ export function AuthScreen() {
   }
 
   function continueGoogle() {
-    if (mode === "create" && shopName.trim().length < 2) {
-      setShopInvalid(true);
-      setError("Enter the shop name before continuing with Google.");
+    if (mode === "create" && (shopName.trim().length < 2 || !industry || !country)) {
+      setShopInvalid(shopName.trim().length < 2);
+      setError("Enter the shop name, industry, and country before continuing with Google.");
       return;
     }
     const params = new URLSearchParams({ intent: mode === "create" ? "signup" : "signin", return: "/studio" });
-    if (mode === "create") params.set("shopName", shopName.trim());
+    if (mode === "create") {
+      params.set("shopName", shopName.trim());
+      params.set("industry", industry);
+      params.set("country", country);
+      params.set("plan", plan);
+    }
     window.location.href = `/api/auth/staff/google?${params.toString()}`;
   }
 
@@ -142,10 +161,63 @@ export function AuthScreen() {
               Shop name
               <input name="shopName" required value={shopName} aria-invalid={shopInvalid} onChange={(event) => { setShopName(event.target.value); setShopInvalid(false); }} className={fieldClass} />
             </label>
+            <div className="flex flex-wrap items-end gap-4">
+              <label className="w-max text-sm">
+                Choose your industry
+                <select name="industry" required value={industry} onChange={(event) => setIndustry(event.target.value)} className="mt-1 block w-full rounded-lg border border-line bg-transparent px-3 py-2">
+                  <option value="apparel">Apparel and fashion</option>
+                  <option value="beauty-cosmetics">Beauty and cosmetics</option>
+                  <option value="furniture-hardware">Furniture and hardware</option>
+                  <option value="general-merchandise">General merchandise</option>
+                  <option value="electronics-gadgets">Electronics and gadgets</option>
+                </select>
+              </label>
+              <label className="w-max text-sm">
+                Country
+                <select name="country" required value={country} onChange={(event) => setCountry(event.target.value)} className="mt-1 block w-full rounded-lg border border-line bg-transparent px-3 py-2">
+                  <option value="KE">Kenya</option>
+                  <option value="GB">United Kingdom</option>
+                </select>
+              </label>
+            </div>
           </>
         ) : null}
         <label className="block text-sm">Email<input name="email" type="email" required aria-invalid={Boolean(error) && mode === "enter"} className={fieldClass} /></label>
         <label className="block text-sm">Password<input name="password" type="password" required minLength={mode === "create" ? 8 : 1} aria-invalid={Boolean(error) && mode === "enter"} className={fieldClass} /></label>
+        {mode === "enter" ? <label className="flex items-center gap-2 text-sm"><input name="remember" type="checkbox" /> Remember me</label> : null}
+        {shops && mode === "enter" ? (
+          <div className="space-y-2">
+            <p className="text-sm">Choose the shop for this email.</p>
+            {shops.map((shop) => (
+              <button
+                key={shop.id}
+                type="button"
+                disabled={pending}
+                className="block h-11 w-full rounded-full border border-line text-sm disabled:opacity-50"
+                onClick={() => {
+                  if (!credentials) return;
+                  setPending(true);
+                  setError(null);
+                  void fetch("/api/auth/staff/enter", {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ ...credentials, storeId: shop.id }),
+                  }).then(async (response) => {
+                    const next = (await response.json().catch(() => ({}))) as { error?: string; slug?: string | null };
+                    setPending(false);
+                    if (!response.ok || !next.slug) {
+                      setError(next.error || "Could not open the studio");
+                      return;
+                    }
+                    router.push(`/${next.slug}/studio`);
+                  });
+                }}
+              >
+                {shop.name}
+              </button>
+            ))}
+          </div>
+        ) : null}
         {error ? <p className="text-sm text-sale">{error}</p> : null}
         <button type="submit" disabled={pending} className="h-11 w-full rounded-full bg-ink text-sm text-[#07111f] disabled:opacity-50">
           {pending ? "Please wait…" : mode === "create" ? "Create account" : "Sign in"}

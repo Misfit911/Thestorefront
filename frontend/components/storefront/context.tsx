@@ -65,7 +65,7 @@ type StoreValue = {
   showSuccess: (receipt: OrderReceipt) => void;
   goHome: () => void;
   scrollToCatalog: () => void;
-  openHighlight: (productName: string | null) => void;
+  openCategory: (categoryName: string) => void;
   navDepartments: Department[];
   setNavDepartments: (departments: Department[]) => void;
 };
@@ -347,11 +347,14 @@ export function StoreProvider({
         window.setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 0);
       },
       scrollToCatalog,
-      openHighlight: (productName) => {
+      openCategory: (categoryName) => {
+        const category = data.categories.find((item) => item.name === categoryName);
         dismissOverlays();
-        if (productName) {
-          setSearchQuery(productName);
-          setSearchOpen(true);
+        setSearchOpen(false);
+        setSearchQuery("");
+        if (category) {
+          setDepartment(category.department);
+          setFilters((current) => ({ ...current, category: categoryName }));
         }
         scrollToCatalog();
       },

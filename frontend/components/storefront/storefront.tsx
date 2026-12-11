@@ -39,7 +39,7 @@ function Shell() {
   const [slideSmooth, setSlideSmooth] = useState(false);
   const homeHeroes = store.data.heroes.filter((hero) => !hero.department).sort((left, right) => left.sort - right.sort);
   const hero1 = homeHeroes[0];
-  const laterHeroes = homeHeroes.slice(1);
+  const hero2 = homeHeroes[1];
   const menuOpen = store.overlays.at(-1)?.type === "menu";
   const menuHidesAnnouncement = menuOpen && isMobile;
   const barShown = announcementVisible && !menuHidesAnnouncement;
@@ -314,8 +314,8 @@ function Shell() {
           </div>
         </>
       ) : null}
-      {hero1 ? (
-        <HeroPanel image={hero1.image} eyebrow={hero1.eyebrow} headline={hero1.headline} buttonLabel={hero1.buttonLabel} onShop={store.scrollToCatalog} />
+      {hero1?.image ? (
+        <HeroPanel zoom image={hero1.image} eyebrow={hero1.eyebrow} headline={hero1.headline} buttonLabel={hero1.buttonLabel} onShop={store.scrollToCatalog} />
       ) : null}
       {store.data.highlights.length > 0 ? (
         <div className="no-scrollbar flex gap-3 overflow-x-auto px-4 py-3">
@@ -323,17 +323,17 @@ function Shell() {
             <button
               key={highlight.id}
               type="button"
-              onClick={() => (highlight.productName ? store.openHighlight(highlight.productName) : store.scrollToCatalog())}
+              onClick={() => (highlight.categoryName ? store.openCategory(highlight.categoryName) : store.scrollToCatalog())}
               className="h-64 w-48 shrink-0 overflow-hidden md:h-80 md:w-60"
             >
-              <MediaImage src={highlight.image} alt={highlight.productName ?? ""} className="h-full w-full object-cover" />
+              <MediaImage src={highlight.image} alt={highlight.categoryName} className="h-full w-full object-cover" />
             </button>
           ))}
         </div>
       ) : null}
-      {laterHeroes.map((hero) => (
-        <HeroPanel key={hero.id} image={hero.image} eyebrow={hero.eyebrow} headline={hero.headline} buttonLabel={hero.buttonLabel} onShop={store.scrollToCatalog} />
-      ))}
+      {hero2?.image ? (
+        <HeroPanel zoom image={hero2.image} eyebrow={hero2.eyebrow} headline={hero2.headline} buttonLabel={hero2.buttonLabel} onShop={store.scrollToCatalog} />
+      ) : null}
       <Catalog />
       {store.data.settings.plan === "link" ? null : <Newsletter />}
       <Footer settings={store.data.settings} items={store.data.footer} help={store.data.help} flush />

@@ -75,14 +75,7 @@ export function Footer({
           </button>
         ),
       )}
-      <Link href="/terms" className="flex w-full items-center justify-between border-t border-line py-4 text-left text-base font-medium">
-        Terms
-        <IconChevron className="-rotate-90" />
-      </Link>
-      <Link href="/privacy" className="flex w-full items-center justify-between border-t border-line py-4 text-left text-base font-medium">
-        Privacy
-        <IconChevron className="-rotate-90" />
-      </Link>
+     
       <div className="flex flex-col gap-3 border-t border-line py-4 md:flex-row md:items-center md:justify-between">
         <CopyrightLine settings={settings} className="text-sm text-muted" />
         <ThemeToggle className="self-start text-sm text-muted underline md:self-auto" />

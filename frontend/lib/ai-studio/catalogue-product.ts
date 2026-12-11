@@ -25,6 +25,7 @@ export function catalogueProductInput(input: {
 }): ProductInput {
   return {
     id: input.id,
+    listingKind: "product",
     name: input.copy.name,
     subtitle: input.copy.subtitle,
     description: input.copy.description,

@@ -24,6 +24,7 @@ export async function POST(request: Request) {
     }
     const input = bodySchema.parse(await request.json());
     const store = await getStoreBySlug(input.storeSlug);
+    if (store?.plan === "link") throw new OrderError("M-Pesa is not offered on this plan", 403);
     const account = store ? mpesaAccount(store) : null;
     if (!account) throw new OrderError("M-Pesa is not configured for this shop", 503);
     const phone = normalizeKePhone(input.mpesaPhone);

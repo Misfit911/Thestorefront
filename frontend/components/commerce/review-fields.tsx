@@ -2,7 +2,8 @@
 
 import { Camera } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { stockMatrix, type CommerceDraft, type FieldSource } from "@/lib/commerce/draft";
+import { stockIsSellable, stockMatrix, type CommerceDraft, type FieldSource } from "@/lib/commerce/draft";
+import { detailFields, variantLabels, variantRules } from "@/lib/industries";
 import { MAX_PRODUCT_IMAGES } from "@/lib/stores";
 
 const COLOUR_NAMES = ["Black", "White", "Navy", "Blue", "Grey", "Beige", "Brown", "Red", "Green", "Pink", "Yellow", "Orange", "Purple", "Cream", "Olive", "Khaki", "Burgundy"];
@@ -23,10 +24,51 @@ function catalogueDepartment(catalogue: ReviewCatalogue[], value: string) {
 const OPTIONAL_MARKS = new Set(["compareAtKes", "tags", "membersOnly", "barcode", "weight", "sku", "seoTitle", "seoDescription", "marketing", "gender", "kids"]);
 const REQUIRED_MARKS = new Set(["name", "subtitle", "description", "priceKes", "sizes", "stock", "colours", "departments"]);
 
-function fieldPill(field: string, source: FieldSource | undefined, empty: boolean) {
+export type PublishValidationField = "name" | "subtitle" | "description" | "priceKes" | "departments" | "colours" | "sizes" | "stock";
+
+export function publishValidationFields(draft: CommerceDraft, industry: string) {
+  const invalid = new Set<PublishValidationField>();
+  const rules = variantRules(industry);
+  if (!draft.name.trim() || draft.fields.name === "verify") invalid.add("name");
+  if (!draft.subtitle.trim() || draft.fields.subtitle === "verify") invalid.add("subtitle");
+  if (!draft.description.trim() || draft.fields.description === "verify") invalid.add("description");
+  if (draft.priceKes == null || !Number.isFinite(draft.priceKes) || draft.priceKes <= 0 || draft.fields.priceKes === "verify") invalid.add("priceKes");
+  if (!draft.departments.some((entry) => entry.department.trim() && entry.category.trim()) || draft.fields.departments === "verify") invalid.add("departments");
+  if (rules.colour && (!draft.colours.some((colour) => colour.name.trim()) || draft.fields.colours === "verify")) invalid.add("colours");
+  if (rules.size && (!draft.sizes.some((size) => size.trim()) || draft.fields.sizes === "verify")) invalid.add("sizes");
+  if (!stockIsSellable(draft, rules) || draft.fields.stock === "verify") invalid.add("stock");
+  return invalid;
+}
+
+export function publishValidationMessage(invalid: Set<PublishValidationField>) {
+  const labels: Record<PublishValidationField, string> = {
+    name: "name",
+    subtitle: "subtitle",
+    description: "description",
+    priceKes: "price",
+    departments: "department and category",
+    colours: "colour",
+    sizes: "size",
+    stock: "stock quantity above 0",
+  };
+  const fields = [...invalid].map((field) => labels[field]);
+  return fields.length === 1 ? `Fix ${fields[0]} before publishing.` : `Fix these fields before publishing: ${fields.join(", ")}.`;
+}
+
+function fieldPill(field: string, source: FieldSource | undefined, empty: boolean, rules: { colour: boolean; size: boolean } = { colour: true, size: true }) {
+  const optional = new Set(OPTIONAL_MARKS);
+  const required = new Set(REQUIRED_MARKS);
+  if (!rules.colour) {
+    optional.add("colours");
+    required.delete("colours");
+  }
+  if (!rules.size) {
+    optional.add("sizes");
+    required.delete("sizes");
+  }
   if (field === "badge" && empty) return { text: "Missing", className: "bg-orange-500/15 text-orange-700" };
-  if (OPTIONAL_MARKS.has(field) && empty) return { text: "Optional", className: "bg-canvas text-muted" };
-  if (REQUIRED_MARKS.has(field) && (empty || source === "missing")) return { text: "Missing", className: "bg-sale/15 text-sale" };
+  if (optional.has(field) && empty) return { text: "Optional", className: "bg-canvas text-muted" };
+  if (required.has(field) && (empty || source === "missing")) return { text: "Missing", className: "bg-sale/15 text-sale" };
   if (source === "generated" && !empty) return { text: "Generated", className: "bg-canvas text-muted" };
   if (source === "provided") return { text: "Provided", className: "bg-canvas text-muted" };
   if (source === "edited") return { text: "Edited", className: "bg-canvas text-muted" };
@@ -45,6 +87,10 @@ export function ReviewFields({
   onRemovePhoto,
   onBindFlush,
   imageSrc = studioPhotoUrl,
+  memberPrices = true,
+  currency = "KES",
+  industry = "apparel",
+  validationRequested = false,
 }: {
   draft: CommerceDraft;
   catalogue: ReviewCatalogue[];
@@ -56,6 +102,10 @@ export function ReviewFields({
   onRemovePhoto: (imageId: string) => Promise<void>;
   onBindFlush: (flush: (() => Promise<CommerceDraft | void>) | null) => void;
   imageSrc?: (key: string) => string;
+  memberPrices?: boolean;
+  currency?: string;
+  industry?: string;
+  validationRequested?: boolean;
 }) {
   const [local, setLocal] = useState(draft);
   const localRef = useRef(draft);
@@ -107,33 +157,58 @@ export function ReviewFields({
   const sizeEmpty = !local.sizes.some((size) => size.trim());
   const stockEmpty = local.stock.length === 0;
   const listId = useId();
+  const rules = variantRules(industry);
+  const labels = variantLabels(industry);
+  const apparel = !industry || industry === "apparel";
+  const publishInvalid = validationRequested ? publishValidationFields(local, industry) : new Set<PublishValidationField>();
+  const imageEmpty = !images.some((image) => image.thumbKey.trim()) && !(local.imageLinks ?? []).some((group) => group.links.some((link) => link.trim()));
   return (
     <>
-      <Field field="name" label="Name" value={local.name} source={local.fields.name} onChange={(name) => stage({ name }, "name")} onBlur={() => commit()} />
-      <Field field="subtitle" label="Subtitle" value={local.subtitle} source={local.fields.subtitle} onChange={(subtitle) => stage({ subtitle }, "subtitle")} onBlur={() => commit()} />
-      <Field field="priceKes" label="Price in KES" value={local.priceKes ? String(local.priceKes) : ""} source={local.fields.priceKes} onChange={(value) => stage({ priceKes: Number(value) || null }, "priceKes")} onBlur={() => commit()} onApprove={onApprove} />
-      <Field field="compareAtKes" label="Compare-at price in KES" value={local.compareAtKes ? String(local.compareAtKes) : ""} source={local.fields.compareAtKes} onChange={(value) => stage({ compareAtKes: Number(value) || null }, "compareAtKes")} onBlur={() => commit()} />
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={Boolean(local.membersOnly)} onChange={(event) => commit({ membersOnly: event.target.checked }, "membersOnly")} />
-        Members only
-      </label>
-      <p className="text-sm text-muted">Members pay the set price. Everyone else pays the compare-at price.</p>
+      <Field field="name" label="Name" value={local.name} source={local.fields.name} invalid={publishInvalid.has("name")} onChange={(name) => stage({ name }, "name")} onBlur={() => commit()} />
+      <Field field="subtitle" label="Subtitle" value={local.subtitle} source={local.fields.subtitle} invalid={publishInvalid.has("subtitle")} onChange={(subtitle) => stage({ subtitle }, "subtitle")} onBlur={() => commit()} />
+      <Field field="priceKes" label={currency === "GBP" ? "Price in pounds" : "Price in KES"} value={local.priceKes ? String(local.priceKes) : ""} source={local.fields.priceKes} invalid={publishInvalid.has("priceKes")} onChange={(value) => stage({ priceKes: Number(value) || null }, "priceKes")} onBlur={() => commit()} onApprove={onApprove} />
+      <Field field="compareAtKes" label={currency === "GBP" ? "Compare-at price in pounds" : "Compare-at price in KES"} value={local.compareAtKes ? String(local.compareAtKes) : ""} source={local.fields.compareAtKes} onChange={(value) => stage({ compareAtKes: Number(value) || null }, "compareAtKes")} onBlur={() => commit()} />
+      {memberPrices ? (
+        <>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={Boolean(local.membersOnly)} onChange={(event) => commit({ membersOnly: event.target.checked }, "membersOnly")} />
+            Members only
+          </label>
+          <p className="text-sm text-muted">Members pay the set price. Everyone else pays the compare-at price.</p>
+        </>
+      ) : null}
       <Field field="badge" label="Badge" value={local.badge} source={local.fields.badge} onChange={(badgeText) => stage({ badge: badgeText }, "badge")} onBlur={() => commit()} />
-      <label className="block text-sm">
-        Gender
-        <select className="mt-1 h-11 w-full rounded-lg border border-line bg-transparent px-3" value={local.gender} onChange={(event) => commit({ gender: event.target.value as CommerceDraft["gender"] }, "gender")}>
-          <option value="men">Men</option>
-          <option value="women">Women</option>
-          <option value="unisex">Unisex</option>
-        </select>
-      </label>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={local.kids} onChange={(event) => commit({ kids: event.target.checked }, "kids")} />
-        Kids product
-      </label>
-      <Field field="description" label="Description" value={local.description} source={local.fields.description} multiline onChange={(description) => stage({ description }, "description")} onBlur={() => commit()} />
+      {apparel ? (
+        <>
+          <label className="block text-sm">
+            Gender
+            <select className="mt-1 h-11 w-full rounded-lg border border-line bg-transparent px-3" value={local.gender} onChange={(event) => commit({ gender: event.target.value as CommerceDraft["gender"] }, "gender")}>
+              <option value="men">Men</option>
+              <option value="women">Women</option>
+              <option value="unisex">Unisex</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={local.kids} onChange={(event) => commit({ kids: event.target.checked }, "kids")} />
+            Kids product
+          </label>
+        </>
+      ) : null}
+      {detailFields(industry).map((field) => (
+        <Field
+          key={field.key}
+          field={field.key}
+          label={field.label}
+          value={local.details?.[field.key] ?? ""}
+          source={local.fields.details}
+          multiline={field.multiline}
+          onChange={(value) => stage({ details: { ...(local.details ?? {}), [field.key]: value } }, "details")}
+          onBlur={() => commit()}
+        />
+      ))}
+      <Field field="description" label="Description" value={local.description} source={local.fields.description} invalid={publishInvalid.has("description")} multiline onChange={(description) => stage({ description }, "description")} onBlur={() => commit()} />
       <Field field="tags" label="Tags" value={(local.tags ?? []).join(", ")} source={local.fields.tags} onChange={(value) => stage({ tags: value.split(",").map((tag) => tag.trim()).filter(Boolean) }, "tags")} onBlur={() => commit()} />
-      <div>
+      <div aria-invalid={publishInvalid.has("departments")}>
         <p className="text-sm font-medium">Departments and categories <Mark field="departments" source={local.fields.departments} empty={departmentEmpty} /></p>
         {departments.map((entry, index) => {
           const match = catalogueDepartment(catalogue, entry.department);
@@ -141,7 +216,7 @@ export function ReviewFields({
           const departmentText = match?.name ?? entry.department;
           return (
             <div key={`department-${index}`} className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-              <input className="h-11 rounded-lg border border-line bg-transparent px-2 text-sm" list={`${listId}-department-${index}`} placeholder="Department" value={departmentText} onChange={(event) => {
+              <input aria-invalid={publishInvalid.has("departments") && (!entry.department.trim() || !entry.category.trim())} className="h-11 rounded-lg border border-line bg-transparent px-2 text-sm" list={`${listId}-department-${index}`} placeholder="Department" value={departmentText} onChange={(event) => {
                 const current = localRef.current.departments.length > 0 ? localRef.current.departments : [{ department: "", category: "" }];
                 const next = current.map((item, itemIndex) => itemIndex === index ? { ...item, department: event.target.value } : item);
                 stage({ departments: next }, "departments");
@@ -154,7 +229,7 @@ export function ReviewFields({
               <datalist id={`${listId}-department-${index}`}>
                 {catalogue.map((department) => <option key={department.slug} value={department.name} />)}
               </datalist>
-              <input className="h-11 rounded-lg border border-line bg-transparent px-2 text-sm" list={`${listId}-category-${index}`} placeholder="Category" value={entry.category} onChange={(event) => {
+              <input aria-invalid={publishInvalid.has("departments") && (!entry.department.trim() || !entry.category.trim())} className="h-11 rounded-lg border border-line bg-transparent px-2 text-sm" list={`${listId}-category-${index}`} placeholder="Category" value={entry.category} onChange={(event) => {
                 const current = localRef.current.departments.length > 0 ? localRef.current.departments : [{ department: "", category: "" }];
                 const next = current.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value } : item);
                 stage({ departments: next }, "departments");
@@ -170,11 +245,11 @@ export function ReviewFields({
           <button type="button" className="mt-2 text-sm underline" onClick={() => commit({ departments: [...departments, { department: "", category: "" }] }, "departments")}>Add department</button>
         ) : null}
       </div>
-      <div>
-        <p className="text-sm font-medium">Colours <Mark field="colours" source={local.fields.colours} empty={colourEmpty} /></p>
+      <div aria-invalid={publishInvalid.has("colours")}>
+        <p className="text-sm font-medium">{labels.colour === "Colour" ? "Colours" : labels.colour} <Mark field="colours" source={local.fields.colours} empty={colourEmpty} rules={rules} /></p>
         {colours.map((colour, index) => (
           <div key={`colour-${index}`} className="mt-2 grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2">
-            <input className="h-11 rounded-lg border border-line bg-transparent px-2 text-sm" list={`${listId}-colour-${index}`} placeholder="Colour name" value={colour.name} onChange={(event) => {
+            <input aria-invalid={publishInvalid.has("colours") && !colour.name.trim()} className="h-11 rounded-lg border border-line bg-transparent px-2 text-sm" list={`${listId}-colour-${index}`} placeholder="Colour name" value={colour.name} onChange={(event) => {
               const name = event.target.value;
               const current = localRef.current;
               const list = current.colours.length > 0 ? current.colours : [{ name: "", hex: "#111111" }];
@@ -196,11 +271,11 @@ export function ReviewFields({
         ))}
         <button type="button" className="mt-2 text-sm underline" onClick={() => commit({ colours: [...colours, { name: "", hex: "#111111" }] }, "colours")}>Add colour</button>
       </div>
-      <div>
-        <p className="text-sm font-medium">Sizes <Mark field="sizes" source={local.fields.sizes} empty={sizeEmpty} /></p>
+      <div aria-invalid={publishInvalid.has("sizes")}>
+        <p className="text-sm font-medium">{labels.size === "Size" ? "Sizes" : labels.size} <Mark field="sizes" source={local.fields.sizes} empty={sizeEmpty} rules={rules} /></p>
         {sizes.map((size, index) => (
           <div key={`size-${index}`} className="mt-2 flex flex-wrap items-center gap-2">
-            <input className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-transparent px-2 text-sm" placeholder="Size" value={size} onChange={(event) => {
+            <input aria-invalid={publishInvalid.has("sizes") && !size.trim()} className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-transparent px-2 text-sm" placeholder={rules.size ? "Required" : "Optional"} value={size} onChange={(event) => {
               const current = localRef.current;
               const list = current.sizes.length > 0 ? current.sizes : [""];
               const previous = list[index] ?? "";
@@ -216,20 +291,20 @@ export function ReviewFields({
         ))}
         <button type="button" className="mt-2 text-sm underline" onClick={() => commit({ sizes: [...sizes, ""] }, "sizes")}>Add size</button>
       </div>
-      <div>
+      <div aria-invalid={publishInvalid.has("stock")}>
         <p className="text-sm font-medium">Stock by colour and size <Mark field="stock" source={local.fields.stock} empty={stockEmpty} /></p>
         <p className="mt-1 text-xs text-muted">Available to sell for that colour and size.</p>
         {stock.map((row) => (
           <div key={`${row.colorName}|${row.sizeLabel}`} className="mt-2 grid grid-cols-1 items-center gap-2 text-sm sm:grid-cols-[minmax(0,1fr)_6rem]">
             <span>{[row.colorName, row.sizeLabel].filter(Boolean).join(" / ") || "Add a colour and size"}</span>
-            <input type="number" min={0} className="h-11 rounded-lg border border-line bg-transparent px-2" value={local.stock.some((item) => item.colorName.toLowerCase() === row.colorName.toLowerCase() && item.sizeLabel.toLowerCase() === row.sizeLabel.toLowerCase()) ? row.quantity : ""} onChange={(event) => {
+            <input type="number" min={0} aria-invalid={publishInvalid.has("stock") && row.quantity <= 0} className="h-11 rounded-lg border border-line bg-transparent px-2" value={local.stock.some((item) => item.colorName.toLowerCase() === row.colorName.toLowerCase() && item.sizeLabel.toLowerCase() === row.sizeLabel.toLowerCase()) ? row.quantity : ""} onChange={(event) => {
               const quantity = Math.max(0, Math.floor(Number(event.target.value) || 0));
               stage({ stock: stock.map((entry) => entry.colorName === row.colorName && entry.sizeLabel === row.sizeLabel ? { ...entry, quantity } : entry) }, "stock");
             }} onBlur={() => commit()} />
           </div>
         ))}
       </div>
-      <div className="space-y-3">
+      <div className="space-y-3" aria-invalid={validationRequested && imageEmpty}>
         <p className="text-sm font-medium">Images</p>
         <p className="text-xs text-muted">Each colour can have up to {MAX_PRODUCT_IMAGES} photos.</p>
         {colours.map((colour, index) => {
@@ -309,13 +384,13 @@ export function ReviewFields({
   );
 }
 
-function Mark({ field, source, empty }: { field: string; source?: FieldSource; empty: boolean }) {
-  const pill = fieldPill(field, source, empty);
+function Mark({ field, source, empty, rules }: { field: string; source?: FieldSource; empty: boolean; rules?: { colour: boolean; size: boolean } }) {
+  const pill = fieldPill(field, source, empty, rules);
   if (!pill) return null;
   return <span className={`rounded-full px-2 py-0.5 text-[11px] ${pill.className}`}>{pill.text}</span>;
 }
 
-function Field({ field, label, value, source, onChange, onBlur, onApprove, multiline }: { field: string; label: string; value: string; source?: FieldSource; onChange: (value: string) => void; onBlur: () => void; onApprove?: () => void; multiline?: boolean }) {
+function Field({ field, label, value, source, invalid = false, onChange, onBlur, onApprove, multiline }: { field: string; label: string; value: string; source?: FieldSource; invalid?: boolean; onChange: (value: string) => void; onBlur: () => void; onApprove?: () => void; multiline?: boolean }) {
   const pill = fieldPill(field, source, !value.trim());
   return (
     <label className="block text-sm">
@@ -323,7 +398,7 @@ function Field({ field, label, value, source, onChange, onBlur, onApprove, multi
         {label}
         {pill ? <span className={`rounded-full px-2 py-0.5 text-[11px] ${pill.className}`}>{pill.text}</span> : null}
       </span>
-      {multiline ? <textarea aria-invalid={source === "verify" || (!value.trim() && REQUIRED_MARKS.has(field))} className="mt-1 w-full rounded-lg border border-line bg-transparent px-3 py-2" rows={4} value={value} onChange={(event) => onChange(event.target.value)} onBlur={onBlur} /> : <input aria-invalid={source === "verify" || (!value.trim() && REQUIRED_MARKS.has(field))} className="mt-1 h-11 w-full rounded-lg border border-line bg-transparent px-3" value={value} onChange={(event) => onChange(event.target.value)} onBlur={onBlur} />}
+      {multiline ? <textarea aria-invalid={invalid} className="mt-1 w-full rounded-lg border border-line bg-transparent px-3 py-2" rows={4} value={value} onChange={(event) => onChange(event.target.value)} onBlur={onBlur} /> : <input aria-invalid={invalid} className="mt-1 h-11 w-full rounded-lg border border-line bg-transparent px-3" value={value} onChange={(event) => onChange(event.target.value)} onBlur={onBlur} />}
       {source === "verify" && onApprove ? <button type="button" className="mt-2 h-11 rounded-full border border-line px-4 text-sm" onClick={onApprove}>Approve</button> : null}
     </label>
   );

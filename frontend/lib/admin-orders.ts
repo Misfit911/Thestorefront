@@ -33,6 +33,7 @@ export type AdminOrder = {
   mpesaReceipt: string | null;
   createdAt: string;
   storeName: string;
+  currency: "KES" | "GBP";
   items: AdminOrderItem[];
 };
 
@@ -40,9 +41,10 @@ export async function listAdminOrders(storeId?: string | null): Promise<AdminOrd
   const [orderRows, itemRows, storeRows] = await Promise.all([
     storeId ? db.select().from(orders).where(eq(orders.storeId, storeId)).orderBy(desc(orders.createdAt)) : db.select().from(orders).orderBy(desc(orders.createdAt)),
     db.select().from(orderItems),
-    db.select({ id: stores.id, companyName: stores.companyName }).from(stores),
+    db.select({ id: stores.id, companyName: stores.companyName, currency: stores.currency }).from(stores),
   ]);
   const names = new Map(storeRows.map((store) => [store.id, store.companyName]));
+  const currencies = new Map(storeRows.map((store) => [store.id, store.currency === "GBP" ? "GBP" as const : "KES" as const]));
   return orderRows.map((order) => ({
     id: order.id,
     orderNumber: order.orderNumber,
@@ -65,6 +67,7 @@ export async function listAdminOrders(storeId?: string | null): Promise<AdminOrd
     mpesaReceipt: order.mpesaReceipt,
     createdAt: order.createdAt.toISOString(),
     storeName: names.get(order.storeId) ?? "Store",
+    currency: currencies.get(order.storeId) ?? "KES",
     items: itemRows
       .filter((item) => item.orderId === order.id)
       .map((item) => ({

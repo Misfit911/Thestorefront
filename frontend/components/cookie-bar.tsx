@@ -71,10 +71,10 @@ export function CookieBar() {
               <button type="button" className="w-full rounded-full border border-[#d9d9d9] py-3.5 text-base" onClick={() => setView("preferences")}>
                 Preferences
               </button>
-              <button type="button" className="w-full rounded-full bg-black py-3.5 text-base text-canvas" onClick={() => save("necessary")}>
+              <button type="button" className="w-full rounded-full bg-ink py-3.5 text-base text-canvas" onClick={() => save("necessary")}>
                 Only necessary
               </button>
-              <button type="button" className="w-full rounded-full bg-black py-3.5 text-base text-canvas" onClick={() => save("all")}>
+              <button type="button" className="w-full rounded-full bg-ink py-3.5 text-base text-canvas" onClick={() => save("all")}>
                 Accept all
               </button>
             </div>

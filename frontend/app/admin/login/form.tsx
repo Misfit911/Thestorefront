@@ -16,6 +16,10 @@ export function LoginForm({
         Password
         <input name="password" type="password" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" />
       </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input name="remember" type="checkbox" />
+        Remember me
+      </label>
       {state?.error ? <p className="text-sm text-sale">{state.error}</p> : null}
       <button type="submit" disabled={pending} className="w-full rounded-full bg-ink py-3 text-sm text-canvas disabled:opacity-50">
         {pending ? "Signing in…" : "Sign in"}

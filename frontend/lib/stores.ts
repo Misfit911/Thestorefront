@@ -40,6 +40,7 @@ export function slugifyName(name: string) {
     .slice(0, 40);
 }
 
-export function hasDepartmentRoom(count: number) {
-  return count < MAX_DEPARTMENTS;
+export function hasDepartmentRoom(count: number, plan = "growth") {
+  const limit = plan === "custom" ? 15 : plan === "link" ? 5 : MAX_DEPARTMENTS;
+  return count < limit;
 }

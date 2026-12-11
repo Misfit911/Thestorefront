@@ -1,6 +1,9 @@
 import { cookies } from "next/headers";
+import { readStaffContext } from "@/lib/ai-studio/guard";
 import { ADMIN_COOKIE, readStoreSession, STORE_ADMIN_COOKIE, verifyPlatformSession } from "@/lib/auth";
+import { db } from "@/lib/db";
 import { getStoreById } from "@/lib/db/queries";
+import { aiStorageLedger } from "@/lib/db/schema";
 import { isSafeObjectKey } from "@/lib/images";
 import { putObject, storageConfigured } from "@/lib/storage";
 
@@ -25,8 +28,10 @@ export async function POST(request: Request) {
     const platform = await verifyPlatformSession(jar.get(ADMIN_COOKIE)?.value);
     const storeSession = await readStoreSession(jar.get(STORE_ADMIN_COOKIE)?.value);
     const store = storeSession ? await getStoreById(storeSession.storeId) : null;
+    const staff = await readStaffContext("either");
     const storeAllowed = Boolean(storeSession && store?.adminAccessEnabled && store.slug === storeSession.slug);
-    if (!platform && !storeAllowed) {
+    const staffAllowed = Boolean(staff?.storeId);
+    if (!platform && !storeAllowed && !staffAllowed) {
       return Response.json({ error: "Sign in to upload images" }, { status: 401 });
     }
     if (!storageConfigured()) return Response.json({ error: "Image storage is not configured" }, { status: 503 });
@@ -60,6 +65,17 @@ export async function POST(request: Request) {
         );
       }
       return Response.json({ error: "Image storage failed. Try again." }, { status: 500 });
+    }
+    const ownerId = staff?.storeId || store?.id || null;
+    if (ownerId) {
+      await db.insert(aiStorageLedger).values({
+        id: crypto.randomUUID(),
+        storeId: ownerId,
+        staffUserId: staff?.userId ?? null,
+        storageKey: key,
+        byteSize: buffer.length,
+        kind: "upload",
+      }).catch((error) => console.error("storage ledger", error));
     }
     return Response.json({ key });
   } catch (error) {

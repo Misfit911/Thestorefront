@@ -59,7 +59,7 @@ export function AiStudioPanel({
 }: {
   mode: "platform" | "store";
   storeId: string | null;
-  stores: { id: string; name: string }[];
+  stores: { id: string; name: string; currency?: string }[];
 }) {
   const [session, setSession] = useState<Session | null>(null);
   const [section, setSection] = useState<(typeof sections)[number][0]>("create");
@@ -217,7 +217,7 @@ function LoginForm({ google, onDone, onError }: { google: boolean; onDone: () =>
           await send("/api/admin/ai-studio/login", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
+            body: JSON.stringify({ email: form.get("email"), password: form.get("password"), remember: form.get("remember") === "on" }),
           });
           onDone();
         } catch (reason) {
@@ -229,6 +229,7 @@ function LoginForm({ google, onDone, onError }: { google: boolean; onDone: () =>
     >
       <label className="block text-sm">Email<input name="email" type="email" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
       <label className="block text-sm">Password<input name="password" type="password" required className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
+      <label className="flex items-center gap-2 text-sm"><input name="remember" type="checkbox" /> Remember me</label>
       <button type="submit" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-sm text-canvas disabled:opacity-50">{pending ? "Signing in…" : "Sign in"}</button>
       <button
         type="button"
@@ -280,18 +281,44 @@ function History({ storeId }: { storeId: string | null }) {
   );
 }
 
+const LIMIT_FIELDS = [
+  ["maxColours", "Colours per product"],
+  ["maxPhotosPerColour", "Photographs per colour"],
+  ["maxPhotosPerProduct", "Photographs per product"],
+  ["maxImageBytes", "Maximum original bytes"],
+  ["maxConcurrentUploads", "Concurrent uploads"],
+  ["maxMonthlyUploadBytes", "Monthly original bytes"],
+  ["maxStorageBytes", "Managed storage bytes"],
+  ["maxGenerationsPerHour", "Generations per hour"],
+  ["maxRegenerationsPerHour", "Regenerations per hour"],
+] as const;
+
+function LimitFields({ values, onChange }: { values: Limits; onChange: (next: Limits) => void }) {
+  return (
+    <>
+      {LIMIT_FIELDS.map(([key, label]) => (
+        <label key={key} className="block text-sm">{label}
+          <input type="number" className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={values[key]} onChange={(event) => onChange({ ...values, [key]: Number(event.target.value) })} />
+        </label>
+      ))}
+    </>
+  );
+}
+
 function Settings({
   stores,
   onError,
   onNotice,
 }: {
-  stores: { id: string; name: string }[];
+  stores: { id: string; name: string; currency?: string }[];
   onError: (message: string) => void;
   onNotice: (message: string) => void;
 }) {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [prompt, setPrompt] = useState(DEFAULT_SYSTEM_PROMPT);
   const [limits, setLimits] = useState<Limits | null>(null);
+  const [presets, setPresets] = useState<Record<"link" | "growth" | "custom", Limits> | null>(null);
+  const [ownLimits, setOwnLimits] = useState(false);
   const [staff, setStaff] = useState<{ id: string; email: string; fullName: string; role: string; disabled: boolean }[]>([]);
   const [promptStore, setPromptStore] = useState(stores[0]?.id ?? "");
 
@@ -299,12 +326,14 @@ function Settings({
     const [providerJson, promptJson, limitsJson, staffJson] = await Promise.all([
       send<{ providers: Provider[] }>("/api/admin/ai-studio/providers"),
       send<{ prompt: { body: string } | null }>(`/api/admin/ai-studio/prompts${storeForPrompt ? `?storeId=${encodeURIComponent(storeForPrompt)}` : ""}`),
-      send<{ limits: Limits }>("/api/admin/ai-studio/limits"),
+      send<{ limits?: Limits; presets?: Record<"link" | "growth" | "custom", Limits>; own?: boolean }>(`/api/admin/ai-studio/limits${storeForPrompt ? `?storeId=${encodeURIComponent(storeForPrompt)}` : ""}`),
       send<{ staff: { id: string; email: string; fullName: string; role: string; disabled: boolean }[] }>("/api/admin/ai-studio/staff"),
     ]);
     setProviders(providerJson.providers);
     setPrompt(promptJson.prompt?.body || DEFAULT_SYSTEM_PROMPT);
-    setLimits(limitsJson.limits);
+    setLimits(limitsJson.limits ?? null);
+    setPresets(limitsJson.presets ?? null);
+    setOwnLimits(Boolean(limitsJson.own));
     setStaff(staffJson.staff);
   }
 
@@ -385,7 +414,7 @@ function Settings({
               void reload(next).catch((reason: unknown) => onError(reason instanceof Error ? reason.message : "Settings could not be loaded"));
             }}
           >
-            <option value="">Platform fallback</option>
+            <option value="">All stores</option>
             {stores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}
           </select>
         </label>
@@ -395,6 +424,34 @@ function Settings({
         <button type="button" className="text-sm underline" onClick={() => setPrompt(DEFAULT_SYSTEM_PROMPT)}>Use the suggested prompt</button>
         <button type="submit" className="ml-3 rounded-full bg-ink px-4 py-2 text-sm text-canvas">Save prompt</button>
       </form>
+      {presets ? (
+        <div className="space-y-6">
+          {(["link", "growth", "custom"] as const).map((plan) => (
+            <form
+              key={plan}
+              className="grid gap-2 rounded-2xl border border-line p-4 sm:grid-cols-2"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                try {
+                  await send("/api/admin/ai-studio/limits", {
+                    method: "PUT",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ ...presets[plan], plan }),
+                  });
+                  onNotice(`${plan === "custom" ? "Custom Brand" : plan === "growth" ? "Growth" : "Link"} limits saved`);
+                  await reload("");
+                } catch (reason) {
+                  onError(reason instanceof Error ? reason.message : "Limits could not be saved");
+                }
+              }}
+            >
+              <h3 className="text-sm font-medium sm:col-span-2">{plan === "custom" ? "Custom Brand" : plan === "growth" ? "Growth" : "Link"} limits</h3>
+              <LimitFields values={presets[plan]} onChange={(next) => setPresets({ ...presets, [plan]: next })} />
+              <button type="submit" className="rounded-full bg-ink px-4 py-2 text-sm text-canvas sm:col-span-2">Save {plan === "custom" ? "Custom Brand" : plan === "growth" ? "Growth" : "Link"} limits</button>
+            </form>
+          ))}
+        </div>
+      ) : null}
       {limits ? (
         <form
           className="grid gap-2 sm:grid-cols-2"
@@ -404,37 +461,38 @@ function Settings({
               await send("/api/admin/ai-studio/limits", {
                 method: "PUT",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify(limits),
+                body: JSON.stringify({ ...limits, storeId: promptStore }),
               });
               onNotice("Limits saved");
+              await reload(promptStore);
             } catch (reason) {
               onError(reason instanceof Error ? reason.message : "Limits could not be saved");
             }
           }}
         >
-          {(
-            [
-              ["maxColours", "Colours per product"],
-              ["maxPhotosPerColour", "Photographs per colour"],
-              ["maxPhotosPerProduct", "Photographs per product"],
-              ["maxImageBytes", "Maximum original bytes"],
-              ["maxConcurrentUploads", "Concurrent uploads"],
-              ["maxMonthlyUploadBytes", "Monthly original bytes"],
-              ["maxStorageBytes", "Managed storage bytes"],
-              ["maxGenerationsPerHour", "Generations per hour"],
-              ["maxRegenerationsPerHour", "Regenerations per hour"],
-            ] as const
-          ).map(([key, label]) => (
-            <label key={key} className="block text-sm">{label}
-              <input
-                type="number"
-                className="mt-1 w-full rounded-lg border border-line px-3 py-2"
-                value={limits[key]}
-                onChange={(event) => setLimits({ ...limits, [key]: Number(event.target.value) })}
-              />
-            </label>
-          ))}
+          <LimitFields values={limits} onChange={setLimits} />
           <button type="submit" className="rounded-full bg-ink px-4 py-2 text-sm text-canvas sm:col-span-2">Save limits</button>
+          {ownLimits ? (
+            <button
+              type="button"
+              className="text-sm underline sm:col-span-2"
+              onClick={async () => {
+                try {
+                  await send("/api/admin/ai-studio/limits", {
+                    method: "PUT",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ ...limits, storeId: promptStore, reset: true }),
+                  });
+                  onNotice("This shop now uses its plan limits");
+                  await reload(promptStore);
+                } catch (reason) {
+                  onError(reason instanceof Error ? reason.message : "Limits could not be reset");
+                }
+              }}
+            >
+              Use plan limits
+            </button>
+          ) : <p className="text-sm text-muted sm:col-span-2">This shop uses its plan limits.</p>}
         </form>
       ) : null}
       <StaffInvite stores={stores} staff={staff} onChanged={reload} onError={onError} onNotice={onNotice} />
@@ -524,7 +582,7 @@ function StaffInvite({
   onError,
   onNotice,
 }: {
-  stores: { id: string; name: string }[];
+  stores: { id: string; name: string; currency?: string }[];
   staff: { id: string; email: string; fullName: string; role: string; disabled: boolean }[];
   onChanged: () => Promise<void>;
   onError: (message: string) => void;

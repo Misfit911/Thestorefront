@@ -12,10 +12,12 @@ export type GenerationInput = {
   image: Buffer;
   mimeType: string;
   systemPrompt: string;
+  industry?: string;
   additionalPrompt?: string;
   sizes: string[];
   colours?: string[];
   departments?: string[];
+  serviceDepartments?: string[];
   categories?: { department: string; names: string[] }[];
   mode?: "catalogue" | "commerce";
   priceKes?: number | null;

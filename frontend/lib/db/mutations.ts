@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { kesToCents } from "@/lib/money";
 import { hashPassword } from "@/lib/passwords";
 import { safeWebUrl } from "@/lib/web-url";
@@ -8,6 +8,7 @@ import {
   departments,
   heroes,
   highlights,
+  platformNotices,
   platformSettings,
   productColors,
   productDepartments,
@@ -18,11 +19,16 @@ import {
   storeApplications,
   stores,
   subscribers,
+  aiStorageLedger,
 } from "@/lib/db/schema";
+import { sealInstagramUserId } from "@/lib/commerce/instagram";
+import { departmentCatalogue, departmentLimit, marketFor } from "@/lib/industries";
 import { planOffer, productCap, trialEndFrom } from "@/lib/plans";
+import { deleteObject } from "@/lib/storage";
 import { ensureCustomsStore } from "@/lib/db/customs-store";
 import { CUSTOMS_SLUG, hasDepartmentRoom, isValidStoreSlug, slugifyName } from "@/lib/stores";
 import { seedStoreContent } from "@/lib/db/store-content";
+import { resetStoreLimits } from "@/lib/db/ai-studio";
 import { deleteThemeFile, renameThemeFile, writeThemeFile } from "@/lib/theme-file";
 import type { ProductInput } from "@/lib/validators";
 
@@ -78,6 +84,11 @@ export async function createStore(input: {
   hoursOpen?: string;
   hoursClose?: string;
   setupPaid?: boolean;
+  industry?: string;
+  country?: string;
+  currency?: string;
+  timezone?: string;
+  instagramUserId?: string;
 }) {
   if (!isValidStoreSlug(input.slug)) throw new StoreEditError("Use a path of letters, numbers, hyphens, or underscores");
   const [taken] = await db.select({ id: stores.id }).from(stores).where(eq(stores.slug, input.slug)).limit(1);
@@ -104,8 +115,17 @@ export async function createStore(input: {
     hoursOpen: input.hoursOpen ?? "09:00",
     hoursClose: input.hoursClose ?? "18:00",
     plan: input.plan ?? "link",
+    industry: input.industry || "apparel",
+    catalogueReady: false,
+    country: input.country || "KE",
+    currency: input.currency || "KES",
+    timezone: input.timezone || "Africa/Nairobi",
+    storePrompt: "",
     setupPaid: input.setupPaid ?? false,
     trialEndsAt: input.subscriptionStatus === "trial" ? trialEndFrom() : null,
+    pickupEnabled: true,
+    deliveryEnabled: true,
+    ...(input.instagramUserId !== undefined ? sealInstagramUserId(input.instagramUserId) : {}),
   });
   await writeThemeFile(input.slug);
   await seedStoreContent(id);
@@ -134,6 +154,9 @@ export async function updateStoreRegistry(input: {
   hoursOpen?: string;
   hoursClose?: string;
   setupPaid?: boolean;
+  industry?: string;
+  country?: string;
+  instagramUserId?: string;
 }) {
   if (!isValidStoreSlug(input.slug)) throw new StoreEditError("Use a path of letters, numbers, hyphens, or underscores");
   const [current] = await db.select().from(stores).where(eq(stores.id, input.id)).limit(1);
@@ -165,15 +188,38 @@ export async function updateStoreRegistry(input: {
       ...(input.hoursOpen !== undefined ? { hoursOpen: input.hoursOpen } : {}),
       ...(input.hoursClose !== undefined ? { hoursClose: input.hoursClose } : {}),
       ...(input.setupPaid !== undefined ? { setupPaid: input.setupPaid } : {}),
+      ...(input.industry ? { industry: input.industry } : {}),
+      ...(input.country ? { country: input.country, currency: marketFor(input.country).currency, timezone: marketFor(input.country).timezone } : {}),
+      ...(input.instagramUserId !== undefined ? sealInstagramUserId(input.instagramUserId) : {}),
     })
     .where(eq(stores.id, input.id));
+  if (input.instagramUserId?.trim()) {
+    await db.delete(platformNotices).where(and(eq(platformNotices.storeId, input.id), eq(platformNotices.target, "instagram")));
+  }
   if (input.slug !== current.slug) await renameThemeFile(current.slug, input.slug);
   return current.slug;
 }
 
+async function releaseStorageKeys(storeId: string, keys: string[]) {
+  const unique = [...new Set(keys.map((key) => key.trim()).filter((key) => key.length > 0 && !key.startsWith("http") && !key.startsWith("/")))];
+  if (unique.length === 0) return;
+  await db
+    .update(aiStorageLedger)
+    .set({ releasedAt: new Date() })
+    .where(and(eq(aiStorageLedger.storeId, storeId), inArray(aiStorageLedger.storageKey, unique)));
+  await Promise.all(unique.map((key) => deleteObject(key).catch((error) => console.error("storage delete", error))));
+}
+
 export async function deleteStore(id: string) {
-  const [store] = await db.select({ id: stores.id, slug: stores.slug }).from(stores).where(eq(stores.id, id)).limit(1);
+  const [store] = await db.select().from(stores).where(eq(stores.id, id)).limit(1);
   if (!store) throw new StoreEditError("Store was not found");
+  const [ledger, imageRows, heroRows, highlightRows] = await Promise.all([
+    db.select({ storageKey: aiStorageLedger.storageKey }).from(aiStorageLedger).where(and(eq(aiStorageLedger.storeId, id), isNull(aiStorageLedger.releasedAt))),
+    db.select({ image: productImages.image }).from(productImages).innerJoin(products, eq(products.id, productImages.productId)).where(eq(products.storeId, id)),
+    db.select({ image: heroes.image }).from(heroes).where(eq(heroes.storeId, id)),
+    db.select({ image: highlights.image }).from(highlights).where(eq(highlights.storeId, id)),
+  ]);
+  await releaseStorageKeys(id, [store.logo, ...ledger.map((row) => row.storageKey), ...imageRows.map((row) => row.image), ...heroRows.map((row) => row.image), ...highlightRows.map((row) => row.image)]);
   await db.delete(subscribers).where(eq(subscribers.storeId, id));
   await db.update(storeApplications).set({ storeId: null }).where(eq(storeApplications.storeId, id));
   await db.delete(stores).where(eq(stores.id, id));
@@ -249,10 +295,122 @@ export async function saveSettings(
   if (!updated) throw new StoreEditError("Store was not found");
 }
 
-export async function addDepartment(storeId: string, name: string) {
-  const [store] = await db.select({ slug: stores.slug }).from(stores).where(eq(stores.id, storeId)).limit(1);
+export async function saveProfileSettings(
+  storeId: string,
+  input: {
+    companyName: string;
+    logo: string;
+    description: string;
+    socialUrl: string;
+    pickupAddress: string;
+    password?: string;
+    phone: string;
+    email: string;
+    location: string;
+    locationUrl: string;
+    hoursDays: string;
+    hoursOpen: string;
+    hoursClose: string;
+  },
+) {
+  const [updated] = await db
+    .update(stores)
+    .set({
+      companyName: input.companyName,
+      logo: input.logo,
+      description: input.description,
+      socialUrl: safeWebUrl(input.socialUrl),
+      pickupAddress: input.pickupAddress,
+      ...(input.password ? { passwordHash: await hashPassword(input.password) } : {}),
+      phone: input.phone,
+      email: input.email,
+      location: input.location,
+      locationUrl: input.locationUrl,
+      hoursDays: input.hoursDays,
+      hoursOpen: input.hoursOpen,
+      hoursClose: input.hoursClose,
+    })
+    .where(eq(stores.id, storeId))
+    .returning({ id: stores.id });
+  if (!updated) throw new StoreEditError("Store was not found");
+}
+
+export async function savePaymentSettings(
+  storeId: string,
+  input: {
+    deliveryFeeKes: number;
+    freeDeliveryThresholdKes: number;
+    pickupEnabled: boolean;
+    deliveryEnabled: boolean;
+    mtaaniAccount: string;
+    mpesaShortcode: string;
+    mpesaPasskey: string;
+    mpesaConsumerKey: string;
+    mpesaConsumerSecret: string;
+    stripePublishableKey: string;
+    stripeSecretKey: string;
+  },
+) {
+  if (input.pickupEnabled) {
+    const [row] = await db.select({ pickupAddress: stores.pickupAddress }).from(stores).where(eq(stores.id, storeId)).limit(1);
+    if (!row?.pickupAddress.trim()) throw new StoreEditError("Pickup address: add a pickup address");
+  }
+  const [updated] = await db
+    .update(stores)
+    .set({
+      deliveryFeeCents: kesToCents(input.deliveryFeeKes),
+      freeDeliveryThresholdCents: kesToCents(input.freeDeliveryThresholdKes),
+      pickupEnabled: input.pickupEnabled,
+      deliveryEnabled: input.deliveryEnabled,
+      mtaaniAccount: input.mtaaniAccount,
+      mpesaShortcode: input.mpesaShortcode,
+      mpesaPasskey: input.mpesaPasskey,
+      mpesaConsumerKey: input.mpesaConsumerKey,
+      mpesaConsumerSecret: input.mpesaConsumerSecret,
+      stripePublishableKey: input.stripePublishableKey,
+      stripeSecretKey: input.stripeSecretKey,
+    })
+    .where(eq(stores.id, storeId))
+    .returning({ id: stores.id });
+  if (!updated) throw new StoreEditError("Store was not found");
+}
+
+export async function saveAnnouncement(storeId: string, announcement: string) {
+  const text = announcement.trim();
+  if (!text) throw new StoreEditError("Write an announcement");
+  if (text.length > 2000) throw new StoreEditError("Keep the announcement under 2000 characters");
+  const updated = await db.update(stores).set({ announcement: text }).where(eq(stores.id, storeId)).returning({ id: stores.id });
+  if (updated.length === 0) throw new StoreEditError("Store was not found");
+}
+
+export async function saveStorePrompt(storeId: string, storePrompt: string) {
+  const updated = await db.update(stores).set({ storePrompt: storePrompt.trim() }).where(eq(stores.id, storeId)).returning({ id: stores.id });
+  if (updated.length === 0) throw new StoreEditError("Store was not found");
+}
+
+export async function changeShopPlan(storeId: string, next: "link" | "growth") {
+  const [store] = await db.select({ plan: stores.plan }).from(stores).where(eq(stores.id, storeId)).limit(1);
+  if (!store) throw new StoreEditError("Store was not found");
+  if (store.plan === next) return;
+  if (next === "link") {
+    const active = await db
+      .select({ id: products.id })
+      .from(products)
+      .where(and(eq(products.storeId, storeId), eq(products.active, true)))
+      .orderBy(desc(products.updatedAt));
+    const hide = active.slice(30).map((row) => row.id);
+    if (hide.length > 0) await db.update(products).set({ active: false, updatedAt: new Date() }).where(inArray(products.id, hide));
+  }
+  await db.update(stores).set({ plan: next }).where(eq(stores.id, storeId));
+  await resetStoreLimits(storeId);
+}
+
+export async function addDepartment(storeId: string, name: string, source?: { id: string; kind: string }) {
+  const [store] = await db.select({ slug: stores.slug, plan: stores.plan }).from(stores).where(eq(stores.id, storeId)).limit(1);
   const rows = await db.select().from(departments).where(eq(departments.storeId, storeId));
-  if (store?.slug !== CUSTOMS_SLUG && !hasDepartmentRoom(rows.length)) throw new StoreEditError("A store can have at most 10 main categories");
+  if (store?.slug !== CUSTOMS_SLUG && !hasDepartmentRoom(rows.length, store?.plan ?? "link")) {
+    throw new StoreEditError("upgrade your plan to add more departments");
+  }
   const base = slugifyName(name);
   if (!base) throw new StoreEditError("Use a category name with letters or numbers");
   let slug = base;
@@ -261,13 +419,40 @@ export async function addDepartment(storeId: string, name: string) {
     slug = `${base}-${suffix}`.slice(0, 40);
     suffix += 1;
   }
+  const id = crypto.randomUUID();
+  const sort = rows.reduce((max, row) => Math.max(max, row.sort), -1) + 1;
+  const trimmed = name.trim();
   await db.insert(departments).values({
-    id: crypto.randomUUID(),
+    id,
     storeId,
     slug,
-    name: name.trim(),
-    sort: rows.reduce((max, row) => Math.max(max, row.sort), -1) + 1,
+    name: trimmed,
+    sort,
+    sourceId: source?.id ?? "",
+    sourceKind: source?.kind ?? "",
   });
+  const home = await db.select({ id: heroes.id }).from(heroes).where(and(eq(heroes.storeId, storeId), isNull(heroes.department)));
+  await db.insert(heroes).values({
+    id: crypto.randomUUID(),
+    storeId,
+    slot: "department",
+    department: slug,
+    sort: home.length,
+    eyebrow: "",
+    headline: trimmed,
+    image: "",
+    buttonLabel: "Shop",
+  });
+  return { id, slug, name: trimmed, sort, sourceId: source?.id ?? "", sourceKind: source?.kind ?? "" };
+}
+
+export async function renameDepartment(storeId: string, id: string, name: string) {
+  const trimmed = name.trim();
+  if (!trimmed) throw new StoreEditError("Enter a department name");
+  const [department] = await db.select().from(departments).where(and(eq(departments.id, id), eq(departments.storeId, storeId))).limit(1);
+  if (!department) throw new StoreEditError("Department was not found");
+  await db.update(departments).set({ name: trimmed }).where(eq(departments.id, department.id));
+  await db.update(heroes).set({ headline: trimmed }).where(and(eq(heroes.storeId, storeId), eq(heroes.department, department.slug)));
 }
 
 export async function deleteDepartment(storeId: string, id: string) {
@@ -287,6 +472,68 @@ export async function deleteDepartment(storeId: string, id: string) {
   await db.delete(categories).where(and(eq(categories.storeId, storeId), eq(categories.department, department.slug)));
   await db.delete(heroes).where(and(eq(heroes.storeId, storeId), eq(heroes.department, department.slug)));
   await db.delete(departments).where(eq(departments.id, department.id));
+}
+
+function sameDepartmentName(left: string, right: string) {
+  return left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
+function catalogueCopies<T extends { sourceKind: string; sourceId: string; name: string }>(rows: T[], kind: string, id: string, name: string) {
+  return rows.filter((row) => (row.sourceKind === kind && row.sourceId === id) || (row.sourceKind === "" && row.sourceId === "" && sameDepartmentName(row.name, name)));
+}
+
+export async function chooseCatalogueEntry(
+  storeId: string,
+  input: { departmentId: string; categoryId?: string; selected: boolean },
+) {
+  const [store] = await db.select({ slug: stores.slug, plan: stores.plan, industry: stores.industry }).from(stores).where(eq(stores.id, storeId)).limit(1);
+  if (!store) throw new StoreEditError("Store was not found");
+  const catalogue = departmentCatalogue(store.industry);
+  const builtin = catalogue.find((entry) => entry.id === input.departmentId);
+  if (!builtin) throw new StoreEditError("That department is not in this shop's industry");
+  const category = input.categoryId ? builtin.categories.find((entry) => entry.id === input.categoryId) : undefined;
+  if (input.categoryId && !category) throw new StoreEditError("That category is not in this department");
+  const rows = await db.select().from(departments).where(eq(departments.storeId, storeId));
+  const parentKind = builtin.listing === "service" ? "service" : "department";
+  const childKind = builtin.listing === "service" ? "service-category" : "category";
+  const parents = catalogueCopies(rows, parentKind, builtin.id, builtin.name);
+  const children = builtin.categories.flatMap((entry) => catalogueCopies(rows, childKind, entry.id, entry.name));
+  const target = category ? catalogueCopies(rows, "category", category.id, category.name) : parents;
+  const removing = input.selected ? (category ? parents : children).filter((row) => !target.some((kept) => kept.id === row.id)) : target;
+  const adding = input.selected && target.length === 0 ? 1 : 0;
+  const nextCount = rows.length - removing.length + adding;
+  const limit = departmentLimit(store.plan);
+  if (store.slug !== CUSTOMS_SLUG && nextCount > limit) {
+    throw new StoreEditError("upgrade your plan to add more departments");
+  }
+  for (const row of removing) {
+    const used = await db
+      .select({ productId: productDepartments.productId })
+      .from(productDepartments)
+      .innerJoin(products, eq(products.id, productDepartments.productId))
+      .where(and(eq(products.storeId, storeId), eq(productDepartments.department, row.slug)))
+      .limit(1);
+    if (used.length > 0) throw new StoreEditError(`Move products out of ${row.name} before changing this selection`);
+  }
+  for (const row of removing) await deleteDepartment(storeId, row.id);
+  if (!input.selected) return;
+  const slug = target[0]?.slug ?? (await addDepartment(storeId, category ? category.name : builtin.name, {
+    id: category ? category.id : builtin.id,
+    kind: category ? childKind : parentKind,
+  })).slug;
+  if (!category) {
+    const existing = await db.select().from(categories).where(and(eq(categories.storeId, storeId), eq(categories.department, slug)));
+    const missing = builtin.categories.filter((entry) => !existing.some((row) => sameDepartmentName(row.name, entry.name)));
+    if (missing.length > 0) {
+      await db.insert(categories).values(missing.map((entry, index) => ({
+        id: crypto.randomUUID(),
+        storeId,
+        name: entry.name,
+        department: slug,
+        sort: existing.length + index,
+      })));
+    }
+  }
 }
 
 export async function addHero(input: {
@@ -347,16 +594,17 @@ export async function deleteHero(storeId: string, id: string) {
   await db.delete(heroes).where(and(eq(heroes.id, id), eq(heroes.storeId, storeId)));
 }
 
-export async function addHighlight(storeId: string, image: string, productId: string) {
-  const [product] = await db
-    .select({ id: products.id })
-    .from(products)
-    .where(and(eq(products.id, productId), eq(products.storeId, storeId)))
+export async function addHighlight(storeId: string, image: string, categoryName: string) {
+  const name = categoryName.trim();
+  const [category] = await db
+    .select({ name: categories.name })
+    .from(categories)
+    .where(and(eq(categories.storeId, storeId), eq(categories.name, name)))
     .limit(1);
-  if (!product) throw new StoreEditError("Choose a product that is already in this shop");
+  if (!category) throw new StoreEditError("Choose a category that is already in this shop");
   const rows = await db.select().from(highlights).where(eq(highlights.storeId, storeId));
   const sort = rows.reduce((max, row) => Math.max(max, row.sort), -1) + 1;
-  await db.insert(highlights).values({ id: crypto.randomUUID(), storeId, image, sort, productId });
+  await db.insert(highlights).values({ id: crypto.randomUUID(), storeId, image, sort, categoryName: category.name, productId: null });
 }
 
 export async function deleteHighlight(storeId: string, id: string) {
@@ -397,13 +645,16 @@ export async function addCategory(storeId: string, name: string, department: str
     .select()
     .from(categories)
     .where(and(eq(categories.storeId, storeId), eq(categories.department, department)));
+  const id = crypto.randomUUID();
+  const sort = rows.length;
   await db.insert(categories).values({
-    id: crypto.randomUUID(),
+    id,
     storeId,
     name,
     department,
-    sort: rows.length,
+    sort,
   });
+  return { id, name, department, sort };
 }
 
 export async function deleteCategory(storeId: string, id: string) {
@@ -489,6 +740,11 @@ export async function setProductActive(storeId: string, id: string, active: bool
 export async function deleteProduct(storeId: string, id: string) {
   const [existing] = await db.select().from(products).where(eq(products.id, id)).limit(1);
   if (!existing || !(await editorOwns(storeId, existing.storeId))) return;
+  const [imageRows, ledger] = await Promise.all([
+    db.select({ image: productImages.image }).from(productImages).where(eq(productImages.productId, id)),
+    db.select({ storageKey: aiStorageLedger.storageKey }).from(aiStorageLedger).where(and(eq(aiStorageLedger.productId, id), isNull(aiStorageLedger.releasedAt))),
+  ]);
+  await releaseStorageKeys(existing.storeId, [...imageRows.map((row) => row.image), ...ledger.map((row) => row.storageKey)]);
   await db.transaction(async (tx) => {
     await tx.delete(productImages).where(eq(productImages.productId, id));
     await tx.delete(productSizes).where(eq(productSizes.productId, id));
@@ -502,7 +758,7 @@ export async function deleteProduct(storeId: string, id: string) {
 export async function upsertProduct(storeId: string, input: ProductInput) {
   const id = input.id ?? crypto.randomUUID();
   const [existing] = await db.select().from(products).where(eq(products.id, id)).limit(1);
-  const [editor] = await db.select({ slug: stores.slug }).from(stores).where(eq(stores.id, storeId)).limit(1);
+  const [editor] = await db.select({ slug: stores.slug, plan: stores.plan }).from(stores).where(eq(stores.id, storeId)).limit(1);
   const customs = editor?.slug === CUSTOMS_SLUG;
   if (existing && existing.storeId !== storeId && !customs) throw new StoreEditError("Product was not found");
   if (!existing && customs) throw new StoreEditError("Add this product from the shop that sells it");
@@ -521,7 +777,7 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
       deliveryReturns: input.deliveryReturns,
       priceCents: kesToCents(input.priceKes),
       compareAtPriceCents: input.compareAtKes == null ? null : kesToCents(input.compareAtKes),
-      membersOnly: input.membersOnly,
+      membersOnly: editor?.plan === "link" ? false : input.membersOnly,
       badge: input.badge || null,
       gender: input.gender,
       kids: input.kids,
@@ -533,6 +789,8 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
       ...(input.seoTitle !== undefined ? { seoTitle: input.seoTitle } : {}),
       ...(input.seoDescription !== undefined ? { seoDescription: input.seoDescription } : {}),
       ...(input.marketing !== undefined ? { marketing: input.marketing } : {}),
+      ...(input.details ? { details: input.details } : {}),
+      listingKind: input.listingKind,
       updatedAt: new Date(),
     };
     const [row] = await tx.select().from(products).where(eq(products.id, id));
@@ -612,17 +870,19 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
         category: entry.category,
       })),
     );
-    await tx.insert(productImages).values(
-      input.images.map((image, index) => ({
-        id: crypto.randomUUID(),
-        productId: id,
-        colorId: image.colorName ? (colorIds.get(image.colorName.toLowerCase()) ?? null) : null,
-        image: image.image,
-        alt: image.alt || input.name,
-        sort: index,
-      })),
-    );
+    if (input.images.length > 0) {
+      await tx.insert(productImages).values(
+        input.images.map((image, index) => ({
+          id: crypto.randomUUID(),
+          productId: id,
+          colorId: image.colorName ? (colorIds.get(image.colorName.toLowerCase()) ?? null) : null,
+          image: image.image,
+          alt: image.alt || input.name,
+          sort: index,
+        })),
+      );
+    }
   });
   await ensureCustomsStore();
-  return { storeId: ownerId };
+  return { storeId: ownerId, id };
 }

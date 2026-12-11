@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { setStaffCookie } from "@/lib/ai-studio/guard";
-import { sessionForUser } from "@/lib/commerce/accounts";
+import { openPendingShop, sessionForUser } from "@/lib/commerce/accounts";
 import { storeSlugForStaff } from "@/lib/commerce/access";
 import { checkVerificationCode } from "@/lib/commerce/verify";
 import { findStaffByEmail } from "@/lib/db/ai-studio";
@@ -24,8 +24,11 @@ export async function POST(request: Request) {
   if ("error" in checked) return Response.json({ error: checked.error }, { status: 400 });
   const user = await findStaffByEmail(parsed.data.email.toLowerCase());
   if (!user) return Response.json({ error: "That code does not match." }, { status: 400 });
+  const opened = await openPendingShop(checked.userId);
+  if ("error" in opened) return Response.json({ error: opened.error }, { status: 400 });
   const session = await sessionForUser(checked.userId, request);
-  await setStaffCookie(session.token);
+  await setStaffCookie(session.token, false, "commerce");
+  if (opened.slug) return Response.json({ slug: opened.slug });
   const slug = await storeSlugForStaff({
     sessionId: "",
     userId: user.id,

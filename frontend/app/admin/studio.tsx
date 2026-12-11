@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Pencil, Trash2 } from "lucide-react";
 import {
   addCategoryAction,
   addDepartmentAction,
@@ -18,33 +19,43 @@ import {
   moveCategoryAction,
   moveDepartmentAction,
   moveHighlightAction,
+  renameDepartmentAction,
+  saveAnnouncementAction,
   saveHeroAction,
   savePlatformAction,
   saveProductAction,
   saveSettingsAction,
+  saveStorePromptAction,
+  sendNoticeAction,
   setProductActiveAction,
   setVariantQuantityAction,
   storeLogoutAction,
   updateStoreAction,
 } from "@/app/admin/actions";
+import { IconPlus } from "@/components/storefront/icons";
 import { OrdersPanel } from "@/app/admin/orders-panel";
 import { Accordion, ApplicationsPanel, DashboardPanel, FooterEditor, OnboardingPanel, SeenDot, StudioPush } from "@/components/admin/studio-extra";
 import { AiStudioPanel } from "@/components/admin/ai-studio-panel";
+import { inputClass, SaveNote, useSaveNote } from "@/components/commerce/save-note";
+import { ServiceForm } from "@/components/commerce/service-form";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { uploadImageFile } from "@/components/image-field";
+import { formatMoney } from "@/lib/money";
 import type { StockAlert } from "@/lib/types";
 import { ImageField } from "@/components/image-field";
 import { MediaImage } from "@/components/media-image";
 import type { ManagedStore } from "@/lib/db/queries";
 import { DEMO_DELIVERY_RETURNS } from "@/lib/policy";
-import { CUSTOMS_SLUG, MAX_DEPARTMENTS, MAX_PRODUCT_IMAGES } from "@/lib/stores";
+import { DepartmentCatalogue } from "@/components/commerce/department-catalogue";
+import { departmentLimit, departmentPresets, detailFields } from "@/lib/industries";
+import { CUSTOMS_SLUG, MAX_PRODUCT_IMAGES } from "@/lib/stores";
 import { stockCombinations } from "@/lib/stock";
 import { departmentLabel, type Department, type Gender, type Hero, type Product, type SourceShop, type StorefrontPayload } from "@/lib/types";
 
 type StudioMode = "platform" | "store";
-type Tab = "platform" | "stores" | "all-orders" | "dashboard" | "store" | "orders" | "catalogue" | "products" | "notifications" | "alerts" | "onboarding" | "ai-studio";
+type Tab = "platform" | "stores" | "all-orders" | "dashboard" | "store" | "orders" | "catalogue" | "products" | "notifications" | "alerts" | "notices" | "onboarding" | "ai-studio";
 type TabItem = [Tab, string, number];
-const TAB_IDS: Tab[] = ["platform", "stores", "all-orders", "dashboard", "store", "orders", "catalogue", "products", "notifications", "alerts", "onboarding", "ai-studio"];
+const TAB_IDS: Tab[] = ["platform", "stores", "all-orders", "dashboard", "store", "orders", "catalogue", "products", "notifications", "alerts", "notices", "onboarding", "ai-studio"];
 
 function isTab(value: string): value is Tab {
   return (TAB_IDS as string[]).includes(value);
@@ -62,7 +73,7 @@ function rememberTab(id: Tab) {
 
 function allowedTabs(mode: StudioMode, hasData: boolean): Tab[] {
   if (mode === "platform") {
-    const base: Tab[] = ["notifications", "platform", "stores", "all-orders", "onboarding", "ai-studio"];
+    const base: Tab[] = ["notifications", "notices", "platform", "stores", "all-orders", "onboarding", "ai-studio"];
     if (!hasData) return base;
     return [...base, "dashboard", "orders", "catalogue", "products", "store", "alerts"];
   }
@@ -76,6 +87,7 @@ export function Studio({
   stores,
   data,
   applications = [],
+  instagramRequests = [],
   alerts = [],
   placedCount = 0,
   orderStats = { todayCents: 0, placedCents: 0 },
@@ -86,6 +98,7 @@ export function Studio({
   stores: ManagedStore[];
   data: StorefrontPayload | null;
   applications?: { id: string; plan: string; businessName: string; phone: string; location: string; createdAt: Date | string }[];
+  instagramRequests?: { id: string; title: string; body: string }[];
   alerts?: StockAlert[];
   placedCount?: number;
   orderStats?: { todayCents: number; placedCents: number };
@@ -93,10 +106,19 @@ export function Studio({
 }) {
   const fallbackTab: Tab = data ? (mode === "store" ? "orders" : "dashboard") : mode === "platform" ? "notifications" : "store";
   const [tab, setTab] = useState<Tab>(startingTab(initialTab, allowedTabs(mode, Boolean(data)), fallbackTab));
+  const initialApplicationCount = applications.length + instagramRequests.length;
   const [orderCount, setOrderCount] = useState(placedCount);
-  useEffect(() => {
+  const [applicationCount, setApplicationCount] = useState(initialApplicationCount);
+  const [syncedPlacedCount, setSyncedPlacedCount] = useState(placedCount);
+  const [syncedApplicationCount, setSyncedApplicationCount] = useState(initialApplicationCount);
+  if (placedCount !== syncedPlacedCount) {
+    setSyncedPlacedCount(placedCount);
     setOrderCount(placedCount);
-  }, [placedCount]);
+  }
+  if (initialApplicationCount !== syncedApplicationCount) {
+    setSyncedApplicationCount(initialApplicationCount);
+    setApplicationCount(initialApplicationCount);
+  }
   useEffect(() => {
     const storeId = data?.storeId ?? "";
     let stopped = false;
@@ -121,6 +143,22 @@ export function Studio({
       navigator.serviceWorker?.removeEventListener("message", onMessage);
     };
   }, [data?.storeId]);
+  useEffect(() => {
+    if (mode !== "platform") return;
+    let stopped = false;
+    async function loadApplications() {
+      const response = await fetch("/api/studio/applications-count", { cache: "no-store" });
+      if (!response.ok || stopped) return;
+      const json = (await response.json()) as { count?: number };
+      if (typeof json.count === "number") setApplicationCount(json.count);
+    }
+    void loadApplications();
+    const timer = window.setInterval(() => void loadApplications(), 60_000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [mode]);
   useEffect(() => {
     const start = window.location.pathname;
     const link = document.querySelector('link[rel="manifest"]') ?? document.createElement("link");
@@ -147,8 +185,9 @@ export function Studio({
       ];
   const alertTab: TabItem = ["alerts", "Alerts", alerts.length];
   const platformMenu: TabItem[] = [
-    ["notifications", "Applications", applications.length],
+    ["notifications", "Applications", applicationCount],
     ["platform", "Platform", 0],
+    ["notices", "System notices", 0],
     ["stores", "Stores", 0],
     ["all-orders", "Orders", orderCount],
     ["ai-studio", "AI Product Studio", 0],
@@ -173,7 +212,7 @@ export function Studio({
                 {label}
                 {mode === "platform" && data && id === "orders" ? <span className="mt-0.5 block text-xs opacity-70">{data.settings.companyName}</span> : null}
               </span>
-              {count > 0 ? <span className="rounded-full bg-sale px-2 text-xs text-canvas">{count}</span> : null}
+              {count > 0 ? <span className={`rounded-full px-2 text-xs ${tab === id ? "bg-canvas text-ink" : "bg-ink text-canvas"}`}>{count}</span> : null}
             </button>
           ))}
         </nav>
@@ -198,7 +237,7 @@ export function Studio({
               <button key={id} type="button" onClick={() => openTab(id)} className={`relative shrink-0 rounded-full px-4 py-2 text-sm ${tab === id ? "bg-white text-ink" : "bg-white/15 text-canvas"}`}>
                 {label}
                 {mode === "platform" && data && id === "orders" ? <span className="ml-1 text-xs opacity-70">{data.settings.companyName}</span> : null}
-                {count > 0 ? <span className="ml-2 rounded-full bg-sale px-1.5 text-[10px] text-canvas">{count}</span> : null}
+                {count > 0 ? <span className="ml-2 rounded-full bg-ink px-1.5 text-[10px] text-canvas">{count}</span> : null}
               </button>
             ))}
           </nav>
@@ -215,8 +254,9 @@ export function Studio({
         </header>
         <div className="mx-auto min-w-0 max-w-5xl px-4 py-4 pb-16 [&_form]:min-w-0 [&_input]:max-w-full [&_input]:min-w-0 [&_select]:max-w-full [&_textarea]:max-w-full">
           {tab === "platform" ? <PlatformForm platform={platform} /> : null}
+          {tab === "notices" && mode === "platform" ? <NoticesPanel stores={stores} /> : null}
           {tab === "stores" ? <StoresPanel stores={stores} /> : null}
-          {tab === "notifications" && mode === "platform" ? <ApplicationsPanel applications={applications} /> : null}
+          {tab === "notifications" && mode === "platform" ? <ApplicationsPanel applications={applications} instagramRequests={instagramRequests} /> : null}
           {(tab === "notifications" && mode === "store") || tab === "alerts" ? (
             <section className="rounded-2xl bg-white p-4">
               <h2 className="text-lg font-medium">Alerts</h2>
@@ -259,7 +299,7 @@ export function Studio({
             <AiStudioPanel
               mode={mode}
               storeId={data?.storeId ?? null}
-              stores={mode === "platform" ? stores.filter((store) => store.slug !== CUSTOMS_SLUG).map((store) => ({ id: store.id, name: store.companyName })) : data && data.settings.slug !== CUSTOMS_SLUG ? [{ id: data.storeId, name: data.settings.companyName }] : []}
+              stores={mode === "platform" ? stores.filter((store) => store.slug !== CUSTOMS_SLUG).map((store) => ({ id: store.id, name: store.companyName, currency: store.currency })) : data && data.settings.slug !== CUSTOMS_SLUG ? [{ id: data.storeId, name: data.settings.companyName, currency: data.settings.currency }] : []}
             />
           ) : null}
           {tab === "onboarding" ? <OnboardingPanel mode={mode} /> : null}
@@ -287,47 +327,20 @@ function Notice({ message }: { message: string | null }) {
 export function AnnouncementForm({ data }: { data: StorefrontPayload }) {
   const router = useRouter();
   const [announcement, setAnnouncement] = useState(data.settings.announcement);
-  const [message, setMessage] = useState<string | null>(null);
+  const save = useSaveNote();
   return (
     <form
       className="space-y-3"
       onSubmit={async (event) => {
         event.preventDefault();
-        const result = await saveSettingsAction({
-          storeId: data.storeId,
-          companyName: data.settings.companyName,
-          logo: data.settings.logo,
-          description: data.settings.description,
-          socialUrl: data.settings.socialUrl,
-          announcement,
-          pickupAddress: data.settings.pickupAddress,
-          deliveryFeeKes: data.settings.deliveryFeeCents / 100,
-          freeDeliveryThresholdKes: data.settings.freeDeliveryThresholdCents / 100,
-          phone: data.settings.phone,
-          email: data.settings.email,
-          location: data.settings.location,
-          locationUrl: data.settings.locationUrl,
-          hoursDays: data.settings.hoursDays,
-          hoursOpen: data.settings.hoursOpen,
-          hoursClose: data.settings.hoursClose,
-          pickupEnabled: data.settings.pickupEnabled,
-          deliveryEnabled: data.settings.deliveryEnabled,
-          mtaaniAccount: data.settings.mtaaniAccount,
-          mpesaShortcode: data.settings.mpesaShortcode,
-          mpesaPasskey: data.settings.mpesaPasskey,
-          mpesaConsumerKey: data.settings.mpesaConsumerKey,
-          mpesaConsumerSecret: data.settings.mpesaConsumerSecret,
-          stripePublishableKey: data.settings.stripePublishableKey,
-          stripeSecretKey: data.settings.stripeSecretKey,
-          password: "",
-        });
-        setMessage(savedNote(result));
-        router.refresh();
+        const result = await saveAnnouncementAction(data.storeId, announcement);
+        save.report(result);
+        if ("ok" in result) router.refresh();
       }}
     >
-      <label className="block text-sm">Announcement<span className="mt-1 block text-xs font-normal text-muted">One announcement per line. They take turns in the announcement bar in the homepage.</span><textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={4} value={announcement} onChange={(event) => setAnnouncement(event.target.value)} /></label>
+      <label className="block text-sm">Announcement<span className="mt-1 block text-xs font-normal text-muted">One announcement per line. They take turns in the announcement bar in the homepage.</span><textarea className={inputClass(save.invalid("announcement"))} rows={4} value={announcement} onChange={(event) => { setAnnouncement(event.target.value); save.edit("announcement"); }} /></label>
       <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save announcement</button>
-      <Notice message={message} />
+      <SaveNote note={save.note} />
     </form>
   );
 }
@@ -356,12 +369,84 @@ function PlatformForm({ platform }: { platform: { companyName: string; logo: str
   );
 }
 
+function NoticesPanel({ stores }: { stores: ManagedStore[] }) {
+  const [query, setQuery] = useState("");
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const needle = query.trim().toLowerCase();
+  const matches = stores.filter((store) => !needle || store.companyName.toLowerCase().includes(needle) || store.slug.includes(needle)).slice(0, 8);
+  return (
+    <form
+      className="space-y-3 rounded-2xl bg-white p-4"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const result = await sendNoticeAction({ storeIds: chosen, title, body });
+        setMessage("error" in result ? result.error ?? "Could not send" : "Sent");
+        if ("ok" in result) {
+          setTitle("");
+          setBody("");
+          setChosen([]);
+        }
+      }}
+    >
+      <h2 className="text-lg font-medium">System notices</h2>
+      <p className="text-sm text-muted">Search for a shop and send a notice. It appears in that shop’s Commerce Studio.</p>
+      <input className="w-full rounded-lg border border-line px-3 py-2" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search shops" />
+      <ul className="overflow-hidden rounded-lg border border-line">
+        {matches.map((store) => (
+          <li key={store.id} className="border-t border-line first:border-t-0">
+            <label className="flex items-center gap-2 px-3 py-2 text-sm">
+              <input
+                type="checkbox"
+                checked={chosen.includes(store.id)}
+                onChange={(event) => setChosen((current) => event.target.checked ? [...current, store.id] : current.filter((id) => id !== store.id))}
+              />
+              {store.companyName}
+            </label>
+          </li>
+        ))}
+      </ul>
+      <label className="block text-sm">Title<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={title} onChange={(event) => setTitle(event.target.value)} required /></label>
+      <label className="block text-sm">Message<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={4} value={body} onChange={(event) => setBody(event.target.value)} /></label>
+      <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Send notice</button>
+      <Notice message={message} />
+    </form>
+  );
+}
+
+export function StorePromptForm({ data }: { data: StorefrontPayload }) {
+  const router = useRouter();
+  const [storePrompt, setStorePrompt] = useState(data.settings.storePrompt);
+  const save = useSaveNote();
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const result = await saveStorePromptAction(data.storeId, storePrompt);
+        save.report(result);
+        if ("ok" in result) router.refresh();
+      }}
+    >
+      <h2 className="text-lg font-medium">Store prompt</h2>
+      <p className="text-sm text-muted">Describe the shop and its products. This adds context for generated descriptions. Leave out prices, sizes, and data-format instructions.</p>
+      <textarea className={inputClass(save.invalid("storePrompt"))} rows={6} value={storePrompt} onChange={(event) => { setStorePrompt(event.target.value); save.edit("storePrompt"); }} placeholder="Describe the shop and what it sells. Include the style, the kinds of products, who they are for, and any words you want used or avoided." />
+      <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save store prompt</button>
+      <SaveNote note={save.note} />
+    </form>
+  );
+}
+
 function StoresPanel({ stores }: { stores: ManagedStore[] }) {
   return (
     <div className="space-y-4">
       <StoreRegistryForm />
       {stores.map((store) => (
-        <StoreRegistryForm key={store.id} store={store} />
+        <Accordion key={store.id} title={store.companyName}>
+          <StoreRegistryForm store={store} />
+        </Accordion>
       ))}
     </div>
   );
@@ -382,6 +467,9 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
     subscriptionStatus: store?.subscriptionStatus ?? "trial",
     adminAccessEnabled: store?.adminAccessEnabled ?? true,
     plan: store?.plan ?? "link",
+    industry: store?.industry ?? "apparel",
+    country: store?.country ?? "KE",
+    instagramUserId: store?.instagramUserId ?? "",
     phone: store?.phone ?? "",
     email: store?.email ?? "",
     location: store?.location ?? "",
@@ -408,13 +496,33 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
       <label className="block text-sm">Path<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.slug} onChange={(event) => setForm({ ...form, slug: event.target.value.toLowerCase() })} placeholder="new_store" /></label>
       <p className="text-xs text-muted">The shop opens at /{form.slug || "path"} and its studio at /{form.slug || "path"}/admin.</p>
       <label className="block text-sm">Company name<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.companyName} onChange={(event) => setForm({ ...form, companyName: event.target.value })} /></label>
+      <div className="flex flex-wrap items-end gap-4">
+        <label className="w-max text-sm">
+          Choose your industry
+          <select className="mt-1 block w-full rounded-lg border border-line px-3 py-2" value={form.industry} onChange={(event) => setForm({ ...form, industry: event.target.value })}>
+            <option value="apparel">Apparel and fashion</option>
+            <option value="beauty-cosmetics">Beauty and cosmetics</option>
+            <option value="furniture-hardware">Furniture and hardware</option>
+            <option value="general-merchandise">General merchandise</option>
+            <option value="electronics-gadgets">Electronics and gadgets</option>
+          </select>
+        </label>
+        <label className="w-max text-sm">
+          Country
+          <select className="mt-1 block w-full rounded-lg border border-line px-3 py-2" value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })}>
+            <option value="KE">Kenya</option>
+            <option value="GB">United Kingdom</option>
+          </select>
+        </label>
+      </div>
       <ImageField label="Logo" value={form.logo} onChange={(logo) => setForm({ ...form, logo })} />
       <label className="block text-sm">Description<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
       <label className="block text-sm">Social page<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.socialUrl} onChange={(event) => setForm({ ...form, socialUrl: event.target.value })} placeholder="https://instagram.com/yourshop" /></label>
+      <label className="block text-sm">Instagram user id<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.instagramUserId} onChange={(event) => setForm({ ...form, instagramUserId: event.target.value })} placeholder="The numeric Instagram user id for this shop" /></label>
       <label className="block text-sm">Announcement<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={form.announcement} onChange={(event) => setForm({ ...form, announcement: event.target.value })} /></label>
       <label className="block text-sm">Pickup address<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={2} value={form.pickupAddress} onChange={(event) => setForm({ ...form, pickupAddress: event.target.value })} /></label>
-      <label className="block text-sm">Delivery fee (KES)<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.deliveryFeeKes} onChange={(event) => setForm({ ...form, deliveryFeeKes: event.target.value })} /></label>
-      <label className="block text-sm">Free delivery from (KES)<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.freeDeliveryThresholdKes} onChange={(event) => setForm({ ...form, freeDeliveryThresholdKes: event.target.value })} /></label>
+      <label className="block text-sm">Delivery fee ({form.country === "GB" ? "GBP" : "KES"})<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.deliveryFeeKes} onChange={(event) => setForm({ ...form, deliveryFeeKes: event.target.value })} /></label>
+      <label className="block text-sm">Free delivery from ({form.country === "GB" ? "GBP" : "KES"})<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.freeDeliveryThresholdKes} onChange={(event) => setForm({ ...form, freeDeliveryThresholdKes: event.target.value })} /></label>
       <label className="block text-sm">Package
         <select className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.plan} onChange={(event) => setForm({ ...form, plan: event.target.value })}>
           <option value="link">Link</option>
@@ -463,12 +571,12 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
 
 export function StoreForm({ data, allowPassword, credentials }: { data: StorefrontPayload; allowPassword: boolean; credentials: boolean }) {
   const router = useRouter();
+  const money = data.settings.currency === "GBP" ? "GBP" : "KES";
   const [form, setForm] = useState({
     companyName: data.settings.companyName,
     logo: data.settings.logo,
     description: data.settings.description,
     socialUrl: data.settings.socialUrl,
-    announcement: data.settings.announcement,
     pickupAddress: data.settings.pickupAddress,
     deliveryFeeKes: String(data.settings.deliveryFeeCents / 100),
     freeDeliveryThresholdKes: String(data.settings.freeDeliveryThresholdCents / 100),
@@ -490,66 +598,119 @@ export function StoreForm({ data, allowPassword, credentials }: { data: Storefro
     stripePublishableKey: data.settings.stripePublishableKey,
     stripeSecretKey: data.settings.stripeSecretKey,
   });
-  const [message, setMessage] = useState<string | null>(null);
+  const profile = useSaveNote();
+  const payment = useSaveNote();
+  function change<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+    profile.edit(key);
+    payment.edit(key);
+  }
   return (
-    <form
-      className="space-y-3"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        const result = await saveSettingsAction({
-          storeId: data.storeId,
-          ...form,
-          deliveryFeeKes: Number(form.deliveryFeeKes),
-          freeDeliveryThresholdKes: Number(form.freeDeliveryThresholdKes),
-          password: allowPassword ? form.password : "",
-        });
-        setMessage(savedNote(result));
-        router.refresh();
-      }}
-    >
-      <Accordion title="Business profile">
-        <div className="space-y-3">
-          <label className="block text-sm">Company name<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.companyName} onChange={(event) => setForm({ ...form, companyName: event.target.value })} /></label>
-          <ImageField label="Logo" value={form.logo} onChange={(logo) => setForm({ ...form, logo })} />
-          <label className="block text-sm">Phone<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label>
-          <label className="block text-sm">Email<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label>
-          <label className="block text-sm">Location<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={2} value={form.location} onChange={(event) => setForm({ ...form, location: event.target.value })} /></label>
-          <label className="block text-sm">Google Maps link<span className="mt-1 block text-xs font-normal text-muted">The location on a product opens this link.</span><input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.locationUrl} onChange={(event) => setForm({ ...form, locationUrl: event.target.value })} placeholder="https://maps.google.com/..." /></label>
-          <label className="block text-sm">Working days<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.hoursDays} onChange={(event) => setForm({ ...form, hoursDays: event.target.value })} placeholder="mon,tue,wed,thu,fri,sat" /></label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block text-sm">Opens<input type="time" className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.hoursOpen} onChange={(event) => setForm({ ...form, hoursOpen: event.target.value })} /></label>
-            <label className="block text-sm">Closes<input type="time" className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.hoursClose} onChange={(event) => setForm({ ...form, hoursClose: event.target.value })} /></label>
+    <div className="space-y-3">
+      <form
+        className="space-y-3"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          const result = await saveSettingsAction({
+            section: "profile",
+            storeId: data.storeId,
+            companyName: form.companyName,
+            logo: form.logo,
+            description: form.description,
+            socialUrl: form.socialUrl,
+            pickupAddress: form.pickupAddress,
+            password: allowPassword ? form.password : "",
+            phone: form.phone,
+            email: form.email,
+            location: form.location,
+            locationUrl: form.locationUrl,
+            hoursDays: form.hoursDays,
+            hoursOpen: form.hoursOpen,
+            hoursClose: form.hoursClose,
+          });
+          profile.report(result);
+          if ("ok" in result) router.refresh();
+        }}
+      >
+        <Accordion title="Business profile">
+          <div className="space-y-3">
+            <label className="block text-sm">Company name<input className={inputClass(profile.invalid("companyName"))} value={form.companyName} onChange={(event) => change("companyName", event.target.value)} /></label>
+            <ImageField label="Logo" value={form.logo} onChange={(logo) => change("logo", logo)} />
+            <label className="block text-sm">Phone<input className={inputClass(profile.invalid("phone"))} value={form.phone} onChange={(event) => change("phone", event.target.value)} /></label>
+            <label className="block text-sm">Email<input className={inputClass(profile.invalid("email"))} value={form.email} onChange={(event) => change("email", event.target.value)} /></label>
+            <label className="block text-sm">Location<textarea className={inputClass(profile.invalid("location"))} rows={2} value={form.location} onChange={(event) => change("location", event.target.value)} /></label>
+            <label className="block text-sm">Google Maps link<span className="mt-1 block text-xs font-normal text-muted">The location on a product opens this link.</span><input className={inputClass(profile.invalid("locationUrl"))} value={form.locationUrl} onChange={(event) => change("locationUrl", event.target.value)} placeholder="https://maps.google.com/..." /></label>
+            <label className="block text-sm">Working days<input className={inputClass(profile.invalid("hoursDays"))} value={form.hoursDays} onChange={(event) => change("hoursDays", event.target.value)} placeholder="mon,tue,wed,thu,fri,sat" /></label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-sm">Opens<input type="time" className={inputClass(profile.invalid("hoursOpen"))} value={form.hoursOpen} onChange={(event) => change("hoursOpen", event.target.value)} /></label>
+              <label className="block text-sm">Closes<input type="time" className={inputClass(profile.invalid("hoursClose"))} value={form.hoursClose} onChange={(event) => change("hoursClose", event.target.value)} /></label>
+            </div>
+            <label className="block text-sm">Description<textarea className={inputClass(profile.invalid("description"))} rows={3} value={form.description} onChange={(event) => change("description", event.target.value)} /></label>
+            <label className="block text-sm">Social page<span className="mt-1 block text-xs font-normal text-muted">The shop name in the copyright links here.</span><input className={inputClass(profile.invalid("socialUrl"))} value={form.socialUrl} onChange={(event) => change("socialUrl", event.target.value)} placeholder="https://instagram.com/yourshop" /></label>
+            {credentials ? <label className="block text-sm">Pickup address<textarea className={inputClass(profile.invalid("pickupAddress") || payment.invalid("pickupAddress"))} rows={2} value={form.pickupAddress} onChange={(event) => change("pickupAddress", event.target.value)} /></label> : null}
+            {allowPassword ? <label className="block text-sm">Set new password<input type="password" className={inputClass(profile.invalid("password"))} value={form.password} onChange={(event) => change("password", event.target.value)} /></label> : null}
+            <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save changes</button>
+            <SaveNote note={profile.note} />
           </div>
-          <label className="block text-sm">Description<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
-          <label className="block text-sm">Social page<span className="mt-1 block text-xs font-normal text-muted">The shop name in the copyright links here.</span><input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.socialUrl} onChange={(event) => setForm({ ...form, socialUrl: event.target.value })} placeholder="https://instagram.com/yourshop" /></label>
-          {credentials ? <label className="block text-sm">Pickup address<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={2} value={form.pickupAddress} onChange={(event) => setForm({ ...form, pickupAddress: event.target.value })} /></label> : null}
-          {allowPassword ? <label className="block text-sm">Set new password<input type="password" className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label> : null}
-          <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save changes</button>
-        </div>
-      </Accordion>
-      <Accordion title="Payment details">
-        <div className="space-y-3">
-          <label className="block text-sm">Delivery fee (KES)<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.deliveryFeeKes} onChange={(event) => setForm({ ...form, deliveryFeeKes: event.target.value })} /></label>
-          <label className="block text-sm">Free delivery from (KES)<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.freeDeliveryThresholdKes} onChange={(event) => setForm({ ...form, freeDeliveryThresholdKes: event.target.value })} /></label>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.deliveryEnabled} onChange={(event) => setForm({ ...form, deliveryEnabled: event.target.checked })} /> Offer delivery</label>
-          <label className="block text-sm">Till or paybill number<input className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 text-ink" value={form.mpesaShortcode} onChange={(event) => setForm({ ...form, mpesaShortcode: event.target.value })} /></label>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.pickupEnabled} onChange={(event) => setForm({ ...form, pickupEnabled: event.target.checked })} /> Offer pick up</label>
-          {credentials ? (
-            <>
-              <label className="block text-sm">Pickup Mtaani account<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mtaaniAccount} onChange={(event) => setForm({ ...form, mtaaniAccount: event.target.value })} placeholder="Leave blank until this shop has an account" /></label>
-              <label className="block text-sm">Passkey<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaPasskey} onChange={(event) => setForm({ ...form, mpesaPasskey: event.target.value })} /></label>
-              <label className="block text-sm">Consumer key<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaConsumerKey} onChange={(event) => setForm({ ...form, mpesaConsumerKey: event.target.value })} /></label>
-              <label className="block text-sm">Consumer secret<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.mpesaConsumerSecret} onChange={(event) => setForm({ ...form, mpesaConsumerSecret: event.target.value })} /></label>
-              <h3 className="pt-2 text-sm font-medium">Card for this shop</h3>
-              <label className="block text-sm">Publishable key<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.stripePublishableKey} onChange={(event) => setForm({ ...form, stripePublishableKey: event.target.value })} /></label>
-              <label className="block text-sm">Secret key<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.stripeSecretKey} onChange={(event) => setForm({ ...form, stripeSecretKey: event.target.value })} /></label>
-            </>
-          ) : null}
-          <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save changes</button>
-        </div>
-      </Accordion>
-      <Notice message={message} />
-    </form>
+        </Accordion>
+      </form>
+      <form
+        className="space-y-3"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          const deliveryFeeKes = Number(form.deliveryFeeKes);
+          const freeDeliveryThresholdKes = Number(form.freeDeliveryThresholdKes);
+          if (!Number.isFinite(deliveryFeeKes)) {
+            payment.fail("deliveryFeeKes", "Delivery fee: enter a number");
+            return;
+          }
+          if (!Number.isFinite(freeDeliveryThresholdKes)) {
+            payment.fail("freeDeliveryThresholdKes", "Free delivery from: enter a number");
+            return;
+          }
+          const result = await saveSettingsAction({
+            section: "payment",
+            storeId: data.storeId,
+            deliveryFeeKes,
+            freeDeliveryThresholdKes,
+            pickupEnabled: form.pickupEnabled,
+            deliveryEnabled: form.deliveryEnabled,
+            mtaaniAccount: form.mtaaniAccount,
+            mpesaShortcode: form.mpesaShortcode,
+            mpesaPasskey: form.mpesaPasskey,
+            mpesaConsumerKey: form.mpesaConsumerKey,
+            mpesaConsumerSecret: form.mpesaConsumerSecret,
+            stripePublishableKey: form.stripePublishableKey,
+            stripeSecretKey: form.stripeSecretKey,
+          });
+          payment.report(result);
+          if ("ok" in result) router.refresh();
+        }}
+      >
+        <Accordion title="Payment details">
+          <div className="space-y-3">
+            <label className="block text-sm">Delivery fee ({money})<input className={inputClass(payment.invalid("deliveryFeeKes"))} value={form.deliveryFeeKes} onChange={(event) => change("deliveryFeeKes", event.target.value)} /></label>
+            <label className="block text-sm">Free delivery from ({money})<input className={inputClass(payment.invalid("freeDeliveryThresholdKes"))} value={form.freeDeliveryThresholdKes} onChange={(event) => change("freeDeliveryThresholdKes", event.target.value)} /></label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.deliveryEnabled} onChange={(event) => change("deliveryEnabled", event.target.checked)} /> Offer delivery</label>
+            {money === "KES" ? <label className="block text-sm">Till or paybill number<input className={inputClass(payment.invalid("mpesaShortcode"), "bg-white text-ink")} value={form.mpesaShortcode} onChange={(event) => change("mpesaShortcode", event.target.value)} /></label> : null}
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.pickupEnabled} onChange={(event) => change("pickupEnabled", event.target.checked)} /> Offer pick up</label>
+            {credentials ? (
+              <>
+                <label className="block text-sm">Pickup Mtaani account<input className={inputClass(payment.invalid("mtaaniAccount"))} value={form.mtaaniAccount} onChange={(event) => change("mtaaniAccount", event.target.value)} placeholder="Leave blank until this shop has an account" /></label>
+                <label className="block text-sm">Passkey<input className={inputClass(payment.invalid("mpesaPasskey"))} value={form.mpesaPasskey} onChange={(event) => change("mpesaPasskey", event.target.value)} /></label>
+                <label className="block text-sm">Consumer key<input className={inputClass(payment.invalid("mpesaConsumerKey"))} value={form.mpesaConsumerKey} onChange={(event) => change("mpesaConsumerKey", event.target.value)} /></label>
+                <label className="block text-sm">Consumer secret<input className={inputClass(payment.invalid("mpesaConsumerSecret"))} value={form.mpesaConsumerSecret} onChange={(event) => change("mpesaConsumerSecret", event.target.value)} /></label>
+                <h3 className="pt-2 text-sm font-medium">Card for this shop</h3>
+                <label className="block text-sm">Publishable key<input className={inputClass(payment.invalid("stripePublishableKey"))} value={form.stripePublishableKey} onChange={(event) => change("stripePublishableKey", event.target.value)} /></label>
+                <label className="block text-sm">Secret key<input className={inputClass(payment.invalid("stripeSecretKey"))} value={form.stripeSecretKey} onChange={(event) => change("stripeSecretKey", event.target.value)} /></label>
+              </>
+            ) : null}
+            <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save changes</button>
+            <SaveNote note={payment.note} />
+          </div>
+        </Accordion>
+      </form>
+    </div>
   );
 }
 
@@ -581,7 +742,11 @@ function HeroForms({ data }: { data: StorefrontPayload }) {
 function HeroForm({ hero, storeId }: { hero: Hero; storeId: string }) {
   const router = useRouter();
   const [form, setForm] = useState(hero);
-  const [message, setMessage] = useState<string | null>(null);
+  const save = useSaveNote();
+  function change<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+    save.edit(key);
+  }
   return (
     <form
       className="space-y-3 min-w-0 overflow-hidden rounded-2xl bg-white p-4 sm:p-5"
@@ -595,8 +760,8 @@ function HeroForm({ hero, storeId }: { hero: Hero; storeId: string }) {
           image: form.image,
           buttonLabel: form.buttonLabel,
         });
-        setMessage(savedNote(result));
-        router.refresh();
+        save.report(result);
+        if ("ok" in result) router.refresh();
       }}
     >
       <div className="flex items-center justify-between">
@@ -612,12 +777,14 @@ function HeroForm({ hero, storeId }: { hero: Hero; storeId: string }) {
           Delete
         </button>
       </div>
-      <label className="block text-sm">Eyebrow<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.eyebrow} onChange={(event) => setForm({ ...form, eyebrow: event.target.value })} /></label>
-      <label className="block text-sm">Headline<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={2} value={form.headline} onChange={(event) => setForm({ ...form, headline: event.target.value })} /></label>
-      <label className="block text-sm">Button<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.buttonLabel} onChange={(event) => setForm({ ...form, buttonLabel: event.target.value })} /></label>
-      <ImageField label="Background image" value={form.image} onChange={(image) => setForm({ ...form, image })} />
+      <label className="block text-sm">Eyebrow<input className={inputClass(save.invalid("eyebrow"))} value={form.eyebrow} onChange={(event) => change("eyebrow", event.target.value)} /></label>
+      <label className="block text-sm">Headline<textarea className={inputClass(save.invalid("headline"))} rows={2} value={form.headline} onChange={(event) => change("headline", event.target.value)} /></label>
+      <label className="block text-sm">Button<input className={inputClass(save.invalid("buttonLabel"))} value={form.buttonLabel} onChange={(event) => change("buttonLabel", event.target.value)} /></label>
+      <div className={save.invalid("image") ? "rounded-lg border border-sale p-2" : ""}>
+        <ImageField label="Background image" value={form.image} onChange={(image) => change("image", image)} />
+      </div>
       <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save hero</button>
-      <Notice message={message} />
+      <SaveNote note={save.note} />
     </form>
   );
 }
@@ -625,25 +792,33 @@ function HeroForm({ hero, storeId }: { hero: Hero; storeId: string }) {
 function HeroCreate({ storeId, department }: { storeId: string; department: string | null }) {
   const router = useRouter();
   const [form, setForm] = useState({ eyebrow: "", headline: "", image: "", buttonLabel: "Shop" });
-  const [message, setMessage] = useState<string | null>(null);
+  const save = useSaveNote();
+  function change<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+    save.edit(key);
+  }
   return (
     <form
       className="space-y-3 rounded-2xl border border-dashed border-line bg-white p-4"
       onSubmit={async (event) => {
         event.preventDefault();
         const result = await addHeroAction({ storeId, department, ...form });
-        setMessage(savedNote(result));
-        if ("ok" in result) setForm({ eyebrow: "", headline: "", image: "", buttonLabel: "Shop" });
-        router.refresh();
+        save.report(result);
+        if ("ok" in result) {
+          setForm({ eyebrow: "", headline: "", image: "", buttonLabel: "Shop" });
+          router.refresh();
+        }
       }}
     >
       <h3 className="font-medium">Add hero</h3>
-      <label className="block text-sm">Eyebrow<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.eyebrow} onChange={(event) => setForm({ ...form, eyebrow: event.target.value })} /></label>
-      <label className="block text-sm">Headline<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={2} value={form.headline} onChange={(event) => setForm({ ...form, headline: event.target.value })} /></label>
-      <label className="block text-sm">Button<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.buttonLabel} onChange={(event) => setForm({ ...form, buttonLabel: event.target.value })} /></label>
-      <ImageField label="Background image" value={form.image} onChange={(image) => setForm({ ...form, image })} />
+      <label className="block text-sm">Eyebrow<input className={inputClass(save.invalid("eyebrow"))} value={form.eyebrow} onChange={(event) => change("eyebrow", event.target.value)} /></label>
+      <label className="block text-sm">Headline<textarea className={inputClass(save.invalid("headline"))} rows={2} value={form.headline} onChange={(event) => change("headline", event.target.value)} /></label>
+      <label className="block text-sm">Button<input className={inputClass(save.invalid("buttonLabel"))} value={form.buttonLabel} onChange={(event) => change("buttonLabel", event.target.value)} /></label>
+      <div className={save.invalid("image") ? "rounded-lg border border-sale p-2" : ""}>
+        <ImageField label="Background image" value={form.image} onChange={(image) => change("image", image)} />
+      </div>
       <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Add hero</button>
-      <Notice message={message} />
+      <SaveNote note={save.note} />
     </form>
   );
 }
@@ -651,21 +826,17 @@ function HeroCreate({ storeId, department }: { storeId: string; department: stri
 export function Highlights({ data }: { data: StorefrontPayload }) {
   const router = useRouter();
   const [image, setImage] = useState("");
-  const [productQuery, setProductQuery] = useState("");
-  const [productId, setProductId] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [categoryName, setCategoryName] = useState("");
+  const save = useSaveNote();
   const items = [...data.highlights].sort((a, b) => a.sort - b.sort);
-  const needle = productQuery.trim().toLowerCase();
-  const matches = needle
-    ? data.products.filter((product) => product.name.toLowerCase().includes(needle)).slice(0, 8)
-    : [];
   return (
     <div className="space-y-4 min-w-0">
+      <h2 className="text-lg font-medium">Category strip</h2>
       {items.map((item, index) => (
         <div key={item.id} className="flex items-center gap-3 border-t border-line py-3">
           <MediaImage src={item.image} alt="" className="h-20 w-16 object-cover" />
           <div className="flex min-w-0 flex-1 flex-col gap-2">
-            {item.productName ? <p className="truncate text-sm">{item.productName}</p> : null}
+            {item.categoryName ? <p className="truncate text-sm">{item.categoryName}</p> : null}
             <button
               type="button"
               className="text-sm underline"
@@ -693,63 +864,34 @@ export function Highlights({ data }: { data: StorefrontPayload }) {
           </div>
         </div>
       ))}
-      <ImageField label="New highlight" value={image} onChange={setImage} />
-      {image.trim() ? (
-        <div className="text-sm">
-          <label className="block">
-            Product name
-            <input
-              className="mt-1 w-full rounded-lg border border-line px-3 py-2"
-              value={productQuery}
-              onChange={(event) => {
-                setProductQuery(event.target.value);
-                setProductId(null);
-              }}
-              placeholder="Type a product already in this shop"
-              required
-            />
-          </label>
-          {productId ? <p className="mt-2 text-muted">Chosen: {productQuery}</p> : null}
-          {needle && !productId ? (
-            <ul className="mt-2 overflow-hidden rounded-lg border border-line">
-              {matches.length === 0 ? <li className="px-3 py-2 text-muted">No matching products</li> : null}
-              {matches.map((product) => (
-                <li key={product.id} className="border-t border-line first:border-t-0">
-                  <button
-                    type="button"
-                    className="w-full px-3 py-2 text-left hover:bg-[#f6f6f6]"
-                    onClick={() => {
-                      setProductId(product.id);
-                      setProductQuery(product.name);
-                    }}
-                  >
-                    {product.name}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      ) : null}
+      <div className={save.invalid("image") ? "rounded-lg border border-sale p-2" : ""}>
+        <ImageField label="New category image" value={image} onChange={(value) => { setImage(value); save.edit("image"); }} />
+      </div>
+      <label className="block text-sm">
+        Category
+        <select className={inputClass(save.invalid("categoryName"))} value={categoryName} onChange={(event) => { setCategoryName(event.target.value); save.edit("categoryName"); }}>
+          <option value="">Choose a category</option>
+          {data.categories.map((category) => (
+            <option key={category.id} value={category.name}>{category.name}</option>
+          ))}
+        </select>
+      </label>
       <button
         type="button"
-        className="rounded-full bg-ink px-5 py-2 text-sm text-canvas disabled:opacity-40"
-        disabled={!image.trim() || !productId}
+        className="rounded-full bg-ink px-5 py-2 text-sm text-canvas"
         onClick={async () => {
-          if (!productId) return;
-          const result = await addHighlightAction(data.storeId, image, productId);
-          setMessage("error" in result ? result.error ?? "Added" : "Added");
+          const result = await addHighlightAction(data.storeId, image, categoryName);
+          save.report("error" in result ? result : { ok: true });
           if ("ok" in result) {
             setImage("");
-            setProductQuery("");
-            setProductId(null);
+            setCategoryName("");
+            router.refresh();
           }
-          router.refresh();
         }}
       >
-        Add highlight
+        Add to category strip
       </button>
-      <Notice message={message} />
+      <SaveNote note={save.note} />
     </div>
   );
 }
@@ -788,15 +930,26 @@ function moveIds(ids: string[], index: number, direction: -1 | 1) {
 
 export function Categories({ data }: { data: StorefrontPayload }) {
   const router = useRouter();
+  const [departments, setDepartments] = useState(data.departments);
+  const [categories, setCategories] = useState(data.categories);
   const [department, setDepartment] = useState<Department>(data.departments.find((entry) => !entry.shared)?.slug ?? "");
   const [name, setName] = useState("");
   const [mainName, setMainName] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
+  const [customListing, setCustomListing] = useState<"product" | "service">("product");
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const save = useSaveNote();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const customs = data.settings.slug === CUSTOMS_SLUG;
-  const ownDepartments = data.departments.filter((entry) => !entry.shared);
-  const atCap = !customs && ownDepartments.length >= MAX_DEPARTMENTS;
+  useEffect(() => {
+    setDepartments(data.departments);
+    setCategories(data.categories);
+  }, [data.departments, data.categories]);
+  const ownDepartments = departments.filter((entry) => !entry.shared);
+  const presets = departmentPresets(data.settings.industry).filter((preset) => !ownDepartments.some((entry) => entry.name.toLowerCase() === preset.toLowerCase()));
+  const departmentMax = departmentLimit(data.settings.plan);
+  const atCap = !customs && ownDepartments.length >= departmentMax;
   const departmentIds = ownDepartments.map((entry) => entry.id);
   async function shift(ids: string[] | null, move: (storeId: string, next: string[]) => Promise<unknown>) {
     if (!ids || busyRef.current) return;
@@ -809,25 +962,58 @@ export function Categories({ data }: { data: StorefrontPayload }) {
   }
   return (
     <div className={`min-w-0 ${busy ? "opacity-70" : ""}`}>
-      <p className="mt-1 text-sm text-muted">{customs ? `${ownDepartments.length} main categories. The desktop header and the phone catalogue row show the first ones. The rest stay in the menu.` : `${ownDepartments.length} of ${MAX_DEPARTMENTS}. Drag a row up or down to set the order on the shop. Subcategories stay under their main category. The shop only shows a category that has products.`}</p>
+      <p className="mt-1 text-sm text-muted">{customs ? `${ownDepartments.length} main categories. The desktop header and the phone catalogue row show the first ones. The rest stay in the menu.` : `${ownDepartments.length} of ${departmentMax}. Drag a row up or down to set the order on the shop. Subcategories stay under their main category. The shop only shows a category that has products.`}</p>
+      <DepartmentCatalogue data={{ ...data, departments, categories }} onDone={(note) => { save.report(note === "Saved" || !note ? { ok: true } : { error: note, field: "name" }); router.refresh(); }} />
       {ownDepartments.map((entry, index) => {
-        const subs = data.categories.filter((category) => category.department === entry.slug).sort((left, right) => left.sort - right.sort);
+        const subs = categories.filter((category) => category.department === entry.slug).sort((left, right) => left.sort - right.sort);
         const subIds = subs.map((category) => category.id);
         return (
         <div key={entry.id} className="mt-4">
           <div className="flex items-center gap-2">
             <DragHandle label={entry.name} onShift={(direction) => void shift(moveIds(departmentIds, index, direction), moveDepartmentAction)} />
-            <h3 className="min-w-0 flex-1 font-medium">{entry.name}</h3>
+            {editId === entry.id ? (
+              <input className={`min-w-0 flex-1 rounded-lg border px-2 py-1 ${save.invalid("name") ? "border-sale" : "border-line"}`} value={editName} onChange={(event) => { setEditName(event.target.value); save.edit("name"); }} />
+            ) : (
+              <h3 className="min-w-0 flex-1 font-medium">{entry.name}</h3>
+            )}
             <button
               type="button"
-              className="shrink-0 text-sm underline"
+              className={`shrink-0 ${editId === entry.id ? "text-sm underline" : "inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-canvas"}`}
+              aria-label={editId === entry.id ? undefined : `Edit ${entry.name}`}
+              title={editId === entry.id ? undefined : `Edit ${entry.name}`}
               onClick={async () => {
-                const result = await deleteDepartmentAction(data.storeId, entry.id);
-                setMessage("error" in result ? result.error : "Deleted");
-                router.refresh();
+                if (editId === entry.id) {
+                  const result = await renameDepartmentAction(data.storeId, entry.id, editName);
+                  save.report("error" in result ? { ...result, field: "name" } : { ok: true });
+                  if ("ok" in result) {
+                    setDepartments((current) => current.map((row) => row.id === entry.id ? { ...row, name: editName.trim() } : row));
+                    setEditId(null);
+                    router.refresh();
+                  }
+                  return;
+                }
+                setEditId(entry.id);
+                setEditName(entry.name);
               }}
             >
-              Delete
+              {editId === entry.id ? "Save" : <Pencil aria-hidden="true" className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sale hover:bg-canvas"
+              aria-label={`Delete ${entry.name}`}
+              title={`Delete ${entry.name}`}
+              onClick={async () => {
+                const result = await deleteDepartmentAction(data.storeId, entry.id);
+                save.report("error" in result ? result : { ok: true });
+                if ("ok" in result) {
+                  setDepartments((current) => current.filter((row) => row.id !== entry.id));
+                  setCategories((current) => current.filter((row) => row.department !== entry.slug));
+                  router.refresh();
+                }
+              }}
+            >
+              <Trash2 aria-hidden="true" className="h-4 w-4" />
             </button>
           </div>
           <ul className="mt-1 space-y-1 border-l border-line pl-6 text-sm">
@@ -837,13 +1023,16 @@ export function Categories({ data }: { data: StorefrontPayload }) {
                   <span className="min-w-0 flex-1">{category.name}</span>
                   <button
                     type="button"
-                    className="shrink-0 underline"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sale hover:bg-canvas"
+                    aria-label={`Delete ${category.name}`}
+                    title={`Delete ${category.name}`}
                     onClick={async () => {
                       await deleteCategoryAction(data.storeId, category.id);
+                      setCategories((current) => current.filter((row) => row.id !== category.id));
                       router.refresh();
                     }}
                   >
-                    Delete
+                    <Trash2 aria-hidden="true" className="h-4 w-4" />
                   </button>
                 </li>
               ))}
@@ -851,30 +1040,62 @@ export function Categories({ data }: { data: StorefrontPayload }) {
         </div>
         );
       })}
-      {data.departments.some((entry) => entry.shared) ? (
+      {departments.some((entry) => entry.shared) ? (
         <div className="mt-6">
           <h3 className="text-sm font-medium">Departments from other shops</h3>
           <ul className="mt-2 space-y-1 text-sm text-muted">
-            {data.departments.filter((entry) => entry.shared).map((entry) => (
+            {departments.filter((entry) => entry.shared).map((entry) => (
               <li key={entry.id}>{entry.name}</li>
             ))}
           </ul>
         </div>
       ) : null}
+      {presets.length > 0 ? (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {presets.map((presetName) => (
+            <button
+              key={presetName}
+              type="button"
+              disabled={atCap}
+              className="rounded-full border border-line px-3 py-1 text-sm disabled:opacity-40"
+              onClick={async () => {
+                const result = await addDepartmentAction({ storeId: data.storeId, name: presetName });
+                save.report("error" in result ? result : { ok: true });
+                if ("ok" in result && "department" in result && result.department) {
+                  setDepartments((current) => [...current, result.department]);
+                  router.refresh();
+                }
+              }}
+            >
+              {presetName}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <div className="mt-4 flex gap-2">
-        <input className="min-w-0 flex-1 rounded-lg border border-line px-3 py-2" value={mainName} onChange={(event) => setMainName(event.target.value)} placeholder="Main category name" disabled={atCap} />
+        {data.settings.industry === "electronics-gadgets" ? (
+          <select className="rounded-lg border border-line px-3 py-2" value={customListing} onChange={(event) => setCustomListing(event.target.value === "service" ? "service" : "product")}>
+            <option value="product">Product</option>
+            <option value="service">Service</option>
+          </select>
+        ) : null}
+        <input className={`min-w-0 flex-1 rounded-lg border px-3 py-2 ${save.invalid("name") ? "border-sale" : "border-line"}`} value={mainName} onChange={(event) => { setMainName(event.target.value); save.edit("name"); }} placeholder="Main category name" disabled={atCap} />
         <button
           type="button"
           disabled={atCap}
-          className="rounded-full bg-ink px-4 py-2 text-sm text-canvas disabled:opacity-40"
+          className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2 text-sm text-canvas disabled:opacity-40"
           onClick={async () => {
-            const result = await addDepartmentAction({ storeId: data.storeId, name: mainName });
-            setMessage("error" in result ? result.error : "Added");
-            if ("ok" in result) setMainName("");
-            router.refresh();
+            const result = await addDepartmentAction({ storeId: data.storeId, name: mainName, listing: data.settings.industry === "electronics-gadgets" ? customListing : "product" });
+            save.report("error" in result ? result : { ok: true });
+            if ("ok" in result && "department" in result && result.department) {
+              setDepartments((current) => [...current, result.department]);
+              setMainName("");
+              router.refresh();
+            }
           }}
         >
-          Add main category
+          <IconPlus className="h-4 w-4" />
+          {/* <span>Add main category</span> */}
         </button>
       </div>
       <h2 className="mt-8 text-lg font-medium">Subcategories</h2>
@@ -884,21 +1105,24 @@ export function Categories({ data }: { data: StorefrontPayload }) {
             <option key={entry.id} value={entry.slug}>{entry.name}</option>
           ))}
         </select>
-        <input className="rounded-lg border border-line px-3 py-2" value={name} onChange={(event) => setName(event.target.value)} placeholder="Category name" />
+        <input className={`rounded-lg border px-3 py-2 ${save.invalid("name") && name !== undefined ? "border-sale" : "border-line"}`} value={name} onChange={(event) => { setName(event.target.value); save.edit("name"); }} placeholder="Category name" />
         <button
           type="button"
-          className="rounded-full bg-ink px-4 py-2 text-sm text-canvas"
+          className="inline-flex w-fit shrink-0 items-center justify-center rounded-full bg-ink px-4 py-2 text-sm text-canvas"
           onClick={async () => {
             const result = await addCategoryAction({ storeId: data.storeId, name, department });
-            setMessage("error" in result ? result.error : "Added");
-            if ("ok" in result) setName("");
-            router.refresh();
+            save.report("error" in result ? result : { ok: true });
+            if ("ok" in result && "category" in result && result.category) {
+              setCategories((current) => [...current, result.category]);
+              setName("");
+              router.refresh();
+            }
           }}
         >
-          Add
+          <IconPlus className="h-4 w-4" />
         </button>
       </div>
-      <Notice message={message} />
+      <SaveNote note={save.note} />
     </div>
   );
 }
@@ -929,6 +1153,7 @@ function blankProduct(data: StorefrontPayload): ProductDraft {
     images: [{ image: "", alt: "", colorName: "Black" }],
     tags: [],
     sourceShop: null,
+    details: {},
   };
 }
 
@@ -952,6 +1177,7 @@ type ProductDraft = {
   images: { image: string; alt: string; colorName: string }[];
   tags: string[];
   sourceShop: SourceShop | null;
+  details: Record<string, string>;
 };
 
 function fromProduct(product: Product): ProductDraft {
@@ -978,6 +1204,7 @@ function fromProduct(product: Product): ProductDraft {
       colorName: product.colors.find((color) => color.id === image.colorId)?.name ?? "",
     })),
     tags: product.tags,
+    details: product.details ?? {},
     sourceShop: product.sourceShop,
   };
 }
@@ -1045,24 +1272,64 @@ function StockEditor({ data, product }: { data: StorefrontPayload; product: Prod
   );
 }
 
-function Products({ data, alerts, onStudio }: { data: StorefrontPayload; alerts: StockAlert[]; onStudio: () => void }) {
+export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; alerts: StockAlert[]; onStudio: () => void }) {
   const router = useRouter();
+  const [catalog, setCatalog] = useState(data.products);
   const [editing, setEditing] = useState<ProductDraft | null>(null);
+  const [addingService, setAddingService] = useState(false);
+  const electronics = data.settings.industry === "electronics-gadgets";
   const [visibility, setVisibility] = useState<Record<string, boolean>>({});
   const [visibilityError, setVisibilityError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    setCatalog(data.products);
+  }, [data.products]);
   const needle = query.trim().toLowerCase();
-  const products = needle ? data.products.filter((product) => product.name.toLowerCase().includes(needle)) : data.products;
-  if (editing) return <ProductForm data={data} initial={editing} alerts={alerts} onDone={() => setEditing(null)} onStudio={onStudio} />;
+  const products = needle ? catalog.filter((product) => product.name.toLowerCase().includes(needle)) : catalog;
+  function rememberProduct(product: Product) {
+    setCatalog((current) => {
+      const index = current.findIndex((entry) => entry.id === product.id);
+      if (index < 0) return [product, ...current];
+      const next = [...current];
+      next[index] = product;
+      return next;
+    });
+  }
+  if (addingService) {
+    return (
+      <ServiceForm
+        data={data}
+        onDone={(product) => {
+          if (product) rememberProduct(product);
+          setAddingService(false);
+        }}
+      />
+    );
+  }
+  if (editing) {
+    return (
+      <ProductForm
+        data={data}
+        initial={editing}
+        alerts={alerts}
+        onDone={(product) => {
+          if (product) rememberProduct(product);
+          else if (product === null && editing?.id) setCatalog((current) => current.filter((entry) => entry.id !== editing.id));
+          setEditing(null);
+        }}
+        onStudio={onStudio}
+      />
+    );
+  }
   return (
     <div className="min-w-0 overflow-hidden rounded-2xl bg-white p-4 sm:p-5">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-medium">Products</h2>
+        <h1 className="text-lg font-medium">Products</h1>
         {data.settings.slug === CUSTOMS_SLUG ? null : (
           <div className="flex gap-2">
-            <button type="button" className="rounded-full border border-line px-4 py-2 text-sm" onClick={onStudio}>Use AI Product Studio</button>
+            <button type="button" className="rounded-full border border-line px-4 py-2 text-sm" onClick={electronics ? () => setAddingService(true) : onStudio}>{electronics ? "Add a service" : "Use AI Product Studio"}</button>
             <button type="button" className="rounded-full bg-ink px-4 py-2 text-sm text-canvas" onClick={() => setEditing(blankProduct(data))}>
-              New product
+              Add product
             </button>
           </div>
         )}
@@ -1098,28 +1365,40 @@ function Products({ data, alerts, onStudio }: { data: StorefrontPayload; alerts:
                         setVisibilityError(result.error);
                         return;
                       }
+                      setCatalog((current) => current.map((entry) => entry.id === product.id ? { ...entry, active } : entry));
                       router.refresh();
                     }}
                   />
                   Visible on the storefront
                 </label>
-                <p className="text-muted">{product.membersOnly ? "Members only · " : ""}KES {product.priceCents / 100}</p>
+                <p className="text-muted">{data.settings.plan !== "link" && product.membersOnly ? "Members only · " : ""}{formatMoney(product.priceCents, data.settings.currency)}</p>
                 {data.settings.slug === CUSTOMS_SLUG ? (
                   <p className="text-muted">Shop: {product.sourceShop.name}{product.sourceShop.location ? ` · ${product.sourceShop.location}` : ""}</p>
                 ) : null}
               </div>
               <div className="flex shrink-0 gap-3">
-                <button type="button" className="underline" onClick={() => setEditing(fromProduct(product))}>Edit</button>
                 <button
                   type="button"
-                  className="underline"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-canvas"
+                  aria-label={`Edit ${product.name}`}
+                  title={`Edit ${product.name}`}
+                  onClick={() => setEditing(fromProduct(product))}
+                >
+                  <Pencil aria-hidden="true" className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full text-sale hover:bg-canvas"
+                  aria-label={`Delete ${product.name}`}
+                  title={`Delete ${product.name}`}
                   onClick={async () => {
                     if (!window.confirm(`Delete ${product.name}?`)) return;
                     await deleteProductAction(data.storeId, product.id);
+                    setCatalog((current) => current.filter((entry) => entry.id !== product.id));
                     router.refresh();
                   }}
                 >
-                  Delete
+                  <Trash2 aria-hidden="true" className="h-4 w-4" />
                 </button>
               </div>
               </div>
@@ -1161,7 +1440,7 @@ function imagesFromGroups(groups: ImageGroup[]) {
   return rows.length > 0 ? rows : [{ image: "", alt: "", colorName: null }];
 }
 
-function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: StorefrontPayload; initial: ProductDraft; alerts: StockAlert[]; onDone: () => void; onStudio: () => void }) {
+function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: StorefrontPayload; initial: ProductDraft; alerts: StockAlert[]; onDone: (product?: Product | null) => void; onStudio: () => void }) {
   const router = useRouter();
   const [form, setForm] = useState(initial);
   const [imageGroups, setImageGroups] = useState(() =>
@@ -1182,6 +1461,8 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
       className="space-y-3 min-w-0 overflow-hidden rounded-2xl bg-white p-4 sm:p-5"
       onSubmit={async (event) => {
         event.preventDefault();
+        const images = imagesFromGroups(imageGroups);
+        const stock = stockCombinations(form.colors, form.sizes, form.stock);
         const result = await saveProductAction(data.storeId, {
           id: form.id,
           name: form.name,
@@ -1190,7 +1471,6 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
           deliveryReturns: form.deliveryReturns,
           priceKes: Number(form.priceKes),
           compareAtKes: form.compareAtKes.trim() ? Number(form.compareAtKes) : null,
-          membersOnly: form.membersOnly,
           badge: form.badge.trim() ? form.badge.trim() : null,
           gender: form.gender,
           kids: form.kids,
@@ -1198,21 +1478,46 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
           departments: form.departments,
           colors: form.colors,
           sizes: form.sizes,
-          stock: stockCombinations(form.colors, form.sizes, form.stock),
-          images: imagesFromGroups(imageGroups),
+          stock,
+          images,
           tags: form.tags,
+          details: form.details,
+          membersOnly: data.settings.plan === "link" ? false : form.membersOnly,
         });
         setMessage(savedNote(result));
         if ("ok" in result) {
+          const id = "id" in result && typeof result.id === "string" ? result.id : form.id ?? crypto.randomUUID();
           router.refresh();
-          onDone();
+          onDone({
+            id,
+            name: form.name,
+            subtitle: form.subtitle,
+            description: form.description,
+            deliveryReturns: form.deliveryReturns,
+            priceCents: Math.round(Number(form.priceKes) * 100),
+            compareAtPriceCents: form.compareAtKes.trim() ? Math.round(Number(form.compareAtKes) * 100) : null,
+            badge: form.badge.trim() ? form.badge.trim() : null,
+            gender: form.gender,
+            kids: form.kids,
+            active: form.active,
+            membersOnly: data.settings.plan === "link" ? false : form.membersOnly,
+            departments: form.departments,
+            colors: form.colors.map((color, index) => ({ id: `color-${index}`, name: color.name, hex: color.hex, sort: index })),
+            sizes: form.sizes.map((size, index) => ({ id: `size-${index}`, label: size.label, sort: index, inStock: stock.some((row) => row.sizeLabel === size.label && row.quantity > 0 && !row.hidden) })),
+            stock,
+            images: images.map((image, index) => ({ id: `image-${index}`, image: image.image, alt: image.alt, colorId: null, sort: index })),
+            tags: form.tags,
+            sourceShop: form.sourceShop ?? { id: data.storeId, slug: data.settings.slug, name: data.settings.companyName, location: data.settings.location, locationUrl: data.settings.locationUrl, pickupAddress: data.settings.pickupAddress },
+            details: form.details,
+            listingKind: "product",
+          });
         }
       }}
     >
-      <button type="button" className="text-sm underline" onClick={onDone}>Back to products</button>
+      <button type="button" className="text-sm underline" onClick={() => onDone()}>Back to products</button>
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-lg font-medium">{form.id ? "Edit product" : "New product"}</h2>
-        {form.id ? null : <button type="button" className="rounded-full border border-line px-4 py-2 text-sm" onClick={onStudio}>Use AI Product Studio</button>}
+        {form.id || data.settings.industry === "electronics-gadgets" ? null : <button type="button" className="rounded-full border border-line px-4 py-2 text-sm" onClick={onStudio}>Use AI Product Studio</button>}
       </div>
       {form.sourceShop ? (
         <label className="block text-sm">Shop
@@ -1226,23 +1531,41 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
         setImageGroups((current) => current.map((group) => (group.alt.trim() === "" || group.alt === previous ? { ...group, alt: name } : group)));
       }} /></label>
       <label className="block text-sm">Subtitle<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" placeholder="optional" value={form.subtitle} onChange={(event) => setForm({ ...form, subtitle: event.target.value })} /></label>
-      <label className="block text-sm">Price in KES<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.priceKes} onChange={(event) => setForm({ ...form, priceKes: event.target.value })} /></label>
-      <label className="block text-sm">Compare-at price in KES<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.compareAtKes} onChange={(event) => setForm({ ...form, compareAtKes: event.target.value })} /></label>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={form.membersOnly} onChange={(event) => setForm({ ...form, membersOnly: event.target.checked })} />
-        Members only
-      </label>
-      <p className="text-sm text-muted">Members pay the set price. Everyone else pays the compare-at price.</p>
+      <label className="block text-sm">{data.settings.currency === "GBP" ? "Price in pounds" : "Price in KES"}<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.priceKes} onChange={(event) => setForm({ ...form, priceKes: event.target.value })} /></label>
+      <label className="block text-sm">{data.settings.currency === "GBP" ? "Compare-at price in pounds" : "Compare-at price in KES"}<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.compareAtKes} onChange={(event) => setForm({ ...form, compareAtKes: event.target.value })} /></label>
+      {data.settings.plan === "link" ? null : (
+        <>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={form.membersOnly} onChange={(event) => setForm({ ...form, membersOnly: event.target.checked })} />
+            Members only
+          </label>
+          <p className="text-sm text-muted">Members pay the set price. Everyone else pays the compare-at price.</p>
+        </>
+      )}
       <label className="block text-sm">Badge<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" placeholder="optional" value={form.badge} onChange={(event) => setForm({ ...form, badge: event.target.value })} /></label>
-      <label className="block text-sm">Gender
-        <select className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value as Gender })}>
-          <option value="men">Men</option>
-          <option value="women">Women</option>
-          <option value="unisex">Unisex</option>
-        </select>
-      </label>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.kids} onChange={(event) => setForm({ ...form, kids: event.target.checked })} /> Kids product</label>
+      {data.settings.industry === "apparel" ? (
+        <>
+          <label className="block text-sm">Gender
+            <select className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value as Gender })}>
+              <option value="men">Men</option>
+              <option value="women">Women</option>
+              <option value="unisex">Unisex</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.kids} onChange={(event) => setForm({ ...form, kids: event.target.checked })} /> Kids product</label>
+        </>
+      ) : null}
       <label className="block text-sm">Description<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={4} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
+      {detailFields(data.settings.industry).map((field) => (
+        <label key={field.key} className="block text-sm">
+          {field.label}
+          {field.multiline ? (
+            <textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={form.details[field.key] ?? ""} onChange={(event) => setForm({ ...form, details: { ...form.details, [field.key]: event.target.value } })} />
+          ) : (
+            <input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.details[field.key] ?? ""} onChange={(event) => setForm({ ...form, details: { ...form.details, [field.key]: event.target.value } })} />
+          )}
+        </label>
+      ))}
       {/* <label className="block text-sm">Delivery and returns<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={form.deliveryReturns} onChange={(event) => setForm({ ...form, deliveryReturns: event.target.value })} /></label> */}
 
       <div>
@@ -1480,7 +1803,7 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
               if (!window.confirm("Delete this product?")) return;
               await deleteProductAction(data.storeId, form.id);
               router.refresh();
-              onDone();
+              onDone(null);
             }}
           >
             Delete product
@@ -1496,7 +1819,8 @@ export function StorefrontPanels({ data }: { data: StorefrontPayload }) {
   return (
     <div className="space-y-4">
       <Accordion title="Announcement"><AnnouncementForm data={data} /></Accordion>
-      <Accordion title="Highlight strip"><Highlights data={data} /></Accordion>
+      <Accordion title="Heroes"><HeroForms data={data} /></Accordion>
+      <Accordion title="Category strip"><Highlights data={data} /></Accordion>
       <Accordion title="Main categories"><Categories data={data} /></Accordion>
     </div>
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { detailFields } from "@/lib/industries";
 
 type Detail = {
   product: {
@@ -21,21 +22,24 @@ type Detail = {
     seoTitle: string;
     seoDescription: string;
     marketing: string;
+    details?: Record<string, string>;
   };
   colors: { id: string; name: string; hex: string }[];
   sizes: { label: string }[];
   stock: { colorName: string; sizeLabel: string; quantity: number; hidden: boolean }[];
   images: { image: string; alt: string; colorId: string | null }[];
   departments: { department: string; category: string }[];
+  industry?: string;
 };
 
 function media(image: string) {
   return image ? `/api/media/${image.split("/").map(encodeURIComponent).join("/")}?w=400` : "";
 }
 
-function money(cents: number | null) {
+function money(cents: number | null, currency: string) {
   if (cents == null) return "";
-  return `KES ${(cents / 100).toLocaleString("en-KE")}`;
+  const major = cents / 100;
+  return currency === "GBP" ? `£${major.toLocaleString("en-GB")}` : `KES ${major.toLocaleString("en-KE")}`;
 }
 
 function Row({ label, value, multiline = false }: { label: string; value: string; multiline?: boolean }) {
@@ -51,7 +55,7 @@ function Row({ label, value, multiline = false }: { label: string; value: string
   );
 }
 
-export function ProductReview({ slug, id }: { slug: string; id: string }) {
+export function ProductReview({ slug, id, currency = "KES" }: { slug: string; id: string; currency?: string }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -82,14 +86,21 @@ export function ProductReview({ slug, id }: { slug: string; id: string }) {
     <div className="mt-3 space-y-3 border-t border-line pt-3">
       <Row label="Name" value={product.name} />
       <Row label="Subtitle" value={product.subtitle} />
-      <Row label="Price in KES" value={money(product.priceCents)} />
-      <Row label="Compare-at price in KES" value={money(product.compareAtPriceCents)} />
+      <Row label={currency === "GBP" ? "Price in pounds" : "Price in KES"} value={money(product.priceCents, currency)} />
+      <Row label={currency === "GBP" ? "Compare-at price in pounds" : "Compare-at price in KES"} value={money(product.compareAtPriceCents, currency)} />
       <Row label="Members only" value={product.membersOnly ? "Yes" : "No"} />
       <p className="text-sm text-muted">Members pay the set price. Everyone else pays the compare-at price.</p>
       <Row label="Badge" value={product.badge ?? ""} />
-      <Row label="Gender" value={product.gender} />
-      <Row label="Kids product" value={product.kids ? "Yes" : "No"} />
+      {detail.industry === "apparel" || !detail.industry ? (
+        <>
+          <Row label="Gender" value={product.gender} />
+          <Row label="Kids product" value={product.kids ? "Yes" : "No"} />
+        </>
+      ) : null}
       <Row label="Description" value={product.description} />
+      {detailFields(detail.industry || "apparel").map((field) => (
+        <Row key={field.key} label={field.label} value={product.details?.[field.key] ?? ""} />
+      ))}
       <Row label="Tags" value={product.tags.join(", ")} />
       <div>
         <p className="text-sm font-medium">Departments and categories</p>

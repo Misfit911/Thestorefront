@@ -81,6 +81,7 @@ export async function createStoreFromApplication(applicationId: string, password
     hoursOpen: application.hoursOpen,
     hoursClose: application.hoursClose,
     plan: application.plan,
+    catalogueReady: false,
     trialEndsAt: trialEndFrom(),
     setupPaid: false,
     registrationNumber: application.registrationNumber,

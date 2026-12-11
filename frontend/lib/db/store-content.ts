@@ -1,6 +1,7 @@
 import { asc, eq } from "drizzle-orm";
 import { CUSTOMS_FOOTER, CUSTOMS_HELP } from "@/lib/customs-content";
-import { helpGuide } from "@/lib/help";
+import { footerFor, helpFor } from "@/lib/industries";
+import { formatMoney } from "@/lib/money";
 import type { StoreSettings } from "@/lib/types";
 import { db } from "@/lib/db/index";
 import { footerItems, helpItems, stores } from "@/lib/db/schema";
@@ -37,12 +38,14 @@ export async function seedStoreContent(storeId: string) {
     pickupAddress: row.pickupAddress,
     deliveryFeeCents: row.deliveryFeeCents,
     freeDeliveryThresholdCents: row.freeDeliveryThresholdCents,
-  });
+  }, row.industry, row.currency === "GBP" ? "GBP" : "KES");
 }
 
 export async function ensureStoreContent(
   storeId: string,
   settings: Pick<StoreSettings, "companyName" | "pickupAddress" | "deliveryFeeCents" | "freeDeliveryThresholdCents">,
+  industry = "apparel",
+  currency: "KES" | "GBP" = "KES",
 ) {
   const [footer, help] = await Promise.all([
     db.select().from(footerItems).where(eq(footerItems.storeId, storeId)).limit(1),
@@ -55,8 +58,9 @@ export async function ensureStoreContent(
     })
     .where(eq(footerItems.body, "Prices are in Kenyan shillings. Stock is held when the order is placed. Delivery and returns follow the answers in Help."));
   if (footer.length === 0) {
+    const items = footerFor(industry, currency);
     await db.insert(footerItems).values(
-      DEFAULT_FOOTER.map((item, sort) => ({
+      items.map((item, sort) => ({
         id: crypto.randomUUID(),
         storeId,
         kind: item.kind,
@@ -67,9 +71,14 @@ export async function ensureStoreContent(
     );
   }
   if (help.length === 0) {
-    const guide = helpGuide(settings);
+    const guide = helpFor(industry, currency, {
+      companyName: settings.companyName,
+      pickupAddress: settings.pickupAddress,
+      deliveryFee: formatMoney(settings.deliveryFeeCents, currency),
+      freeDelivery: formatMoney(settings.freeDeliveryThresholdCents, currency),
+    });
     await db.insert(helpItems).values(
-      guide.items.map((item, sort) => ({
+      guide.map((item, sort) => ({
         id: crypto.randomUUID(),
         storeId,
         question: item.question,

@@ -31,13 +31,22 @@ export const stores = pgTable("stores", {
   hoursOpen: text("hours_open").notNull().default("09:00"),
   hoursClose: text("hours_close").notNull().default("18:00"),
   plan: text("plan").notNull().default("custom"),
+  industry: text("industry").notNull().default("apparel"),
+  country: text("country").notNull().default("KE"),
+  currency: text("currency").notNull().default("KES"),
+  timezone: text("timezone").notNull().default("Africa/Nairobi"),
+  storePrompt: text("store_prompt").notNull().default(""),
+  catalogueReady: boolean("catalogue_ready").notNull().default(true),
+  igUserCiphertext: text("ig_user_ciphertext").notNull().default(""),
+  igUserIv: text("ig_user_iv").notNull().default(""),
+  igUserAuthTag: text("ig_user_auth_tag").notNull().default(""),
   trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }),
   setupPaid: boolean("setup_paid").notNull().default(false),
   registrationNumber: text("registration_number").notNull().default(""),
   identificationDetails: text("identification_details").notNull().default(""),
   taxDetails: text("tax_details").notNull().default(""),
-  pickupEnabled: boolean("pickup_enabled").notNull().default(false),
-  deliveryEnabled: boolean("delivery_enabled").notNull().default(false),
+  pickupEnabled: boolean("pickup_enabled").notNull().default(true),
+  deliveryEnabled: boolean("delivery_enabled").notNull().default(true),
   mtaaniAccount: text("mtaani_account").notNull().default(""),
   mpesaShortcode: text("mpesa_shortcode").notNull().default(""),
   mpesaPasskey: text("mpesa_passkey").notNull().default(""),
@@ -140,6 +149,8 @@ export const departments = pgTable(
     slug: text("slug").notNull(),
     name: text("name").notNull(),
     sort: integer("sort").notNull(),
+    sourceId: text("source_id").notNull().default(""),
+    sourceKind: text("source_kind").notNull().default(""),
   },
   (table) => [unique("departments_store_slug_unique").on(table.storeId, table.slug)],
 );
@@ -191,6 +202,8 @@ export const products = pgTable("products", {
   seoTitle: text("seo_title").notNull().default(""),
   seoDescription: text("seo_description").notNull().default(""),
   marketing: text("marketing").notNull().default(""),
+  details: jsonb("details").notNull().default(sql`'{}'::jsonb`),
+  listingKind: text("listing_kind").notNull().default("product"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index("products_store_idx").on(table.storeId)]);
@@ -203,6 +216,7 @@ export const highlights = pgTable("highlights", {
   image: text("image").notNull(),
   sort: integer("sort").notNull(),
   productId: text("product_id").references(() => products.id, { onDelete: "set null" }),
+  categoryName: text("category_name").notNull().default(""),
 });
 
 export const productDepartments = pgTable(
@@ -334,6 +348,10 @@ export const staffUsers = pgTable("staff_users", {
   googleSub: text("google_sub"),
   role: text("role").notNull(),
   storeId: text("store_id").references(() => stores.id, { onDelete: "cascade" }),
+  pendingShopName: text("pending_shop_name").notNull().default(""),
+  pendingIndustry: text("pending_industry").notNull().default(""),
+  pendingCountry: text("pending_country").notNull().default(""),
+  pendingPlan: text("pending_plan").notNull().default(""),
   disabledAt: timestamp("disabled_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -516,6 +534,17 @@ export const aiUploadStock = pgTable(
   (table) => [unique("ai_upload_stock_variant_unique").on(table.sessionId, table.colourName, table.sizeLabel)],
 );
 
+export const platformNotices = pgTable("platform_notices", {
+  id: text("id").primaryKey(),
+  storeId: text("store_id").references(() => stores.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  body: text("body").notNull().default(""),
+  severity: text("severity").notNull().default("info"),
+  target: text("target").notNull().default(""),
+  createdBy: text("created_by"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const aiStorageLedger = pgTable("ai_storage_ledger", {
   id: text("id").primaryKey(),
   storeId: text("store_id")
@@ -660,3 +689,21 @@ export const aiStockProposals = pgTable("ai_stock_proposals", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   decidedAt: timestamp("decided_at", { withTimezone: true }),
 });
+
+export const serviceEnquiries = pgTable(
+  "service_enquiries",
+  {
+    id: text("id").primaryKey(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    productId: text("product_id").references(() => products.id, { onDelete: "set null" }),
+    serviceName: text("service_name").notNull().default(""),
+    fullName: text("full_name").notNull(),
+    phone: text("phone").notNull(),
+    email: text("email").notNull().default(""),
+    fields: jsonb("fields").notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("service_enquiries_store_idx").on(table.storeId)],
+);

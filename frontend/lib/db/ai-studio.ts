@@ -14,10 +14,13 @@ import {
   staffPasswordResets,
   staffSessions,
   staffUsers,
+  stores,
 } from "@/lib/db/schema";
+import { PLAN_LIMIT_PRESETS, planLimitId, type LimitNumbers } from "@/lib/plan-limits";
 import { hashPassword } from "@/lib/passwords";
 
 const SESSION_MS = 12 * 60 * 60 * 1000;
+const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000;
 const RESET_MS = 60 * 60 * 1000;
 
 export async function countStaff() {
@@ -51,18 +54,18 @@ export async function createFirstOwner(input: { email: string; fullName: string;
   });
 }
 
-export async function findStaffByEmail(email: string) {
-  const [row] = await db
-    .select()
-    .from(staffUsers)
-    .where(sql`lower(${staffUsers.email}) = ${email}`)
-    .limit(1);
-  return row ?? null;
+export async function findStaffRowsByEmail(email: string) {
+  return db.select().from(staffUsers).where(sql`lower(${staffUsers.email}) = ${email}`);
 }
 
-export async function openStaffSession(input: { userId: string; userAgent: string; ip: string }) {
+export async function findStaffByEmail(email: string) {
+  const rows = await findStaffRowsByEmail(email);
+  return rows[0] ?? null;
+}
+
+export async function openStaffSession(input: { userId: string; userAgent: string; ip: string; remember?: boolean }) {
   const token = randomToken();
-  const expiresAt = new Date(Date.now() + SESSION_MS);
+  const expiresAt = new Date(Date.now() + (input.remember ? REMEMBER_MS : SESSION_MS));
   await db.insert(staffSessions).values({
     id: crypto.randomUUID(),
     userId: input.userId,
@@ -240,8 +243,8 @@ export async function consumePasswordReset(token: string, password: string) {
   return true;
 }
 
-export async function linkGoogleAccount(identity: GoogleIdentity) {
-  const rows = await db
+export async function linkGoogleAccount(identity: GoogleIdentity, scope: { shop: boolean; storeId?: string | null } = { shop: false }) {
+  const found = await db
     .select({
       id: staffUsers.id,
       email: staffUsers.email,
@@ -254,6 +257,15 @@ export async function linkGoogleAccount(identity: GoogleIdentity) {
     })
     .from(staffUsers)
     .where(or(eq(staffUsers.googleSub, identity.sub), sql`lower(${staffUsers.email}) = ${identity.email}`));
+  let rows = scope.shop ? found.filter((row) => row.storeId) : found.filter((row) => !row.storeId);
+  if (scope.shop && scope.storeId) {
+    const scoped = rows.filter((row) => row.storeId === scope.storeId);
+    if (scoped.length > 0) rows = scoped;
+  }
+  if (scope.shop && !rows.some((row) => row.googleSub === identity.sub)) {
+    const byEmail = rows.filter((row) => row.email.toLowerCase() === identity.email && !row.disabledAt);
+    if (byEmail.length > 1) return { decision: "choose" as const, user: null };
+  }
   const decision = googleLinkDecision(rows, identity);
   if (decision === "unknown" || decision === "disabled" || decision === "conflict") return { decision, user: null };
   const user =
@@ -430,9 +442,53 @@ export async function savePrompt(actorId: string, body: string, storeId?: string
   return id;
 }
 
-export async function studioLimits() {
+export async function ensurePlanPresets() {
+  for (const plan of ["link", "growth", "custom"] as const) {
+    await db
+      .insert(aiStudioLimits)
+      .values({ id: planLimitId(plan), storeId: null, ...PLAN_LIMIT_PRESETS[plan] })
+      .onConflictDoNothing();
+  }
+}
+
+export async function planLimitPresets() {
+  await ensurePlanPresets();
+  const rows = await db.select().from(aiStudioLimits).where(or(eq(aiStudioLimits.id, "plan:link"), eq(aiStudioLimits.id, "plan:growth"), eq(aiStudioLimits.id, "plan:custom")));
+  const presets = {} as Record<"link" | "growth" | "custom", LimitNumbers>;
+  for (const plan of ["link", "growth", "custom"] as const) {
+    const row = rows.find((item) => item.id === planLimitId(plan));
+    presets[plan] = row
+      ? {
+          maxColours: row.maxColours,
+          maxPhotosPerColour: row.maxPhotosPerColour,
+          maxPhotosPerProduct: row.maxPhotosPerProduct,
+          maxImageBytes: row.maxImageBytes,
+          maxConcurrentUploads: row.maxConcurrentUploads,
+          maxMonthlyUploadBytes: row.maxMonthlyUploadBytes,
+          maxStorageBytes: row.maxStorageBytes,
+          maxGenerationsPerHour: row.maxGenerationsPerHour,
+          maxRegenerationsPerHour: row.maxRegenerationsPerHour,
+        }
+      : PLAN_LIMIT_PRESETS[plan];
+  }
+  return presets;
+}
+
+export async function studioLimits(storeId?: string | null) {
+  await ensurePlanPresets();
+  if (storeId) {
+    const [shop] = await db.select().from(aiStudioLimits).where(eq(aiStudioLimits.storeId, storeId)).limit(1);
+    if (shop) return shop;
+    const [store] = await db.select({ plan: stores.plan }).from(stores).where(eq(stores.id, storeId)).limit(1);
+    const [preset] = await db.select().from(aiStudioLimits).where(eq(aiStudioLimits.id, planLimitId(store?.plan ?? "link"))).limit(1);
+    if (preset) return preset;
+  }
   const [row] = await db.select().from(aiStudioLimits).where(eq(aiStudioLimits.id, "platform")).limit(1);
   return row ?? null;
+}
+
+export async function resetStoreLimits(storeId: string) {
+  await db.delete(aiStudioLimits).where(eq(aiStudioLimits.storeId, storeId));
 }
 
 export async function saveLimits(
@@ -448,18 +504,22 @@ export async function saveLimits(
     maxGenerationsPerHour: number;
     maxRegenerationsPerHour: number;
   },
+  storeId?: string | null,
+  plan?: "link" | "growth" | "custom" | null,
 ) {
+  const id = plan ? planLimitId(plan) : storeId || "platform";
+  const owner = plan ? null : storeId || null;
   await db.transaction(async (tx) => {
     await tx
       .insert(aiStudioLimits)
-      .values({ id: "platform", ...input })
-      .onConflictDoUpdate({ target: aiStudioLimits.id, set: { ...input, updatedAt: new Date() } });
+      .values({ id, storeId: owner, ...input })
+      .onConflictDoUpdate({ target: aiStudioLimits.id, set: { ...input, storeId: owner, updatedAt: new Date() } });
     await tx.insert(adminAuditLogs).values({
       id: crypto.randomUUID(),
       actorId,
       action: "limits.update",
       entityType: "ai_studio_limits",
-      entityId: "platform",
+      entityId: id,
     });
   });
 }

@@ -20,6 +20,7 @@ import { addDepartment, deleteProduct, ensureCategory, StoreEditError, upsertPro
 import { getStoreById } from "@/lib/db/queries";
 import { aiStorageLedger } from "@/lib/db/schema";
 import sharp from "sharp";
+import { variantRules } from "@/lib/industries";
 import { catalogueThumbKey, deleteObject, getObject, putObject, storageConfigured } from "@/lib/storage";
 import { CUSTOMS_SLUG, hasDepartmentRoom } from "@/lib/stores";
 import { productInputSchema } from "@/lib/validators";
@@ -31,8 +32,9 @@ async function resolveCatalogue(storeId: string, chosen: { department: string; c
   for (const entry of chosen) {
     const known = catalogue.find((item) => item.slug === entry.department || item.name.toLowerCase() === entry.department.toLowerCase());
     if (known) continue;
-    if (!hasDepartmentRoom(catalogue.length)) {
-      throw new GenerationActionError("This shop already has 10 main categories. Choose an existing one.", 400);
+    const shop = await getStoreById(storeId);
+    if (!hasDepartmentRoom(catalogue.length, shop?.plan)) {
+      throw new GenerationActionError("This shop is at its department limit. Choose an existing department.", 400);
     }
     try {
       await addDepartment(storeId, entry.department);
@@ -63,6 +65,12 @@ export async function saveGeneratedCatalogue(
     seoDescription?: string;
     marketing?: string;
     imageLinks?: { colorName: string; links: string[] }[];
+    variants?: {
+      colours: { name: string; hex: string }[];
+      sizes: { label: string }[];
+      stock: { colourName: string; sizeLabel: string; quantity: number; hidden: boolean }[];
+    };
+    priceCents?: number;
   },
 ) {
   if (!canSaveGeneratedProduct(gate.staff.role)) {
@@ -81,10 +89,17 @@ export async function saveGeneratedCatalogue(
   if (!store || store.slug === CUSTOMS_SLUG) throw new GenerationActionError("Add this product from the shop that sells it.", 400);
   if (!storageConfigured()) throw new GenerationActionError("Image storage is not configured", 503);
 
-  const catalogue = await resolveCatalogue(session.storeId, body.departments);
+  let chosenDepartments = body.departments;
+  if (chosenDepartments.length === 0 && body.publish !== true) {
+    const existing = await storeCatalogue(session.storeId);
+    const first = existing[0];
+    if (!first) throw new GenerationActionError("Add a department before saving this draft.", 400);
+    chosenDepartments = [{ department: first.slug, category: first.categories[0] || "General" }];
+  }
+  const catalogue = await resolveCatalogue(session.storeId, chosenDepartments);
   let departments: { department: string; category: string }[];
   try {
-    departments = checkedDepartments(body.departments.map((entry) => ({
+    departments = checkedDepartments(chosenDepartments.map((entry) => ({
       department: catalogue.find((item) => item.slug === entry.department || item.name.toLowerCase() === entry.department.toLowerCase())?.slug ?? entry.department,
       category: entry.category,
     })), catalogue);
@@ -109,14 +124,14 @@ export async function saveGeneratedCatalogue(
     for (const entry of departments) {
       assigned.push({ department: entry.department, category: await ensureCategory(session.storeId, entry.department, entry.category) });
     }
-    const images = await copyCatalogueImages(session, copied, body.imageLinks ?? []);
+    const images = await copyCatalogueImages(session, copied, body.imageLinks ?? [], Boolean(body.variants && body.variants.colours.length === 0));
     const input = catalogueProductInput({
       id: productId,
       copy: parsedCopy.data,
-      sellingPriceCents: session.sellingPriceCents,
-      colours: session.colours,
-      sizes: session.sizes,
-      stock: session.stock,
+      sellingPriceCents: body.priceCents && body.priceCents > 0 ? body.priceCents : session.sellingPriceCents,
+      colours: body.variants ? body.variants.colours : session.colours,
+      sizes: body.variants ? body.variants.sizes : session.sizes,
+      stock: body.variants ? body.variants.stock : session.stock,
       images,
       departments: assigned,
       active: body.publish === true,
@@ -131,7 +146,7 @@ export async function saveGeneratedCatalogue(
       seoDescription: body.seoDescription,
       marketing: body.marketing,
     });
-    const product = productInputSchema.safeParse(input);
+    const product = productInputSchema.safeParse({ ...input, industry: store.industry });
     if (!product.success) throw new GenerationActionError(product.error.issues[0]?.message ?? "Check the product details", 400);
     try {
       await upsertProduct(session.storeId, product.data);
@@ -166,11 +181,21 @@ async function copyCatalogueImages(
   session: NonNullable<Awaited<ReturnType<typeof readUploadSession>>>,
   copied: string[],
   imageLinks: { colorName: string; links: string[] }[],
+  detachColours = false,
 ) {
   const images: { key: string; colourName: string }[] = [];
   const year = new Date().getUTCFullYear();
-  for (const colour of session.colours) {
-    const group = session.images.filter((image) => image.colourName === colour.name).sort((a, b) => a.sort - b.sort);
+  const groups = detachColours
+    ? [{ name: "", images: [...session.images].sort((a, b) => a.sort - b.sort) }]
+    : session.colours.map((colour) => ({
+        name: colour.name,
+        images: session.images.filter((image) => image.colourName === colour.name).sort((a, b) => a.sort - b.sort),
+      }));
+  if (!detachColours && groups.every((group) => group.images.length === 0) && session.images.length > 0) {
+    groups.push({ name: "", images: [...session.images].sort((a, b) => a.sort - b.sort) });
+  }
+  for (const colour of groups) {
+    const group = colour.images;
     for (const image of group) {
       const object = await getObject(image.storageKey).catch(() => null);
       if (!object) throw new GenerationActionError("A photograph could not be copied.", 400);
@@ -202,6 +227,73 @@ async function copyCatalogueImages(
   }
   if (images.length === 0) throw new GenerationActionError("Add a photograph before saving.", 400);
   return images;
+}
+
+export async function saveUnfinishedSession(gate: Gate, sessionId: string) {
+  if (!canSaveGeneratedProduct(gate.staff.role)) {
+    throw new GenerationActionError("Only an owner or administrator can save this product.", 403);
+  }
+  const session = await readUploadSession(sessionId);
+  if (!session || !canReadSession(gate, session.storeId)) throw new GenerationActionError("Draft was not found", 404);
+  if (session.status === "saved") return { productId: "", alreadySaved: true as const };
+  const store = await getStoreById(session.storeId);
+  if (!store || store.slug === CUSTOMS_SLUG) throw new GenerationActionError("Add this product from the shop that sells it.", 400);
+  if (!storageConfigured()) throw new GenerationActionError("Image storage is not configured", 503);
+  const rules = variantRules(store.industry);
+  const seller = session.sellerInput && typeof session.sellerInput === "object" ? (session.sellerInput as { notes?: string; priceKes?: number | null }) : {};
+  const notes = (seller.notes || session.additionalPrompt || "").trim();
+  const catalogue = await storeCatalogue(session.storeId);
+  const first = catalogue[0];
+  if (!first) throw new GenerationActionError("Add a department before saving this draft.", 400);
+  const namedColours = session.colours.filter((colour) => colour.name.trim() && colour.name.toLowerCase() !== "default");
+  const colours = rules.colour ? (session.colours.length > 0 ? session.colours : [{ name: "Default", hex: "#111111" }]) : namedColours;
+  const sizes = rules.size ? (session.sizes.length > 0 ? session.sizes : [{ label: "One size" }]) : session.sizes;
+  const colourKeys = colours.length > 0 ? colours.map((colour) => colour.name) : [""];
+  const sizeKeys = sizes.length > 0 ? sizes.map((size) => size.label) : [""];
+  const stock = colourKeys.flatMap((colourName) =>
+    sizeKeys.map((sizeLabel) => {
+      const row = session.stock.find((item) => item.colourName.toLowerCase() === colourName.toLowerCase() && item.sizeLabel.toLowerCase() === sizeLabel.toLowerCase());
+      return { colourName, sizeLabel, quantity: row && row.quantity > 0 ? row.quantity : 1, hidden: false };
+    }),
+  );
+  const price = seller.priceKes && seller.priceKes > 0 ? seller.priceKes : session.sellingPriceCents > 0 ? session.sellingPriceCents / 100 : 1;
+  const copied: string[] = [];
+  const productId = crypto.randomUUID();
+  try {
+    const category = await ensureCategory(session.storeId, first.slug, first.categories[0] || "General");
+    const images = await copyCatalogueImages(session, copied, [], colours.length === 0);
+    const input = catalogueProductInput({
+      id: productId,
+      copy: {
+        name: (notes.split(/[,\n]/)[0] || "Untitled draft").trim().slice(0, 80) || "Untitled draft",
+        subtitle: "Draft",
+        description: notes.slice(0, 4000) || "Saved from Product Studio.",
+        category,
+        gender: "unisex",
+        kids: false,
+        departments: [first.name],
+        tags: ["draft"],
+      },
+      sellingPriceCents: Math.round(price * 100),
+      colours,
+      sizes,
+      stock,
+      images,
+      departments: [{ department: first.slug, category }],
+      active: false,
+    });
+    const product = productInputSchema.safeParse({ ...input, industry: store.industry });
+    if (!product.success) throw new GenerationActionError(product.error.issues[0]?.message ?? "Check the product details", 400);
+    await upsertProduct(session.storeId, product.data);
+    await markSessionSaved(session.id);
+    await releasePrivateImages(session.images);
+    return { productId, alreadySaved: false as const };
+  } catch (error) {
+    await Promise.all(copied.map((key) => deleteObject(key).catch(() => undefined)));
+    if (error instanceof GenerationActionError) throw error;
+    if (error instanceof StoreEditError) throw new GenerationActionError(error.message, 400);
+    throw error;
+  }
 }
 
 async function releasePrivateImages(images: { storageKey: string; thumbKey: string; modelKey: string | null }[]) {

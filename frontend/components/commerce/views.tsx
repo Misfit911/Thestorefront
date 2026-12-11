@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Pencil, Trash2, Warehouse } from "lucide-react";
-import { ProductReview } from "@/components/commerce/product-review";
 import { Toast } from "@/components/commerce/toast";
+import { industryLabel } from "@/lib/industries";
+import { formatMoney, formatShopTime } from "@/lib/money";
 import { useActionLocks } from "@/lib/commerce/lock";
 
 const pageCache = new Map<string, { at: number; value: unknown }>();
@@ -39,11 +40,11 @@ function Pager({ page, pageSize, total, onPage }: { page: number; pageSize: numb
 }
 
 export function OverviewView({ slug }: { slug: string }) {
-  const [data, setData] = useState<{ capacity: { message: string }; counts: { total: number; active: number; drafts: number; low: number; publishedThisMonth: number; inventoryValue: number }; shop: { name: string }; activity: { id: string; productName: string; type: string; status: string; detail: string; createdAt: string }[] } | null>(null);
+  const [data, setData] = useState<{ capacity: { message: string }; counts: { total: number; active: number; drafts: number; low: number; publishedThisMonth: number; inventoryValue: number; instagramPosts: number }; shop: { name: string; currency?: string; timezone?: string }; activity: { id: string; productName: string; type: string; status: string; detail: string; createdAt: string }[] } | null>(null);
   const [page, setPage] = useState(1);
   useEffect(() => { void load<NonNullable<typeof data>>(`/api/studio/${slug}`).then(setData).catch(() => undefined); }, [slug]);
   if (!data) return <p className="text-sm text-muted">Loading…</p>;
-  const money = new Intl.NumberFormat("en-KE", { style: "currency", currency: "KES", maximumFractionDigits: 0 }).format(data.counts.inventoryValue / 100);
+  const money = formatMoney(data.counts.inventoryValue, data.shop.currency || "KES");
   const cards = [
     ["Products", data.counts.total],
     ["Active", data.counts.active],
@@ -51,6 +52,7 @@ export function OverviewView({ slug }: { slug: string }) {
     ["Low stock", data.counts.low],
     ["Inventory value", money],
     ["Published this month", data.counts.publishedThisMonth],
+    ["Instagram posts", data.counts.instagramPosts ?? 0],
   ];
   const activity = data.activity ?? [];
   const shown = activity.slice((page - 1) * 4, page * 4);
@@ -79,7 +81,7 @@ export function OverviewView({ slug }: { slug: string }) {
           {shown.map((row) => (
             <li key={row.id} className="rounded-xl border border-line p-3 text-sm">
               <p className="font-medium">{row.productName}</p>
-              <p className="text-xs text-muted capitalize">{row.type} · {row.status} · {new Date(row.createdAt).toLocaleString()}</p>
+              <p className="text-xs text-muted capitalize">{row.type} · {row.status} · {formatShopTime(row.createdAt, data.shop.timezone || "Africa/Nairobi")}</p>
               <p>{row.detail}</p>
             </li>
           ))}
@@ -100,7 +102,6 @@ export function ProductsView({ slug, initial }: { slug: string; initial?: { prod
   const primed = useRef(Boolean(initial));
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
-  const [reviewId, setReviewId] = useState<string | null>(null);
   const [note, setNote] = useState<{ kind: "success" | "error"; message: string } | null>(null);
   const [edit, setEdit] = useState<{ id: string; name: string; subtitle: string; priceKes: string; payload: Record<string, unknown> } | null>(null);
   const locks = useActionLocks();
@@ -195,11 +196,9 @@ export function ProductsView({ slug, initial }: { slug: string; initial?: { prod
                 <input type="checkbox" checked={row.active} onChange={(event) => void mutate("visibility", { id: row.id, active: event.target.checked }, `visible:${row.id}`)} />
                 Visible in the storefront
               </label>
-              <button type="button" className="h-11 shrink-0 rounded-full border border-line px-3 text-sm" aria-expanded={reviewId === row.id} onClick={() => setReviewId((current) => (current === row.id ? null : row.id))}>{reviewId === row.id ? "Hide" : "Review"}</button>
               <button type="button" className="grid h-11 w-11 place-items-center rounded-full border border-line" title="Edit" aria-label={`Edit ${row.name}`} aria-expanded={edit?.id === row.id} onClick={() => { if (edit?.id === row.id) setEdit(null); else void openEdit(row.id); }}><Pencil className="h-4 w-4" /></button>
               <button type="button" className="grid h-11 w-11 place-items-center rounded-full border border-line text-sale" title="Delete" aria-label={`Delete ${row.name}`} onClick={() => { if (window.confirm(`Delete ${row.name}?`)) void mutate("delete", { id: row.id }, `delete:${row.id}`); }}><Trash2 className="h-4 w-4" /></button>
             </div>
-            {reviewId === row.id ? <ProductReview slug={slug} id={row.id} /> : null}
             {edit?.id === row.id ? (
               <form className="mt-3 grid gap-2" onSubmit={(event) => { event.preventDefault(); if (!edit) return; void mutate("update", { product: { ...edit.payload, name: edit.name, subtitle: edit.subtitle, priceKes: Number(edit.priceKes) } }, `edit:${row.id}`); }}>
                 <input aria-invalid={note?.kind === "error"} className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Name" value={edit.name} onChange={(event) => setEdit({ ...edit, name: event.target.value })} />
@@ -227,7 +226,6 @@ export function InventoryView({ slug }: { slug: string }) {
   const [sort, setSort] = useState("name");
   const [page, setPage] = useState(1);
   const [stockFor, setStockFor] = useState<string | null>(null);
-  const [reviewId, setReviewId] = useState<string | null>(null);
   async function reload(nextPage = page) {
     const params = new URLSearchParams({ q: query, status, category, sort, page: String(nextPage), pageSize: "20" });
     setData(await load(`/api/studio/${slug}/inventory?${params}`));
@@ -248,32 +246,19 @@ export function InventoryView({ slug }: { slug: string }) {
       await reload();
     }
   }
-  async function decide(id: string, action: "approve" | "reject") {
-    const response = await fetch(`/api/studio/${slug}/inventory`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, proposalId: id }) });
-    const json = (await response.json()) as { error?: string };
-    if (!response.ok) setError(json.error || "Could not update the suggestion");
-    else { setError(null); await reload(); }
-  }
   if (!data) return <p className="text-sm text-muted">Loading inventory…</p>;
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold">Inventory</h1>
-      <p className="text-sm text-muted">Suggestions do not change stock until an owner or administrator approves them.</p>
       {error ? <Toast kind="error" message={error} onClose={() => setError(null)} /> : null}
-      <h2 className="text-sm font-semibold">Suggestions</h2>
-      {data.proposals.length === 0 ? <p className="text-sm text-muted">No suggestions yet.</p> : null}
+      <h2 className="text-sm font-semibold">Low stock and sold out</h2>
+      {data.rows.filter((row) => row.low || row.available <= 0).length === 0 ? <p className="text-sm text-muted">Nothing is low or sold out.</p> : null}
       <ul className="space-y-2">
-        {data.proposals.map((proposal) => (
-          <li key={proposal.id} className="rounded-xl border border-line p-3 text-sm">
-            <p className="font-medium">{proposal.name}</p>
-            <p>{proposal.colorName || "One colour"} · {proposal.sizeLabel || "One size"} · {proposal.previousQuantity} → {proposal.proposedQuantity} · {proposal.status}</p>
-            <p className="text-xs text-muted">{proposal.reason}</p>
-            {proposal.status === "pending" && data.canDecide ? (
-              <div className="mt-2 flex gap-2">
-                <button type="button" className="h-11 rounded-full bg-ink px-3 text-[#07111f]" onClick={() => void decide(proposal.id, "approve")}>Approve</button>
-                <button type="button" className="h-11 rounded-full border border-line px-3" onClick={() => void decide(proposal.id, "reject")}>Reject</button>
-              </div>
-            ) : null}
+        {data.rows.filter((row) => row.low || row.available <= 0).map((row) => (
+          <li key={`warn-${row.id}`} className="rounded-xl border border-line p-3 text-sm">
+            <p className="font-medium">{row.name}</p>
+            <p className="text-xs text-muted">{row.colorName || "One colour"} · {row.sizeLabel || "One size"}</p>
+            <p className="text-xs text-sale">{row.available <= 0 ? "Sold out" : "Low stock"} · {row.available} available</p>
           </li>
         ))}
       </ul>
@@ -307,7 +292,6 @@ export function InventoryView({ slug }: { slug: string }) {
               <p className="mt-1">Current {row.current} · Available {row.available} · Reserved {row.reserved}</p>
               {row.low ? <p className="text-xs text-sale">Low stock</p> : null}
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <button type="button" className="h-11 rounded-full border border-line px-3 text-sm" aria-expanded={reviewId === row.id} onClick={() => setReviewId((current) => (current === row.id ? null : row.id))}>{reviewId === row.id ? "Hide" : "Review"}</button>
                 <button type="button" className="grid h-11 w-11 place-items-center rounded-full border border-line" title="Stock" aria-label={`Stock for ${row.name}`} aria-expanded={stockFor === row.id} onClick={() => setStockFor((current) => (current === row.id ? null : row.id))}><Warehouse className="h-4 w-4" /></button>
               </div>
               {stockFor === row.id ? (
@@ -318,7 +302,6 @@ export function InventoryView({ slug }: { slug: string }) {
               ) : null}
             </div>
             </div>
-            {reviewId === row.id ? <ProductReview slug={slug} id={row.productId} /> : null}
           </li>
         ))}
       </ul>
@@ -331,6 +314,7 @@ export function ChannelsView({ slug, mode = "social" }: { slug: string; mode?: "
   type Post = { id: string; provider: string; status: string; detail: string; productName: string; image: string; createdAt: string };
   const [data, setData] = useState<{ channels: { provider: string; status: string; accountName: string; connectable: boolean; connected: boolean }[]; posts: Post[]; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [provider, setProvider] = useState("all");
   const [status, setStatus] = useState("all");
@@ -342,15 +326,19 @@ export function ChannelsView({ slug, mode = "social" }: { slug: string; mode?: "
   useEffect(() => { void reload(1).catch(() => undefined); }, [slug, query, provider, status]);
   async function connect() {
     const response = await fetch(`/api/studio/${slug}/channels`, { method: "POST" });
-    const json = (await response.json()) as { error?: string };
+    const json = (await response.json()) as { error?: string; notice?: string };
     if (!response.ok) setError(json.error || "Instagram could not be connected");
-    else await reload();
+    else {
+      setNotice(json.notice ?? "Instagram is connected");
+      await reload();
+    }
   }
   if (!data) return <p className="text-sm text-muted">{mode === "publishing" ? "Loading publishing…" : "Loading channels…"}</p>;
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold">{mode === "publishing" ? "Publishing" : "Social channels"}</h1>
       {error ? <Toast kind="error" message={error} onClose={() => setError(null)} /> : null}
+      {notice ? <p className="text-sm text-muted">{notice}</p> : null}
       {mode === "social" ? (
         <ul className="space-y-2">
           {data.channels.map((channel) => (
@@ -449,7 +437,7 @@ export function ActivityView({ slug }: { slug: string }) {
 }
 
 export function SettingsView({ slug }: { slug: string }) {
-  const [data, setData] = useState<{ shop: { name: string; plan: string }; staff: { fullName: string; role: string }; capacity: { message: string } } | null>(null);
+  const [data, setData] = useState<{ shop: { name: string; plan: string; industry?: string; currency?: string }; staff: { fullName: string; role: string }; capacity: { message: string } } | null>(null);
   useEffect(() => {
     void load<NonNullable<typeof data>>(`/api/studio/${slug}`).then(setData).catch(() => undefined);
   }, [slug]);
@@ -459,8 +447,8 @@ export function SettingsView({ slug }: { slug: string }) {
       <h1 className="text-lg font-semibold">Settings</h1>
       <p>{data.shop.name}</p>
       <p className="text-muted">Plan {data.shop.plan} · {data.capacity.message}</p>
-      <p>Category: Fashion and clothing</p>
-      <p>Currency: KES</p>
+      <p>Category: {industryLabel(data.shop.industry ?? "apparel")}</p>
+      <p>Currency: {data.shop.currency === "GBP" ? "GBP" : "KES"}</p>
       <p>Signed in as {data.staff.fullName} · {data.staff.role.replaceAll("_", " ")}</p>
     </div>
   );

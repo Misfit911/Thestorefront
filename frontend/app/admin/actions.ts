@@ -4,17 +4,19 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { readStaffContext } from "@/lib/ai-studio/guard";
-import { ADMIN_COOKIE, readStoreSession, safeEqual, signSession, signStoreSession, STORE_ADMIN_COOKIE, verifyPlatformSession } from "@/lib/auth";
+import { ADMIN_COOKIE, readStoreSession, safeEqual, signPlatformSession, signStoreSession, STORE_ADMIN_COOKIE, verifyPlatformSession } from "@/lib/auth";
 import { listAdminOrders, paymentReadiness } from "@/lib/admin-orders";
 import {
   addCategory,
   addDepartment,
+  chooseCatalogueEntry,
   addHero,
   addHighlight,
   createStore,
   deleteStore,
   deleteCategory,
   deleteDepartment,
+  renameDepartment,
   reorderCategories,
   reorderDepartments,
   deleteHero,
@@ -23,7 +25,12 @@ import {
   reorderHighlights,
   saveHero,
   savePlatformSettings,
+  saveAnnouncement,
+  savePaymentSettings,
+  saveProfileSettings,
   saveSettings,
+  saveStorePrompt,
+  changeShopPlan,
   setProductActive,
   setVariantQuantity,
   StoreEditError,
@@ -39,7 +46,7 @@ import { reconcilePendingPayments } from "@/lib/reconcile-run";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { CUSTOMS_SLUG } from "@/lib/stores";
 import { db } from "@/lib/db";
-import { stores } from "@/lib/db/schema";
+import { platformNotices, stores } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import {
   categoryInputSchema,
@@ -48,6 +55,8 @@ import {
   heroInputSchema,
   platformInputSchema,
   productInputSchema,
+  paymentSettingsSchema,
+  profileSettingsSchema,
   settingsInputSchema,
   storeCreateSchema,
   storeUpdateSchema,
@@ -61,7 +70,7 @@ async function requirePlatform() {
 async function requireStoreEditor(storeId: string) {
   const jar = await cookies();
   if (await verifyPlatformSession(jar.get(ADMIN_COOKIE)?.value)) return;
-  const staff = await readStaffContext();
+  const staff = await readStaffContext("either");
   if (staff?.storeId === storeId) return;
   const session = await readStoreSession(jar.get(STORE_ADMIN_COOKIE)?.value);
   const store = await getStoreById(storeId);
@@ -79,32 +88,44 @@ function refresh(slug?: string) {
     revalidateTag(`storefront:${slug}`, "max");
     revalidatePath(`/${slug}`);
     revalidatePath(`/${slug}/admin`);
+    revalidatePath(`/${slug}/studio`);
   }
   revalidateTag(`storefront:${CUSTOMS_SLUG}`, "max");
   revalidatePath(`/${CUSTOMS_SLUG}`);
 }
 
-function editError(error: unknown, fallback: string) {
-  if (error instanceof StoreEditError) return { error: error.message };
+function editError(error: unknown, fallback: string, field?: string) {
+  if (error instanceof StoreEditError) {
+    const message = error.message;
+    const named = message.startsWith("Pickup address") ? "pickupAddress" : message.toLowerCase().includes("announcement") ? "announcement" : field;
+    return { error: message, ...(named ? { field: named } : {}) };
+  }
   console.error(error);
-  return { error: fallback };
+  return { error: fallback, ...(field ? { field } : {}) };
+}
+
+function zodResult(error: { issues: { path: PropertyKey[]; message: string }[] }, fallback: string) {
+  const issue = error.issues[0];
+  const field = typeof issue?.path[0] === "string" ? issue.path[0] : undefined;
+  return { error: issue?.message ?? fallback, ...(field ? { field } : {}) };
 }
 
 export async function loginAction(_state: { error: string } | null, formData: FormData) {
   const ip = clientIp((await headers()).get("x-forwarded-for"));
   if (!rateLimit(`login:${ip}`, 8, 15 * 60 * 1000)) return { error: "Too many attempts. Wait a few minutes." };
   const password = String(formData.get("password") ?? "");
+  const remember = formData.get("remember") === "on";
   const expected = process.env.ADMIN_PASSWORD;
   const secret = process.env.SESSION_SECRET;
   if (!expected || !secret) return { error: "Admin sign-in is not configured" };
   if (!safeEqual(password, expected)) return { error: "Incorrect password" };
   const jar = await cookies();
-  jar.set(ADMIN_COOKIE, await signSession(secret), {
+  jar.set(ADMIN_COOKIE, await signPlatformSession(secret, remember), {
     httpOnly: true,
     sameSite: "strict",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 12,
+    ...(remember ? { maxAge: 60 * 60 * 24 * 30 } : {}),
   });
   redirect("/admin");
 }
@@ -125,14 +146,15 @@ export async function storeLoginAction(slug: string, _state: { error: string } |
   if (!store.adminAccessEnabled) return { error: "Admin access for this store is turned off" };
   const [row] = await db.select({ passwordHash: stores.passwordHash }).from(stores).where(eq(stores.id, store.id)).limit(1);
   const password = String(formData.get("password") ?? "");
+  const remember = formData.get("remember") === "on";
   if (!row?.passwordHash || !(await verifyPassword(password, row.passwordHash))) return { error: "Incorrect password" };
   const jar = await cookies();
-  jar.set(STORE_ADMIN_COOKIE, await signStoreSession(secret, store.id, store.slug), {
+  jar.set(STORE_ADMIN_COOKIE, await signStoreSession(secret, store.id, store.slug, remember), {
     httpOnly: true,
     sameSite: "strict",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 12,
+    ...(remember ? { maxAge: 60 * 60 * 24 * 30 } : {}),
   });
   redirect(`/${store.slug}/admin`);
 }
@@ -157,7 +179,14 @@ export async function createStoreAction(input: unknown) {
   const parsed = storeCreateSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the store details" };
   try {
-    await createStore(parsed.data);
+    const storeId = await createStore(parsed.data);
+    await db.insert(platformNotices).values({
+      id: crypto.randomUUID(),
+      storeId,
+      title: "Shop created",
+      body: `${parsed.data.companyName} was added in Studio.`,
+      target: "application",
+    });
     refresh(parsed.data.slug);
     return { ok: true as const };
   } catch (error) {
@@ -194,8 +223,33 @@ export async function deleteStoreAction(id: string) {
 }
 
 export async function saveSettingsAction(input: unknown) {
+  const section = input && typeof input === "object" && "section" in input ? (input as { section?: string }).section : undefined;
+  if (section === "profile") {
+    const parsed = profileSettingsSchema.safeParse(input);
+    if (!parsed.success) return zodResult(parsed.error, "Check the business profile");
+    await requireStoreEditor(parsed.data.storeId);
+    try {
+      await saveProfileSettings(parsed.data.storeId, { ...parsed.data, password: parsed.data.password || undefined });
+      refresh((await getStoreById(parsed.data.storeId))?.slug);
+      return { ok: true as const };
+    } catch (error) {
+      return editError(error, "The business profile could not be saved");
+    }
+  }
+  if (section === "payment") {
+    const parsed = paymentSettingsSchema.safeParse(input);
+    if (!parsed.success) return zodResult(parsed.error, "Check the payment details");
+    await requireStoreEditor(parsed.data.storeId);
+    try {
+      await savePaymentSettings(parsed.data.storeId, parsed.data);
+      refresh((await getStoreById(parsed.data.storeId))?.slug);
+      return { ok: true as const };
+    } catch (error) {
+      return editError(error, "The payment details could not be saved");
+    }
+  }
   const parsed = settingsInputSchema.safeParse(input);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the store details" };
+  if (!parsed.success) return zodResult(parsed.error, "Check the store details");
   await requireStoreEditor(parsed.data.storeId);
   try {
     await saveSettings(parsed.data.storeId, {
@@ -210,9 +264,31 @@ export async function saveSettingsAction(input: unknown) {
   }
 }
 
+export async function saveAnnouncementAction(storeId: string, announcement: string) {
+  await requireStoreEditor(storeId);
+  try {
+    await saveAnnouncement(storeId, announcement);
+    refresh((await getStoreById(storeId))?.slug);
+    return { ok: true as const };
+  } catch (error) {
+    return editError(error, "The announcement could not be saved", "announcement");
+  }
+}
+
+export async function saveStorePromptAction(storeId: string, storePrompt: string) {
+  await requireStoreEditor(storeId);
+  try {
+    await saveStorePrompt(storeId, storePrompt);
+    refresh((await getStoreById(storeId))?.slug);
+    return { ok: true as const };
+  } catch (error) {
+    return editError(error, "The store prompt could not be saved");
+  }
+}
+
 export async function saveHeroAction(input: unknown) {
   const parsed = heroInputSchema.safeParse(input);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the hero" };
+  if (!parsed.success) return zodResult(parsed.error, "Check the hero");
   await requireStoreEditor(parsed.data.storeId);
   try {
     await saveHero(parsed.data);
@@ -225,7 +301,7 @@ export async function saveHeroAction(input: unknown) {
 
 export async function addHeroAction(input: unknown) {
   const parsed = heroCreateSchema.safeParse(input);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the hero" };
+  if (!parsed.success) return zodResult(parsed.error, "Check the hero");
   await requireStoreEditor(parsed.data.storeId);
   try {
     await addHero({ ...parsed.data, department: parsed.data.department || null });
@@ -243,12 +319,12 @@ export async function deleteHeroAction(storeId: string, id: string) {
   return { ok: true as const };
 }
 
-export async function addHighlightAction(storeId: string, image: string, productId: string) {
+export async function addHighlightAction(storeId: string, image: string, categoryName: string) {
   await requireStoreEditor(storeId);
-  if (!image.trim()) return { error: "Add an image link or upload" };
-  if (!productId.trim()) return { error: "Choose a product for this highlight" };
+  if (!image.trim()) return { error: "Category image: add an image", field: "image" };
+  if (!categoryName.trim()) return { error: "Category: choose a category", field: "categoryName" };
   try {
-    await addHighlight(storeId, image.trim(), productId.trim());
+    await addHighlight(storeId, image.trim(), categoryName.trim());
     refresh((await getStoreById(storeId))?.slug);
     return { ok: true as const };
   } catch (error) {
@@ -272,15 +348,53 @@ export async function moveHighlightAction(storeId: string, ids: string[]) {
 
 export async function addDepartmentAction(input: unknown) {
   const parsed = departmentInputSchema.safeParse(input);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the category" };
+  if (!parsed.success) return zodResult(parsed.error, "Check the category");
   await requireStoreEditor(parsed.data.storeId);
   try {
-    await addDepartment(parsed.data.storeId, parsed.data.name);
+    const department = await addDepartment(parsed.data.storeId, parsed.data.name, parsed.data.listing === "service" ? { id: "", kind: "service" } : undefined);
     refresh((await getStoreById(parsed.data.storeId))?.slug);
-    return { ok: true as const };
+    return { ok: true as const, department };
   } catch (error) {
     return editError(error, "The category could not be added");
   }
+}
+
+export async function chooseCatalogueAction(storeId: string, input: { departmentId: string; categoryId?: string; selected: boolean }) {
+  await requireStoreEditor(storeId);
+  try {
+    await chooseCatalogueEntry(storeId, input);
+    refresh((await getStoreById(storeId))?.slug);
+    return { ok: true as const };
+  } catch (error) {
+    return editError(error, "The department could not be updated");
+  }
+}
+
+export async function renameDepartmentAction(storeId: string, id: string, name: string) {
+  await requireStoreEditor(storeId);
+  try {
+    await renameDepartment(storeId, id, name);
+    refresh((await getStoreById(storeId))?.slug);
+    return { ok: true as const };
+  } catch (error) {
+    return editError(error, "The department could not be renamed");
+  }
+}
+
+export async function sendNoticeAction(input: { storeIds: string[]; title: string; body: string }) {
+  await requirePlatform();
+  const title = input.title.trim();
+  const body = input.body.trim();
+  const storeIds = [...new Set(input.storeIds.filter(Boolean))];
+  if (!title) return { error: "Write a title" };
+  if (storeIds.length === 0) return { error: "Choose a shop" };
+  await db.insert(platformNotices).values(storeIds.map((storeId) => ({
+    id: crypto.randomUUID(),
+    storeId,
+    title: title.slice(0, 120),
+    body: body.slice(0, 2000),
+  })));
+  return { ok: true as const };
 }
 
 export async function deleteDepartmentAction(storeId: string, id: string) {
@@ -296,12 +410,12 @@ export async function deleteDepartmentAction(storeId: string, id: string) {
 
 export async function addCategoryAction(input: unknown) {
   const parsed = categoryInputSchema.safeParse(input);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the category" };
+  if (!parsed.success) return zodResult(parsed.error, "Check the category");
   await requireStoreEditor(parsed.data.storeId);
   try {
-    await addCategory(parsed.data.storeId, parsed.data.name, parsed.data.department);
+    const category = await addCategory(parsed.data.storeId, parsed.data.name, parsed.data.department);
     refresh((await getStoreById(parsed.data.storeId))?.slug);
-    return { ok: true as const };
+    return { ok: true as const, category };
   } catch (error) {
     return editError(error, "The category could not be added");
   }
@@ -332,13 +446,14 @@ export async function moveCategoryAction(storeId: string, ids: string[]) {
 
 export async function saveProductAction(storeId: string, input: unknown) {
   await requireStoreEditor(storeId);
-  const parsed = productInputSchema.safeParse(input);
+  const store = await getStoreById(storeId);
+  const parsed = productInputSchema.safeParse(input && typeof input === "object" ? { ...input, industry: store?.industry } : input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the product" };
   try {
     const saved = await upsertProduct(storeId, parsed.data);
     refresh((await getStoreById(storeId))?.slug);
     if (saved.storeId !== storeId) refresh((await getStoreById(saved.storeId))?.slug);
-    return { ok: true as const };
+    return { ok: true as const, id: saved.id };
   } catch (error) {
     return editError(error, "The product could not be saved");
   }
@@ -410,6 +525,18 @@ export async function createStoreFromApplicationAction(applicationId: string, pa
     return { ok: true as const, slug: created.slug };
   } catch (error) {
     return editError(error, "The store could not be created");
+  }
+}
+
+export async function changePlanAction(storeId: string, plan: "link" | "growth") {
+  const staff = await readStaffContext("commerce");
+  if (!staff || staff.storeId !== storeId || staff.role !== "owner") return { error: "Only the shop owner can change the plan" };
+  try {
+    await changeShopPlan(storeId, plan);
+    refresh((await getStoreById(storeId))?.slug);
+    return { ok: true as const };
+  } catch (error) {
+    return editError(error, "The plan could not be changed");
   }
 }
 

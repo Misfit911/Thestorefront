@@ -3,9 +3,10 @@
 import imageCompression from "browser-image-compression";
 import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ReviewFields, type ReviewCatalogue, type ReviewImage } from "@/components/commerce/review-fields";
+import { publishValidationFields, publishValidationMessage, ReviewFields, type ReviewCatalogue, type ReviewImage } from "@/components/commerce/review-fields";
 import { Toast } from "@/components/commerce/toast";
 import { approveField, stockIsSellable, stockMatrix, type CommerceDraft, type FieldSource } from "@/lib/commerce/draft";
+import { variantRules } from "@/lib/industries";
 import { useActionLocks } from "@/lib/commerce/lock";
 import type { StudioProductRow } from "@/lib/commerce/product-list";
 import { DEMO_DELIVERY_RETURNS } from "@/lib/policy";
@@ -38,6 +39,7 @@ type Detail = {
     seoTitle: string;
     seoDescription: string;
     marketing: string;
+    details?: Record<string, unknown> | null;
   };
   colors: { id: string; name: string; hex: string }[];
   sizes: { label: string }[];
@@ -56,6 +58,15 @@ type Kept = {
   marketing: string;
   hidden: Record<string, boolean>;
 };
+
+function detailRecord(value: unknown) {
+  if (!value || typeof value !== "object") return {};
+  const details: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof item === "string") details[key] = item;
+  }
+  return details;
+}
 
 function mark(empty: boolean): FieldSource {
   return empty ? "missing" : "edited";
@@ -103,6 +114,7 @@ function fromDetail(detail: Detail): { draft: CommerceDraft; images: ReviewImage
     seoTitle: detail.product.seoTitle,
     seoDescription: detail.product.seoDescription,
     marketing: detail.product.marketing,
+    details: detailRecord(detail.product.details),
     imageLinks: [],
     fields: {
       name: mark(!detail.product.name.trim()),
@@ -119,6 +131,7 @@ function fromDetail(detail: Detail): { draft: CommerceDraft; images: ReviewImage
       colours: mark(colours.length === 0),
       sizes: mark(sizes.length === 0),
       stock: mark(stock.length === 0),
+      details: mark(Object.values(detailRecord(detail.product.details)).every((value) => !value.trim())),
     },
   };
   const images = detail.images.map((image, index) => ({
@@ -215,6 +228,7 @@ function productPayload(id: string, draft: CommerceDraft, images: ReviewImage[],
     seoTitle: kept.seoTitle,
     seoDescription: kept.seoDescription,
     marketing: kept.marketing,
+    details: draft.details ?? {},
     departments,
     colors: colours,
     sizes: sizes.map((label) => ({ label })),
@@ -240,7 +254,7 @@ const CHANNEL_LABEL: Record<string, string> = {
   all: "All",
 };
 
-export function DraftsView({ slug, products, catalogue }: { slug: string; products: StudioProductRow[]; catalogue: ReviewCatalogue[] }) {
+export function DraftsView({ slug, products, catalogue, memberPrices = true, currency = "KES", industry = "apparel" }: { slug: string; products: StudioProductRow[]; catalogue: ReviewCatalogue[]; memberPrices?: boolean; currency?: string; industry?: string }) {
   const [rows, setRows] = useState(products);
   const [open, setOpen] = useState<string | null>(null);
   const [channels, setChannels] = useState<ChannelRow[]>([]);
@@ -292,7 +306,7 @@ export function DraftsView({ slug, products, catalogue }: { slug: string; produc
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{product.name}</p>
                 <p className="truncate text-xs text-muted">{product.subtitle}</p>
-                <p className="text-sm">KES {(product.priceCents / 100).toLocaleString("en-KE")}</p>
+                <p className="text-sm">{currency === "GBP" ? "£" : "KES "}{(product.priceCents / 100).toLocaleString(currency === "GBP" ? "en-GB" : "en-KE")}</p>
               </div>
               <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-line text-sale" aria-label={`Delete ${product.name}`} onClick={() => setConfirmDelete(product)}><Trash2 className="h-4 w-4" /></button>
               <button type="button" className="h-11 shrink-0 rounded-full border border-line px-3 text-sm" onClick={() => setOpen(expanded ? null : product.id)}>{expanded ? "Hide" : "Review"}</button>
@@ -304,6 +318,9 @@ export function DraftsView({ slug, products, catalogue }: { slug: string; produc
                 catalogue={catalogue}
                 destinations={destinations}
                 onSaved={(next) => setRows((current) => current.map((row) => row.id === product.id ? { ...row, ...next } : row))}
+                memberPrices={memberPrices}
+                currency={currency}
+                industry={industry}
                 onPublished={(note) => {
                   setOpen(null);
                   setRows((current) => current.filter((row) => row.id !== product.id));
@@ -335,6 +352,9 @@ function DraftEditor({
   id,
   catalogue,
   destinations,
+  memberPrices = true,
+  currency = "KES",
+  industry = "apparel",
   onSaved,
   onPublished,
 }: {
@@ -342,6 +362,9 @@ function DraftEditor({
   id: string;
   catalogue: ReviewCatalogue[];
   destinations: string[];
+  memberPrices?: boolean;
+  currency?: string;
+  industry?: string;
   onSaved: (next: Pick<StudioProductRow, "name" | "subtitle" | "priceCents" | "image">) => void;
   onPublished: (note: Note) => void;
 }) {
@@ -356,6 +379,7 @@ function DraftEditor({
   const imagesRef = useRef<ReviewImage[]>([]);
   const keptRef = useRef<Kept | null>(null);
   const flushRef = useRef<(() => Promise<CommerceDraft | void>) | null>(null);
+  const [publishValidationRequested, setPublishValidationRequested] = useState(false);
   const locks = useActionLocks();
 
   useEffect(() => {
@@ -450,15 +474,24 @@ function DraftEditor({
       const sizes = current.sizes.map((size) => size.trim()).filter(Boolean);
       const departments = current.departments.filter((entry) => entry.department.trim() && entry.category.trim());
       const hasPhoto = imagesRef.current.some((image) => image.thumbKey.trim()) || (current.imageLinks ?? []).some((group) => group.links.some((link) => link.trim()));
-      if (!current.name.trim() || !current.subtitle.trim() || !current.description.trim() || !current.priceKes || colours.length === 0 || sizes.length === 0 || current.stock.length === 0 || departments.length === 0) {
-        setNote({ kind: "error", message: "Name, subtitle, description, price, size, stock, colour, and category are required." });
+      const rules = variantRules(industry);
+      if (publish) {
+        setPublishValidationRequested(true);
+        const invalid = publishValidationFields(current, industry);
+        if (invalid.size > 0) {
+          setNote({ kind: "error", message: publishValidationMessage(invalid) });
+          return;
+        }
+      }
+      if (!current.name.trim() || !current.subtitle.trim() || !current.description.trim() || !current.priceKes || departments.length === 0 || (rules.colour && colours.length === 0) || (rules.size && sizes.length === 0)) {
+        setNote({ kind: "error", message: "Name, subtitle, description, price, department, and a stock quantity are required." });
         return;
       }
       if (!hasPhoto) {
         setNote({ kind: "error", message: "Add a photograph before saving." });
         return;
       }
-      if (publish && !stockIsSellable(current)) {
+      if (publish && !stockIsSellable(current, rules)) {
         setNote({ kind: "error", message: "Enter a stock quantity above 0 before publishing." });
         return;
       }
@@ -512,6 +545,10 @@ function DraftEditor({
         onChange={onChange}
         onApprove={onApprove}
         onUpload={upload}
+        memberPrices={memberPrices}
+        currency={currency}
+        industry={industry}
+        validationRequested={publishValidationRequested}
         onRemovePhoto={async (imageId) => {
           const next = imagesRef.current.filter((image) => image.id !== imageId);
           if (next[0] && !next.some((image) => image.isBaseline)) next[0] = { ...next[0], isBaseline: true };

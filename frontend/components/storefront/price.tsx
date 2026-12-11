@@ -1,5 +1,6 @@
-import { formatKes } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { isMembersOnly, unitPriceCents, type PricedProduct } from "@/lib/pricing";
+import { useStore } from "@/components/storefront/context";
 
 export function ProductPrice({
   product,
@@ -12,22 +13,25 @@ export function ProductPrice({
   quantity?: number;
   tone?: "card" | "sheet" | "plain";
 }) {
-  const guestDeal = isMembersOnly(product) && !member;
-  const pay = unitPriceCents(product, member) * quantity;
+  const currency = useStore().data.settings.currency;
+  const memberPrices = useStore().data.settings.plan !== "link";
+  const priced = memberPrices ? product : { ...product, membersOnly: false };
+  const guestDeal = isMembersOnly(priced) && !member;
+  const pay = unitPriceCents(priced, member) * quantity;
   const mainClass =
     tone === "card" ? "mt-2 text-[15px] font-medium" : tone === "sheet" ? "mt-2 text-lg" : "font-medium";
   const sale =
-    !product.membersOnly && product.compareAtPriceCents != null && product.compareAtPriceCents > product.priceCents;
+    !priced.membersOnly && priced.compareAtPriceCents != null && priced.compareAtPriceCents > priced.priceCents;
   return (
     <div>
-      <p className={mainClass}>{formatKes(pay)}</p>
+      <p className={mainClass}>{formatMoney(pay, currency)}</p>
       {guestDeal ? (
         <p className="text-sm">
-          <span>{formatKes(product.priceCents * quantity)}</span>{" "}
+          <span>{formatMoney(priced.priceCents * quantity, currency)}</span>{" "}
           <span className="font-medium text-member">Members only</span>
         </p>
-      ) : sale && product.compareAtPriceCents ? (
-        <p className="text-sm text-muted line-through">{formatKes(product.compareAtPriceCents * quantity)}</p>
+      ) : sale && priced.compareAtPriceCents ? (
+        <p className="text-sm text-muted line-through">{formatMoney(priced.compareAtPriceCents * quantity, currency)}</p>
       ) : null}
     </div>
   );

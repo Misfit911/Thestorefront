@@ -1,6 +1,5 @@
-import Script from "next/script";
-import { ApplyForm } from "@/components/apply-form";
 import { CookieBar } from "@/components/cookie-bar";
+import { PackageCarousel } from "@/components/package-carousel";
 import { MediaImage } from "@/components/media-image";
 import { loadPlatformSettings } from "@/lib/db/queries";
 
@@ -21,19 +20,16 @@ export default async function HomePage() {
       <section className="mx-auto max-w-5xl px-6 py-16">
         {logo ? <MediaImage src={logo} alt={name} className="mb-6 h-20 w-auto" /> : null}
         <p className="text-sm uppercase tracking-[0.18em] text-[#9fd7e2]">{name}</p>
-        <h1 className="mt-3 max-w-3xl text-4xl font-medium leading-tight md:text-6xl">From DMs to instant orders.</h1>
+        <h1 className="mt-3 max-w-3xl text-4xl font-medium text-ink leading-tight md:text-6xl">From DMs to instant orders.</h1>
         <p className="mt-5 max-w-2xl text-lg text-[#d5e4ee]">
-          Customs Kenya gives social media sellers a live catalogue and a checkout their customers can use without asking “Is this available?”
+          Customs Kenya gives social media sellers a live catalogue and a checkout their customers can use without asking “Is this available?”.
         </p>
         <p className="mt-4 max-w-2xl text-[#d5e4ee]">
           Pick a package and use it FREE for 30 days. Link and Growth setup are optional. Custom Brand includes setup because we load the catalogue with you.
         </p>
         <div className="mt-10">
-          <link rel="stylesheet" href="/Packages/packages.css" />
-          <div id="ck-packages" suppressHydrationWarning />
-          <Script src="/Packages/packages.js" strategy="afterInteractive" />
+          <PackageCarousel />
         </div>
-        <ApplyForm />
         <p className="mt-10 text-sm text-[#9fd7e2]">
           Have any questions? Contact us at our{" "}
           <a className="underline" href="mailto:customsnairobi@gmail.com">email</a>

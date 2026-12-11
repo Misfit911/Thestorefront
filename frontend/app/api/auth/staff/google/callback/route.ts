@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { GOOGLE_STATE_COOKIE, readStaffState, STAFF_COOKIE } from "@/lib/ai-studio/crypto";
+import { COMMERCE_COOKIE, GOOGLE_STATE_COOKIE, readStaffState, STAFF_COOKIE } from "@/lib/ai-studio/crypto";
 import { staffFitsStudio } from "@/lib/ai-studio/guard";
 import { verifyGoogleIdToken } from "@/lib/ai-studio/google";
 import { linkGoogleAccount, openStaffSession } from "@/lib/db/ai-studio";
@@ -74,7 +74,9 @@ export async function GET(request: Request) {
     if (!tokens.id_token) return back(returnTo, "google", origin);
     const identity = await verifyGoogleIdToken(tokens.id_token, clientId, saved.nonce);
     if (!identity) return back(returnTo, "google", origin);
-    const linked = await linkGoogleAccount(identity);
+    const shopSignIn = saved.studio === "signup" || saved.studio === "signin" || saved.studio === "store";
+    const linked = await linkGoogleAccount(identity, { shop: shopSignIn, storeId: saved.storeId });
+    if (linked.decision === "choose") return back(returnTo, "choose", origin);
     let user = linked.user;
     if (!user && linked.decision === "unknown") {
       if (saved.studio === "signin") return back(returnTo, "unknown", origin);
@@ -86,6 +88,10 @@ export async function GET(request: Request) {
         password: null,
         shopName: shopName || googleName(tokens.id_token) || "Shop",
         googleSub: identity.sub,
+        industry: saved.industry,
+        country: saved.country,
+        plan: saved.plan,
+        verified: true,
       });
       if ("error" in created) return back(returnTo, "google", origin);
       const session = await openStaffSession({
@@ -95,11 +101,16 @@ export async function GET(request: Request) {
       });
       const redirect = NextResponse.redirect(new URL(`/${created.slug}/studio`, origin));
       redirect.cookies.delete(GOOGLE_STATE_COOKIE);
-      redirect.cookies.set(STAFF_COOKIE, session.token, staffCookie);
+      redirect.cookies.set(COMMERCE_COOKIE, session.token, staffCookie);
       return redirect;
     }
     if (!user) return back(returnTo, linked.decision === "unknown" ? "unknown" : "denied", origin);
-    if (saved.studio !== "signup" && !staffFitsStudio(user, studio)) return back(returnTo, "denied", origin);
+    if (shopSignIn) {
+      if (!user.storeId) return back(returnTo, "denied", origin);
+      if (saved.studio === "store" && saved.storeId && user.storeId !== saved.storeId) return back(returnTo, "denied", origin);
+    } else if (!staffFitsStudio(user, studio)) {
+      return back(returnTo, "denied", origin);
+    }
     const destination = (saved.studio === "signup" || saved.studio === "signin") && user.storeId ? await shopStudio(user.storeId) : returnTo;
     const session = await openStaffSession({
       userId: user.id,
@@ -108,7 +119,7 @@ export async function GET(request: Request) {
     });
     const redirect = NextResponse.redirect(new URL(destination, origin));
     redirect.cookies.delete(GOOGLE_STATE_COOKIE);
-    redirect.cookies.set(STAFF_COOKIE, session.token, staffCookie);
+    redirect.cookies.set(shopSignIn ? COMMERCE_COOKIE : STAFF_COOKIE, session.token, staffCookie);
     return redirect;
   } catch {
     console.error("staff google");

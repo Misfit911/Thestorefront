@@ -31,7 +31,7 @@ export async function GET(request: Request, context: { params: Promise<{ slug: s
       db.select().from(productImages).where(eq(productImages.productId, id)).orderBy(asc(productImages.sort)),
       db.select().from(productDepartments).where(eq(productDepartments.productId, id)),
     ]);
-    return Response.json({ product, colors, sizes, stock, images, departments });
+    return Response.json({ product, colors, sizes, stock, images, departments, industry: access.store.industry });
   }
   const list = await listStudioProducts(access.store.id, {
     q: url.searchParams.get("q") ?? "",
@@ -92,7 +92,7 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
           const channel = body.channel;
           const publishChannel = channel === "website" || channel === "instagram" || channel === "facebook" || channel === "x" || channel === "all" ? channel : null;
           if (body.action === "publish" && !publishChannel) return { status: 400, body: { error: "Choose where to publish" } };
-          const parsed = productInputSchema.safeParse(body.product);
+          const parsed = productInputSchema.safeParse({ ...(body.product as object), industry: access.store.industry });
           if (!parsed.success) return { status: 400, body: { error: parsed.error.issues[0]?.message ?? "Check the product" } };
           if (!parsed.data.id) return { status: 400, body: { error: "Product was not found" } };
           const website = publishChannel === "website" || publishChannel === "all";

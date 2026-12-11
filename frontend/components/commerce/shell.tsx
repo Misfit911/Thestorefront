@@ -3,49 +3,73 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { CatalogueGate } from "@/components/commerce/catalogue-gate";
 import { ShopMark } from "@/components/shop-mark";
-import { Bell, ExternalLink, FileText, Images, LayoutDashboard, Megaphone, Moon, MoreHorizontal, Package, Send, Settings, Share2, ShoppingBag, Sparkles, Store, Sun, Warehouse } from "lucide-react";
+import { Bell, ChevronDown, CreditCard, Download, ExternalLink, FileText, Images, LayoutDashboard, LogOut, Moon, MoreHorizontal, Package, Send, Settings, Share2, ShoppingBag, Sparkles, Store, Sun, Warehouse } from "lucide-react";
 
-const primary = [
+const bottom = [
   ["", "Overview", LayoutDashboard],
-  ["/product-studio", "Studio", Images],
+  ["/product-studio", "AI Studio", Images],
   ["/products", "Products", Package],
   ["/inventory", "Inventory", Warehouse],
+  ["/drafts", "Drafts", FileText],
 ] as const;
 
-const more = [
-  ["/drafts", "Drafts", FileText],
+const groups = [
+  { id: "catalogue", label: "Catalogue", items: [["/products", "Products", Package], ["/inventory", "Inventory", Warehouse], ["/drafts", "Drafts", FileText]] as const },
+  // { id: "selling", label: "Selling", items: [["/orders", "Orders", ShoppingBag]] as const },
+  { id: "store", label: "Store", items: [["/storefront", "Storefront", Store], ["/publishing", "Publishing", Send], ["/social", "Social", Share2]] as const },
+  { id: "studio", label: "Studio", items: [["/product-studio", "AI Studio", Images], ["/activity", "AI activity", Sparkles]] as const },
+] as const;
+
+const extra = [
   ["/orders", "Orders", ShoppingBag],
-  ["/storefront", "Storefront", Store],
-  ["/alerts", "Alerts", Bell],
-  ["/publishing", "Publishing", Send],
-  ["/social", "Social", Share2],
-  ["/activity", "AI activity", Sparkles],
+  ["/alerts", "System notices", Bell],
+  ["/subscriptions", "Subscriptions", CreditCard],
   ["/settings", "Settings", Settings],
 ] as const;
 
-const settingsLink = ["/settings", "Settings", Settings] as const;
-
-const links = [...primary, ...more];
-
-export function CommerceShell({ slug, children }: { slug: string; children: React.ReactNode }) {
+export function CommerceShell({
+  slug,
+  children,
+  industry: initialIndustry = "apparel",
+  catalogueReady: initialCatalogueReady = true,
+}: {
+  slug: string;
+  children: React.ReactNode;
+  industry?: string;
+  catalogueReady?: boolean;
+}) {
   const pathname = usePathname();
   const router = useRouter();
-  const routerRef = useRef(router);
-  routerRef.current = router;
   const shellRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const [light, setLight] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [openGroups, setOpenGroups] = useState<string[]>([]);
   const [headerHidden, setHeaderHidden] = useState(false);
   const [shop, setShop] = useState({ id: "", name: "Commerce Studio", logo: "" });
+  const [industry, setIndustry] = useState(initialIndustry);
+  const [catalogueReady, setCatalogueReady] = useState(initialCatalogueReady);
   const [message, setMessage] = useState("Checking your plan…");
   const [batch, setBatch] = useState<{ id: string; done: number; total: number; status: string } | null>(null);
+  const [badges, setBadges] = useState({ orders: 0, alerts: 0 });
   const base = `/${slug}/studio`;
+  const badgeFor = (path: string) => (path === "/orders" ? badges.orders : path === "/alerts" ? badges.alerts : 0);
 
   useEffect(() => {
     setLight(window.localStorage.getItem("studio-theme") === "light");
-  }, []);
+    const cached = window.localStorage.getItem(`commerce-studio:${slug}`);
+    if (cached) {
+      try {
+        const value = JSON.parse(cached) as { id?: string; name?: string; logo?: string; message?: string };
+        setShop({ id: value.id ?? "", name: value.name ?? "Commerce Studio", logo: value.logo ?? "" });
+        if (value.message) setMessage(value.message);
+      } catch {
+        window.localStorage.removeItem(`commerce-studio:${slug}`);
+      }
+    }
+  }, [slug]);
 
   useEffect(() => {
     const shell = shellRef.current;
@@ -102,14 +126,28 @@ export function CommerceShell({ slug, children }: { slug: string; children: Reac
     let stop = false;
     async function load() {
       const response = await fetch(`/api/studio/${slug}`);
-      if (response.status === 401) {
-        routerRef.current.replace("/studio");
-        return;
-      }
-      const json = (await response.json()) as { shop?: { id: string; name: string; logo: string }; capacity?: { message: string }; batch?: { id: string; done: number; total: number; status: string } | null };
+      if (!response.ok) return;
+      const json = (await response.json()) as {
+        shop?: { id: string; name: string; logo: string; industry?: string; catalogueReady?: boolean };
+        capacity?: { message: string };
+        batch?: { id: string; done: number; total: number; status: string } | null;
+        badges?: { orders?: number; alerts?: number };
+      };
       if (stop) return;
-      if (json.shop) setShop({ id: json.shop.id || "", name: json.shop.name || "Commerce Studio", logo: json.shop.logo || "" });
+      if (json.shop) {
+        const nextShop = { id: json.shop.id || "", name: json.shop.name || "Commerce Studio", logo: json.shop.logo || "" };
+        setShop(nextShop);
+        if (json.shop.industry) setIndustry(json.shop.industry);
+        if (typeof json.shop.catalogueReady === "boolean") setCatalogueReady(json.shop.catalogueReady);
+        window.localStorage.setItem(`commerce-studio:${slug}`, JSON.stringify({ ...nextShop, message: json.capacity?.message ?? message }));
+      }
       if (json.capacity?.message) setMessage((current) => (current === json.capacity?.message ? current : json.capacity!.message));
+      if (json.badges) {
+        setBadges({
+          orders: typeof json.badges.orders === "number" ? json.badges.orders : 0,
+          alerts: typeof json.badges.alerts === "number" ? json.badges.alerts : 0,
+        });
+      }
       const nextBatch = json.batch ?? null;
       setBatch((current) => {
         if (!nextBatch) return current ? null : current;
@@ -164,21 +202,45 @@ export function CommerceShell({ slug, children }: { slug: string; children: Reac
 
   return (
     <div ref={shellRef} className={`commerce-studio flex flex-col overflow-hidden ${light ? "light" : ""}`}>
+  {!catalogueReady ? <CatalogueGate slug={slug} industry={industry} onReady={() => setCatalogueReady(true)} /> : null}
   <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 overflow-hidden">
     <aside className="hidden h-full min-h-0 w-56 shrink-0 overflow-y-auto border-r border-line px-3 py-4 lg:block">
       <p className="px-3 text-sm font-semibold">Commerce Studio</p>
       <nav className="mt-4 space-y-1">
-        {links.map(([path, label, Icon]) => (
-          <Link
-            key={path}
-            href={`${base}${path}`}
-            onClick={(event) => openStudio(event, path)}
-            className={`flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm ${active(path) ? "bg-canvas font-medium text-ink" : "text-muted"}`}
-          >
-            <Icon className="h-4 w-4 shrink-0" aria-hidden />
-            {label}
-          </Link>
+        <Link href={base} className={`flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm ${active("") ? "bg-canvas font-medium text-ink" : "text-muted"}`}>
+          <LayoutDashboard className="h-4 w-4 shrink-0" aria-hidden />
+          Overview
+        </Link>
+        {groups.map((group) => (
+          <div key={group.id}>
+            <button type="button" className="flex min-h-11 w-full items-center justify-between rounded-lg px-3 py-2 text-sm text-muted" aria-expanded={openGroups.includes(group.id)} onClick={() => setOpenGroups((current) => current.includes(group.id) ? current.filter((id) => id !== group.id) : [...current, group.id])}>
+              {group.label}
+              <ChevronDown className={`h-4 w-4 ${openGroups.includes(group.id) ? "rotate-180" : ""}`} />
+            </button>
+            {openGroups.includes(group.id) ? group.items.map(([path, label, Icon]) => (
+              <Link key={path} href={`${base}${path}`} onClick={(event) => openStudio(event, path)} className={`flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 pl-6 text-sm ${active(path) ? "bg-canvas font-medium text-ink" : "text-muted"}`}>
+                <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                {label}
+              </Link>
+            )) : null}
+          </div>
         ))}
+        {extra.map(([path, label, Icon]) => {
+          const count = badgeFor(path);
+          return (
+          <Link key={path} href={`${base}${path}`} className={`flex min-h-11 items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm ${active(path) ? "bg-canvas font-medium text-ink" : "text-muted"}`}>
+            <span className="flex items-center gap-2">
+              <Icon className="h-4 w-4 shrink-0" aria-hidden />
+              {label}
+            </span>
+            {count > 0 ? <span className="rounded-full bg-ink px-2 text-xs text-canvas">{count}</span> : null}
+          </Link>
+          );
+        })}
+        <button type="button" className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted" onClick={() => void fetch("/api/auth/staff/logout", { method: "POST" }).then(() => router.replace("/studio"))}>
+          <LogOut className="h-4 w-4 shrink-0" aria-hidden />
+          Sign out
+        </button>
         <a
           href={`/${slug}`}
           target="_blank"
@@ -186,7 +248,7 @@ export function CommerceShell({ slug, children }: { slug: string; children: Reac
           className="flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted"
         >
           <ExternalLink className="h-4 w-4 shrink-0" aria-hidden />
-          Go to webapp
+          Go to Shop
         </a>
       </nav>
     </aside>
@@ -231,17 +293,36 @@ export function CommerceShell({ slug, children }: { slug: string; children: Reac
             className={`absolute inset-y-0 right-0 flex min-h-0 w-72 flex-col gap-2 overflow-y-auto overscroll-contain border-l border-line p-4 pt-20 ${light ? "bg-white text-ink" : "bg-[#10182e] text-[#e8eefc]"}`}
             onClick={(event) => event.stopPropagation()}
           >
-            {more.map(([path, label, Icon]) => (
-              <Link
-                key={path}
-                href={`${base}${path}`}
-                onClick={() => setMoreOpen(false)}
-                className={`flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-line px-3 text-sm ${active(path) ? "bg-canvas font-medium" : ""}`}
-              >
-                <Icon className="h-4 w-4" aria-hidden />
-                {label}
-              </Link>
+            {groups.map((group) => (
+              <div key={group.id} className="shrink-0">
+                <button type="button" className="flex min-h-11 w-full items-center justify-between rounded-lg border border-line px-3 text-sm" onClick={() => setOpenGroups((current) => current.includes(group.id) ? current.filter((id) => id !== group.id) : [...current, group.id])}>
+                  {group.label}
+                  <ChevronDown className={`h-4 w-4 ${openGroups.includes(group.id) ? "rotate-180" : ""}`} />
+                </button>
+                {openGroups.includes(group.id) ? group.items.map(([path, label, Icon]) => (
+                  <Link key={path} href={`${base}${path}`} onClick={() => setMoreOpen(false)} className="mt-1 flex min-h-11 items-center gap-2 rounded-lg border border-line px-3 text-sm">
+                    <Icon className="h-4 w-4" aria-hidden />
+                    {label}
+                  </Link>
+                )) : null}
+              </div>
             ))}
+            {extra.map(([path, label, Icon]) => {
+              const count = badgeFor(path);
+              return (
+              <Link key={path} href={`${base}${path}`} onClick={() => setMoreOpen(false)} className={`flex min-h-11 shrink-0 items-center justify-between gap-2 rounded-lg border border-line px-3 text-sm ${active(path) ? "bg-canvas font-medium" : ""}`}>
+                <span className="flex items-center gap-2">
+                  <Icon className="h-4 w-4" aria-hidden />
+                  {label}
+                </span>
+                {count > 0 ? <span className="rounded-full bg-ink px-2 text-xs text-canvas">{count}</span> : null}
+              </Link>
+              );
+            })}
+            <button type="button" className="flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-line px-3 text-sm" onClick={() => void fetch("/api/auth/staff/logout", { method: "POST" }).then(() => router.replace("/studio"))}>
+              <LogOut className="h-4 w-4" aria-hidden />
+              Sign out
+            </button>
             <a
               href={`/${slug}`}
               target="_blank"
@@ -249,7 +330,7 @@ export function CommerceShell({ slug, children }: { slug: string; children: Reac
               className="flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-line px-3 text-sm"
             >
               <ExternalLink className="h-4 w-4" aria-hidden />
-              Go to webapp
+              Go to Shop
             </a>
             <button
               type="button"
@@ -268,34 +349,31 @@ export function CommerceShell({ slug, children }: { slug: string; children: Reac
         className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-28 pt-20 lg:pb-8"
       >
         {children}
+        <p className="mt-8 border-t border-line pt-4 text-xs text-muted">
+          If you encounter any problem, screenshot the problem and send it to{" "}
+          <a className="underline underline-offset-4" href="https://wa.me/254704416016" target="_blank" rel="noopener noreferrer">WhatsApp</a>{" "}
+          stating the problem.
+        </p>
       </main>
     </div>
   </div>
 
-  <nav className={`fixed inset-x-0 bottom-0 z-20 border-t border-line px-2 py-2 lg:hidden ${light ? "bg-white" : "bg-[#07111f]"}`}>
-    <div className="mx-auto flex max-w-lg gap-1 overflow-x-auto">
-      {primary.map(([path, label, Icon]) => (
+  <nav className={`fixed inset-x-0 bottom-0 z-20 border-t border-line px-1 py-2 lg:hidden ${light ? "bg-white" : "bg-[#07111f]"}`}>
+    <div className="mx-auto flex max-w-lg items-center gap-0.5">
+      {bottom.map(([path, label, Icon]) => (
         <Link
           key={path}
           href={`${base}${path}`}
           onClick={(event) => openStudio(event, path)}
-          className={`flex min-h-11 min-w-[4.5rem] flex-1 flex-col items-center justify-center gap-1 px-1 text-[11px] ${active(path) ? "font-medium text-ink" : "text-muted"}`}
+          className={`flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-0.5 text-[10px] leading-tight sm:text-[11px] ${active(path) ? "font-medium text-ink" : "text-muted"}`}
         >
-          <Icon className="h-5 w-5" aria-hidden />
-          {label}
+          <Icon className="h-5 w-5 shrink-0" aria-hidden />
+          <span className="w-full truncate text-center">{label}</span>
         </Link>
       ))}
-      <Link
-        href={`${base}${settingsLink[0]}`}
-        className={`flex min-h-11 min-w-[4.5rem] flex-1 flex-col items-center justify-center gap-1 px-1 text-[11px] ${active(settingsLink[0]) ? "font-medium text-ink" : "text-muted"}`}
-      >
-        <Settings className="h-5 w-5" aria-hidden />
-        Settings
-      </Link>
     </div>
   </nav>
 
-  <span className="sr-only"><Megaphone /></span>
 </div>
   );
 }
@@ -333,11 +411,16 @@ function StudioInstall({ slug, storeId }: { slug: string; storeId: string }) {
   }
   return (
     <span className="flex items-center gap-2">
-      <button type="button" className="h-11 rounded-full border border-line px-3 text-xs" onClick={() => {
+      <button type="button" className="grid h-11 w-11 place-items-center rounded-full border border-line" aria-label="Install" onClick={() => {
+        const standalone = window.matchMedia("(display-mode: standalone)").matches;
+        if (standalone && typeof Notification !== "undefined" && Notification.permission === "granted") {
+          setNote("Notifications are on");
+          return;
+        }
         const prompt = (window as Window & { deferredInstall?: { prompt: () => Promise<void> } }).deferredInstall;
         if (prompt) void prompt.prompt().then(() => subscribe());
         else void subscribe();
-      }}>Install</button>
+      }}><Download className="h-4 w-4" /></button>
       <button type="button" className="hidden h-11 rounded-full border border-line px-3 text-xs sm:inline" onClick={() => {
         void fetch(`/api/studio/${slug}/push-test`, { method: "POST" }).then(async (response) => {
           const json = (await response.json().catch(() => ({}))) as { error?: string };

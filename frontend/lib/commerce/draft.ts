@@ -40,6 +40,7 @@ export type CommerceDraft = {
   seoTitle: string;
   seoDescription: string;
   marketing: string;
+  details: Record<string, string>;
   imageLinks: { colorName: string; links: string[] }[];
   fields: Record<string, FieldSource>;
 };
@@ -203,6 +204,7 @@ const modelSchema = z.object({
   seoTitle: z.string().trim().max(160).optional().default(""),
   seoDescription: z.string().trim().max(300).optional().default(""),
   marketing: z.string().trim().max(2000).optional().default(""),
+  details: z.record(z.string().trim().max(2000)).optional().default({}),
   barcode: z.string().trim().max(80).optional().default(""),
   weight: z.string().trim().max(40).optional().default(""),
   sku: z.string().trim().max(80).optional().default(""),
@@ -405,6 +407,7 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
         seoTitle: "",
         seoDescription: "",
         marketing: "",
+        details: {},
         barcode: "",
         weight: "",
         sku: "",
@@ -424,7 +427,7 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
         const match = model.colours.find((colour) => colour.name.toLowerCase() === name.toLowerCase());
         return { name, hex: normalizeHex(match?.hex ?? "") ?? "#111111" };
       })
-    : model.colours.flatMap((colour) => {
+    : (seller.colours.length >= 2 ? model.colours : model.colours.slice(0, 1)).flatMap((colour) => {
         const hex = normalizeHex(colour.hex);
         return colour.name ? [{ name: colour.name, hex: hex ?? "#111111" }] : [];
       });
@@ -467,6 +470,7 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
     seoTitle: text(model.seoTitle).length > 0 ? "generated" : "missing",
     seoDescription: text(model.seoDescription).length > 0 ? "generated" : "missing",
     marketing: text(model.marketing).length > 0 ? "generated" : "missing",
+    details: Object.values(model.details).some((value) => value.trim()) ? "generated" : "missing",
   };
   return {
     name: text(model.name),
@@ -490,12 +494,13 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
     seoTitle: text(model.seoTitle),
     seoDescription: text(model.seoDescription),
     marketing: text(model.marketing),
+    details: model.details,
     imageLinks: [],
     fields,
   };
 }
 
-const COPY_KEYS = ["name", "subtitle", "description", "seoTitle", "seoDescription", "marketing", "badge", "tags", "gender", "kids", "membersOnly", "departments", "compareAtKes", "barcode", "weight", "priceKes", "colours", "sizes", "stock", "sku"] as const;
+const COPY_KEYS = ["name", "subtitle", "description", "seoTitle", "seoDescription", "marketing", "badge", "tags", "gender", "kids", "membersOnly", "departments", "compareAtKes", "barcode", "weight", "priceKes", "colours", "sizes", "stock", "sku", "details"] as const;
 
 export function mergeGeneratedDraft(previous: CommerceDraft, next: CommerceDraft, scope: string, keys: string[]) {
   const requested = scope === "all" ? [...COPY_KEYS] : scope === "selected" ? keys : [scope === "description" ? "description" : scope];
@@ -523,22 +528,31 @@ export function extractModelJson(raw: string) {
   }
 }
 
-const OPTIONAL_FIELDS = new Set(["badge", "compareAtKes", "membersOnly", "barcode", "weight", "sku", "seoTitle", "seoDescription", "marketing", "tags", "deliveryReturns", "gender", "kids"]);
+const OPTIONAL_FIELDS = new Set(["badge", "compareAtKes", "membersOnly", "barcode", "weight", "sku", "seoTitle", "seoDescription", "marketing", "tags", "deliveryReturns", "gender", "kids", "details"]);
 
-export function stockIsSellable(draft: Pick<CommerceDraft, "colours" | "sizes" | "stock">) {
+export function stockIsSellable(
+  draft: Pick<CommerceDraft, "colours" | "sizes" | "stock">,
+  rules: { colour: boolean; size: boolean } = { colour: true, size: true },
+) {
   const colours = draft.colours.filter((colour) => colour.name.trim());
   const sizes = draft.sizes.map((size) => size.trim()).filter(Boolean);
-  if (colours.length === 0 || sizes.length === 0) return false;
-  return colours.every((colour) =>
-    sizes.every((size) => {
-      const row = draft.stock.find((item) => item.colorName.toLowerCase() === colour.name.toLowerCase() && item.sizeLabel.toLowerCase() === size.toLowerCase());
+  if (rules.colour && colours.length === 0) return false;
+  if (rules.size && sizes.length === 0) return false;
+  const colourKeys = colours.length > 0 ? colours.map((colour) => colour.name) : [""];
+  const sizeKeys = sizes.length > 0 ? sizes : [""];
+  return colourKeys.every((colour) =>
+    sizeKeys.every((size) => {
+      const row = draft.stock.find((item) => item.colorName.toLowerCase() === colour.toLowerCase() && item.sizeLabel.toLowerCase() === size.toLowerCase());
       return Boolean(row && row.quantity > 0);
     }),
   );
 }
 
-export function draftNeedsAttention(draft: CommerceDraft) {
-  return Object.entries(draft.fields).some(([key, source]) => !OPTIONAL_FIELDS.has(key) && (source === "verify" || source === "missing"));
+export function draftNeedsAttention(draft: CommerceDraft, rules: { colour: boolean; size: boolean } = { colour: true, size: true }) {
+  const optional = new Set(OPTIONAL_FIELDS);
+  if (!rules.colour) optional.add("colours");
+  if (!rules.size) optional.add("sizes");
+  return Object.entries(draft.fields).some(([key, source]) => !optional.has(key) && (source === "verify" || source === "missing"));
 }
 
 export function approveField(draft: CommerceDraft, key: string): CommerceDraft {

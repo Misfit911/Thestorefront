@@ -30,5 +30,6 @@ export async function POST(_request: Request, context: { params: Promise<{ slug:
   }
   const result = await connectInstagram(access.store.id);
   if ("error" in result) return Response.json({ error: result.error }, { status: 400 });
+  if ("requested" in result) return Response.json({ notice: result.message, channels: await listChannels(access.store.id) });
   return Response.json({ channels: await listChannels(access.store.id) });
 }

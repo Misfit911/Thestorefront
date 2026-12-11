@@ -20,15 +20,16 @@ export async function POST(request: Request) {
     }
     const input = checkoutSchema.parse(await request.json());
     const store = await getStoreBySlug(input.storeSlug);
+    if (store?.plan === "link") throw new OrderError("Card payments are not offered on this plan", 403);
     const card = store ? cardAccount(store) : null;
-    if (!card) throw new OrderError("Card payments are not configured for this shop", 503);
+    if (!store || !card) throw new OrderError("Card payments are not configured for this shop", 503);
     const member = await currentMember(input.storeSlug);
     const order = await createPendingOrder(input, "card", Boolean(member));
     try {
       const stripe = getStripe(card.secret);
       const intent = await stripe.paymentIntents.create({
         amount: order.totalCents,
-        currency: "kes",
+        currency: store.currency === "GBP" ? "gbp" : "kes",
         receipt_email: order.email,
         metadata: { orderId: order.id, orderNumber: order.orderNumber },
         automatic_payment_methods: { enabled: true },

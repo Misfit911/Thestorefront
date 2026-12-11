@@ -4,7 +4,7 @@ import { storeSlugForStaff } from "@/lib/commerce/access";
 export const runtime = "nodejs";
 
 export async function GET() {
-  const staff = await readStaffContext();
+  const staff = await readStaffContext("either");
   if (!staff) return Response.json({ staff: null });
   const slug = await storeSlugForStaff(staff);
   return Response.json({

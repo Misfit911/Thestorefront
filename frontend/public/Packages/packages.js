@@ -79,7 +79,8 @@ function renderPackages() {
     button.addEventListener("click", () => {
       root.querySelectorAll("[data-plan]").forEach((item) => item.classList.remove("is-selected"));
       button.classList.add("is-selected");
-      window.dispatchEvent(new CustomEvent("tier-selected", { detail: { plan: button.getAttribute("data-plan") } }));
+      const plan = button.getAttribute("data-plan");
+      if (plan) window.location.href = `/studio?create=1&plan=${encodeURIComponent(plan)}`;
     });
   });
 }

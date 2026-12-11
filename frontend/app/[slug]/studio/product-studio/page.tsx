@@ -1,7 +1,13 @@
 import { ProductWizard } from "@/components/commerce/wizard";
+import { requireCommerce } from "@/lib/commerce/access";
 
 export default async function ProductStudioPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ batch?: string }> }) {
   const { slug } = await params;
   const query = await searchParams;
-  return <ProductWizard slug={slug} initialBatch={query.batch} />;
+  const access = await requireCommerce(slug);
+  const plan = access.ok ? access.store.plan : "link";
+  const storePrompt = access.ok ? access.store.storePrompt : "";
+  const currency = access.ok ? access.store.currency : "KES";
+  const industry = access.ok ? access.store.industry : "apparel";
+  return <ProductWizard slug={slug} initialBatch={query.batch} memberPrices={plan !== "link"} storePrompt={storePrompt} currency={currency} industry={industry} />;
 }

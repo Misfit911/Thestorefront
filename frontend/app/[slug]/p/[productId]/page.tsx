@@ -51,7 +51,7 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
       url: absoluteUrl(productPath(slug, productId)),
       offers: {
         "@type": "Offer",
-        priceCurrency: "KES",
+        priceCurrency: data.settings.currency === "GBP" ? "GBP" : "KES",
         price: (product.priceCents / 100).toFixed(2),
         availability: "https://schema.org/InStock",
       },

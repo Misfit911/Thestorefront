@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { createTrialShop } from "@/lib/commerce/accounts";
+import { isCountry, isIndustry } from "@/lib/industries";
+import { isPlanId } from "@/lib/plans";
 import { issueVerificationCode } from "@/lib/commerce/verify";
 import { sendVerificationCode } from "@/lib/email";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
@@ -11,6 +13,9 @@ const schema = z.object({
   email: z.string().trim().email().max(200),
   password: z.string().min(8).max(200),
   shopName: z.string().trim().min(2).max(80),
+  industry: z.string().trim().refine(isIndustry, "Choose your industry"),
+  country: z.string().trim().refine(isCountry, "Choose a country"),
+  plan: z.string().trim().refine(isPlanId, "Choose a package"),
 });
 
 export async function POST(request: Request) {
@@ -20,7 +25,7 @@ export async function POST(request: Request) {
   }
   const parsed = schema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: parsed.error.issues[0]?.message ?? "Check the account details" }, { status: 400 });
-  const created = await createTrialShop({ ...parsed.data, verified: false });
+  const created = await createTrialShop({ ...parsed.data, verified: false, deferShop: true });
   if ("error" in created) return Response.json({ error: created.error }, { status: 400 });
   const issued = await issueVerificationCode(created.userId);
   if ("error" in issued) return Response.json({ error: issued.error }, { status: 429 });

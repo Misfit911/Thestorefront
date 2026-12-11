@@ -16,7 +16,9 @@ import { readUploadSession, replaceUploadDetails, retagOrphanPhotos } from "@/li
 import { approveField, draftNeedsAttention, mergeGeneratedDraft, stockIsSellable, type CommerceDraft } from "@/lib/commerce/draft";
 import { canPublish } from "@/lib/commerce/access";
 import { publishInstagram, recordWebsitePost } from "@/lib/commerce/instagram";
+import { variantRules } from "@/lib/industries";
 import { kesToCents } from "@/lib/money";
+import { getStoreById } from "@/lib/db/queries";
 import { siteOrigin } from "@/lib/site";
 
 type Gate = { studio: Extract<StudioContext, { kind: "store" }>; staff: StaffContext; slug: string };
@@ -105,40 +107,70 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
   if (!canPublish(gate.staff.role)) throw new GenerationActionError("Only an owner or administrator can save this product.", 403);
   const current = await readCommerceDraft(jobId);
   if (!current?.draft || !canReadSession(gate, current.generation.storeId)) throw new GenerationActionError("Draft was not found", 404);
-  const draft = current.draft;
+  const shop = await getStoreById(current.generation.storeId);
+  const rules = variantRules(shop?.industry ?? "apparel");
+  const draft = channel === "draft"
+    ? {
+        ...current.draft,
+        name: current.draft.name.trim() || "Untitled draft",
+        subtitle: current.draft.subtitle.trim() || "Draft",
+        description: current.draft.description.trim() || "Saved from Product Studio.",
+        priceKes: current.draft.priceKes && current.draft.priceKes > 0 ? current.draft.priceKes : 1,
+      }
+    : current.draft;
   const website = channel === "website" || channel === "all";
   const instagram = channel === "instagram" || channel === "all";
-  if (channel !== "draft" && draftNeedsAttention(draft)) {
+  if (channel !== "draft" && draftNeedsAttention(draft, rules)) {
     throw new GenerationActionError("Review every field marked verify before publishing.", 400);
   }
   const colours = draft.colours.filter((colour) => colour.name.trim());
   const sizes = draft.sizes.map((size) => size.trim()).filter(Boolean);
   const departments = draft.departments.filter((entry) => entry.department.trim() && entry.category.trim());
-  if (!draft.name.trim() || !draft.subtitle.trim() || !draft.description.trim() || !draft.priceKes || colours.length === 0 || sizes.length === 0 || draft.stock.length === 0 || departments.length === 0) {
-    throw new GenerationActionError("Name, subtitle, description, price, size, stock, colour, and category are required.", 400);
-  }
-  if (channel !== "draft" && !stockIsSellable({ colours, sizes, stock: draft.stock })) {
-    throw new GenerationActionError("Enter a stock quantity above 0 before publishing.", 400);
+  if (channel !== "draft") {
+    const missingCore = !draft.name.trim() || !draft.subtitle.trim() || !draft.description.trim() || !draft.priceKes || departments.length === 0;
+    const missingColour = rules.colour && colours.length === 0;
+    const missingSize = rules.size && sizes.length === 0;
+    if (missingCore || missingColour || missingSize) {
+      throw new GenerationActionError("Name, subtitle, description, price, department, and a stock quantity are required.", 400);
+    }
+    if (!stockIsSellable({ colours, sizes, stock: draft.stock }, rules)) {
+      throw new GenerationActionError("Enter a stock quantity above 0 before publishing.", 400);
+    }
   }
   const session = await readUploadSession(current.generation.sessionId);
   if (!session) throw new GenerationActionError("Draft was not found", 404);
   await retagOrphanPhotos(session.id, colours.map((colour) => colour.name));
-  const stock = colours.flatMap((colour) =>
-    sizes.map((size) => {
+  const colourRows = colours.length > 0 ? colours : [];
+  const sizeRows = sizes.length > 0 ? sizes : [];
+  const colourKeys = colourRows.length > 0 ? colourRows : [{ name: "", hex: "#111111" }];
+  const sizeKeys = sizeRows.length > 0 ? sizeRows : [""];
+  let stock = colourKeys.flatMap((colour) =>
+    sizeKeys.map((size) => {
       const row = draft.stock.find((item) => item.colorName.toLowerCase() === colour.name.toLowerCase() && item.sizeLabel.toLowerCase() === size.toLowerCase());
       return { colourName: colour.name, sizeLabel: size, quantity: row?.quantity ?? 0, hidden: false };
     }),
   );
-  await replaceUploadDetails(session.id, {
-    sellingPriceCents: kesToCents(draft.priceKes),
-    additionalPrompt: session.additionalPrompt,
-    colours: colours.map((colour) => {
-      const match = session.colours.find((item) => item.name.toLowerCase() === colour.name.toLowerCase());
-      return { id: match?.id, name: colour.name, hex: colour.hex };
-    }),
-    sizes: sizes.map((label) => ({ label })),
-    stock,
-  });
+  if (channel === "draft" && stock.every((row) => row.quantity <= 0)) {
+    stock = [{ colourName: colourRows[0]?.name ?? "", sizeLabel: sizeRows[0] ?? "", quantity: 1, hidden: false }];
+  }
+  if (colours.length > 0) {
+    const sessionSizes = sizes.length > 0 ? sizes : ["One size"];
+    await replaceUploadDetails(session.id, {
+      sellingPriceCents: kesToCents(draft.priceKes ?? 0),
+      additionalPrompt: session.additionalPrompt,
+      colours: colours.map((colour) => {
+        const match = session.colours.find((item) => item.name.toLowerCase() === colour.name.toLowerCase());
+        return { id: match?.id, name: colour.name, hex: /^#[0-9a-fA-F]{6}$/.test(colour.hex) ? colour.hex : "#111111" };
+      }),
+      sizes: sessionSizes.map((label) => ({ label })),
+      stock: colours.flatMap((colour) =>
+        sessionSizes.map((size) => {
+          const row = stock.find((item) => item.colourName.toLowerCase() === colour.name.toLowerCase() && (item.sizeLabel.toLowerCase() === size.toLowerCase() || (!item.sizeLabel && size === "One size")));
+          return { colourName: colour.name, sizeLabel: size, quantity: row?.quantity ?? 0, hidden: false };
+        }),
+      ),
+    });
+  }
   const saved = await saveGeneratedCatalogue(gate, jobId, {
     publish: website,
     copy: {
@@ -163,6 +195,12 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
     seoDescription: draft.seoDescription,
     marketing: draft.marketing || undefined,
     imageLinks: draft.imageLinks ?? [],
+    priceCents: kesToCents(draft.priceKes ?? 1),
+    variants: {
+      colours: colourRows.map((colour) => ({ name: colour.name, hex: /^#[0-9a-fA-F]{6}$/.test(colour.hex) ? colour.hex : "#111111" })),
+      sizes: sizeRows.map((label) => ({ label })),
+      stock,
+    },
   });
   if (saved.alreadySaved) return { productId: saved.productId, results: [{ channel: "Shop", ok: true, detail: "Already saved." }], alreadySaved: true };
   await recordWebsitePost(gate.studio.storeId, saved.productId, website ? "published" : "draft", "", `website:${jobId}`);
@@ -172,7 +210,7 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
   if (instagram) {
     const images = await db.select({ image: productImages.image }).from(productImages).where(eq(productImages.productId, saved.productId));
     const imageKeys = images.map((row) => row.image).filter(Boolean);
-    const captionBase = (draft.marketing ?? "").trim() || [draft.name, draft.subtitle, draft.description, `KES ${draft.priceKes.toLocaleString("en-KE")}`].filter(Boolean).join("\n\n");
+    const captionBase = (draft.marketing ?? "").trim() || [draft.name, draft.subtitle, draft.description, `KES ${(draft.priceKes ?? 0).toLocaleString("en-KE")}`].filter(Boolean).join("\n\n");
     const caption = `${captionBase}\n\n${siteOrigin()}/${gate.slug}/p/${saved.productId}`;
     const posted = imageKeys.length
       ? await publishInstagram({ storeId: gate.studio.storeId, productId: saved.productId, imageKeys, caption, operationKey: `instagram:${jobId}` })

@@ -23,7 +23,7 @@ export async function POST(request: Request) {
     const jar = await cookies();
     const platform = await verifyPlatformSession(jar.get(ADMIN_COOKIE)?.value);
     const session = await readStoreSession(jar.get(STORE_ADMIN_COOKIE)?.value);
-    const staff = await readStaffContext();
+    const staff = await readStaffContext("either");
     const staffMatch = Boolean(staff?.storeId && staff.storeId === input.storeId);
     const storeId = platform ? null : staffMatch ? staff?.storeId ?? null : session?.storeId ?? null;
     if (!platform && !staffMatch && (!session || session.storeId !== input.storeId)) {

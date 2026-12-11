@@ -61,10 +61,13 @@ export const limitsInputSchema = z.object({
   maxPhotosPerProduct: z.number().int().min(1).max(35),
   maxImageBytes: z.number().int().min(1).max(3_145_728),
   maxConcurrentUploads: z.number().int().min(1).max(5),
-  maxMonthlyUploadBytes: z.number().int().min(1).max(2_147_483_648),
-  maxStorageBytes: z.number().int().min(1).max(10_737_418_240),
+  maxMonthlyUploadBytes: z.number().int().min(1).max(20_000_000_000),
+  maxStorageBytes: z.number().int().min(1).max(50_000_000_000),
   maxGenerationsPerHour: z.number().int().min(1).max(100),
   maxRegenerationsPerHour: z.number().int().min(1).max(20),
+  storeId: z.string().trim().max(80).optional().or(z.literal("")),
+  plan: z.enum(["link", "growth", "custom"]).optional(),
+  reset: z.boolean().optional(),
 });
 
 export const staffInviteSchema = z
@@ -86,6 +89,8 @@ export const staffInviteSchema = z
 export const staffLoginSchema = z.object({
   email: z.string().trim().email().max(200),
   password: z.string().min(1).max(200),
+  remember: z.boolean().optional().default(false),
+  storeId: z.string().trim().max(80).optional().or(z.literal("")),
 });
 
 export const bootstrapSchema = z.object({

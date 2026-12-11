@@ -155,6 +155,55 @@
       "when": 1796640000000,
       "tag": "0021_studio_brief",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796720000000,
+      "tag": "0022_markets_notices",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796960000000,
+      "tag": "0023_store_prompt_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797040000000,
+      "tag": "0024_notice_store",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797120000000,
+      "tag": "0025_department_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797200000000,
+      "tag": "0026_instagram_services",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797280000000,
+      "tag": "0027_plan_limit_presets",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797360000000,
+      "tag": "0028_catalogue_ready",
+      "breakpoints": true
     }
   ]
 }

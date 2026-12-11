@@ -150,7 +150,7 @@ export function AiStudioCreate({
 }: {
   mode: "platform" | "store";
   storeId: string | null;
-  stores: { id: string; name: string }[];
+  stores: { id: string; name: string; currency?: string }[];
   initialId: string | null;
   canSave: boolean;
   onError: (message: string | null) => void;
@@ -460,7 +460,7 @@ export function AiStudioCreate({
         </label>
       ) : null}
       <label className="block max-w-xs">
-        Selling price (KES)
+        Selling price ({stores.find((store) => store.id === (session?.storeId || chosenStore))?.currency === "GBP" ? "GBP" : "KES"})
         <input className="mt-1 w-full rounded-lg border border-line px-3 py-2" inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} />
       </label>
       <div className="space-y-3">
@@ -628,6 +628,7 @@ export function AiStudioCreate({
           onDraft={() => void saveCatalogue(false)}
           onPublish={() => void saveCatalogue(true)}
           note={actionNote}
+          currency={stores.find((store) => store.id === (session?.storeId || chosenStore))?.currency}
         />
       ) : null}
     </div>
@@ -648,6 +649,7 @@ function CopyForm({
   onDraft,
   onPublish,
   note,
+  currency,
 }: {
   draft: DraftCopy;
   priceCents: number;
@@ -662,6 +664,7 @@ function CopyForm({
   onDraft: () => void;
   onPublish: () => void;
   note: string | null;
+  currency?: string;
 }) {
   function lines(value: string[], key: "departments" | "tags") {
     return (
@@ -678,7 +681,7 @@ function CopyForm({
   }
   return (
     <div className="space-y-3 rounded-lg border border-line p-3">
-      <p>Selling price KES {priceCents / 100}. The model did not set this.</p>
+      <p>Selling price {currency === "GBP" ? "£" : "KES "}{priceCents / 100}. The model did not set this.</p>
       <label className="block">Name<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} /></label>
       <label className="block">Subtitle<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={draft.subtitle} onChange={(event) => onChange({ ...draft, subtitle: event.target.value })} /></label>
       <label className="block">Description<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={5} value={draft.description} onChange={(event) => onChange({ ...draft, description: event.target.value })} /></label>
@@ -819,7 +822,7 @@ export function AiStudioDrafts({
   onError,
 }: {
   storeId: string | null;
-  stores: { id: string; name: string }[];
+  stores: { id: string; name: string; currency?: string }[];
   mode: "platform" | "store";
   onOpen: (id: string) => void;
   onError: (message: string | null) => void;
@@ -845,7 +848,7 @@ export function AiStudioDrafts({
       {rows.length === 0 ? <p className="text-muted">No open drafts for this store.</p> : null}
       {rows.map((row) => (
         <button key={row.id} type="button" className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3 text-left" onClick={() => onOpen(row.id)}>
-          <span>KES {row.sellingPriceCents / 100} · {row.imageCount} photographs · {row.hasBaseline ? "baseline set" : "baseline missing"} · {row.status}</span>
+          <span>{stores.find((store) => store.id === (mode === "platform" ? chosenStore : storeId))?.currency === "GBP" ? "£" : "KES "}{row.sellingPriceCents / 100} · {row.imageCount} photographs · {row.hasBaseline ? "baseline set" : "baseline missing"} · {row.status}</span>
         </button>
       ))}
     </div>

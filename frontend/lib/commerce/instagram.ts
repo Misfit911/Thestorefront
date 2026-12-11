@@ -1,7 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { decryptSecret, encryptSecret } from "@/lib/ai-studio/crypto";
 import { db } from "@/lib/db";
-import { channelPosts, productImages, products, socialAccounts } from "@/lib/db/schema";
+import { channelPosts, platformNotices, productImages, products, socialAccounts, stores } from "@/lib/db/schema";
 import { getObject, publicObjectUrl, putPublicObject } from "@/lib/storage";
 import { siteOrigin } from "@/lib/site";
 
@@ -85,21 +85,54 @@ async function recordPost(input: { storeId: string; productId: string; provider:
   await db.insert(channelPosts).values({ id: crypto.randomUUID(), storeId: input.storeId, productId: input.productId, provider: input.provider, status: input.status, detail: input.detail, operationKey: input.operationKey });
 }
 
+export function sealInstagramUserId(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return { igUserCiphertext: "", igUserIv: "", igUserAuthTag: "" };
+  const secret = encryptSecret(trimmed);
+  return { igUserCiphertext: secret.ciphertext, igUserIv: secret.iv, igUserAuthTag: secret.authTag };
+}
+
+export function openInstagramUserId(row: { igUserCiphertext: string; igUserIv: string; igUserAuthTag: string }) {
+  if (!row.igUserCiphertext || !row.igUserIv || !row.igUserAuthTag) return "";
+  try {
+    return decryptSecret({ ciphertext: row.igUserCiphertext, iv: row.igUserIv, authTag: row.igUserAuthTag });
+  } catch {
+    return "";
+  }
+}
+
 export async function connectInstagram(storeId: string) {
+  const [store] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
+  if (!store) return { error: "This shop could not be found." as const };
+  const userId = openInstagramUserId(store);
+  if (!userId) {
+    const [existing] = await db
+      .select({ id: platformNotices.id })
+      .from(platformNotices)
+      .where(and(eq(platformNotices.storeId, storeId), eq(platformNotices.target, "instagram")))
+      .limit(1);
+    if (!existing) {
+      await db.insert(platformNotices).values({
+        id: crypto.randomUUID(),
+        storeId,
+        title: "Instagram connection",
+        body: `${store.companyName} asked to connect Instagram. Add its Instagram user id on the Stores tab.`,
+        target: "instagram",
+      });
+    }
+    return { requested: true as const, message: "This shop has no Instagram user id yet. The platform studio has been asked to add one." };
+  }
   const token = process.env.IG_ACCESS_TOKEN?.trim();
   if (!token) return { error: "Add IG_ACCESS_TOKEN for this server before connecting Instagram." as const };
-  const userId = process.env.IG_USER_ID?.trim();
-  let externalId = userId ?? "";
+  let externalId = userId;
   let accountName = "";
-  const lookup = externalId
-    ? await fetch(`https://graph.facebook.com/v21.0/${externalId}?fields=id,username&access_token=${encodeURIComponent(token)}`)
-    : await fetch(`https://graph.facebook.com/v21.0/me?fields=id,username&access_token=${encodeURIComponent(token)}`);
+  const lookup = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(externalId)}?fields=id,username&access_token=${encodeURIComponent(token)}`);
   if (lookup.ok) {
     const body = (await lookup.json()) as { id?: string; username?: string };
     externalId = body.id || externalId;
     accountName = body.username ? `@${body.username}` : accountName;
   }
-  if (!externalId) return { error: "Instagram did not return an account id. Set IG_USER_ID as well as the access token." as const };
+  if (!externalId) return { error: "Instagram did not return an account for this shop's user id." as const };
   const secret = encryptSecret(token);
   const existing = await db
     .select({ id: socialAccounts.id })

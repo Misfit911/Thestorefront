@@ -1,3 +1,4 @@
+import { openInstagramUserId } from "@/lib/commerce/instagram";
 import { unstable_cache } from "next/cache";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/index";
@@ -47,6 +48,12 @@ export type ManagedStore = {
   hoursOpen: string;
   hoursClose: string;
   plan: string;
+  industry: string;
+  catalogueReady: boolean;
+  country: string;
+  currency: string;
+  timezone: string;
+  storePrompt: string;
   trialEndsAt: string | null;
   setupPaid: boolean;
   registrationNumber: string;
@@ -63,6 +70,7 @@ export type ManagedStore = {
   stripeSecretKey: string;
   deliveryProviders: unknown;
   pickupLocations: unknown;
+  instagramUserId: string;
 };
 
 export type DirectoryStore = {
@@ -107,6 +115,11 @@ function settingsFromRow(row: typeof stores.$inferSelect, revealSecrets: boolean
     hoursOpen: row.hoursOpen,
     hoursClose: row.hoursClose,
     plan: row.plan,
+    industry: row.industry,
+    country: row.country,
+    currency: row.currency,
+    timezone: row.timezone,
+    storePrompt: row.storePrompt,
     trialEndsAt: row.trialEndsAt ? row.trialEndsAt.toISOString() : null,
     setupPaid: row.setupPaid,
     pickupEnabled: row.pickupEnabled,
@@ -143,6 +156,12 @@ function mapStore(row: typeof stores.$inferSelect): ManagedStore {
     hoursOpen: row.hoursOpen,
     hoursClose: row.hoursClose,
     plan: row.plan,
+    industry: row.industry,
+    catalogueReady: row.catalogueReady,
+    country: row.country,
+    currency: row.currency,
+    timezone: row.timezone,
+    storePrompt: row.storePrompt,
     trialEndsAt: row.trialEndsAt ? row.trialEndsAt.toISOString() : null,
     setupPaid: row.setupPaid,
     registrationNumber: row.registrationNumber,
@@ -159,7 +178,17 @@ function mapStore(row: typeof stores.$inferSelect): ManagedStore {
     stripeSecretKey: row.stripeSecretKey,
     deliveryProviders: row.deliveryProviders,
     pickupLocations: row.pickupLocations,
+    instagramUserId: openInstagramUserId(row),
   };
+}
+
+function detailStrings(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const details: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "string" && item.trim()) details[key] = item;
+  }
+  return details;
 }
 
 function asGender(value: string): Gender {
@@ -295,9 +324,11 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
     subtitle: product.subtitle,
     description: product.description,
     deliveryReturns: product.deliveryReturns,
+    details: detailStrings(product.details),
+    listingKind: product.listingKind === "service" ? "service" : "product",
     priceCents: product.priceCents,
     compareAtPriceCents: product.compareAtPriceCents,
-    membersOnly: activeOnly && linkPlan ? false : product.membersOnly,
+    membersOnly: linkPlan ? false : product.membersOnly,
     badge: product.badge,
     gender: asGender(product.gender),
     kids: product.kids,
@@ -347,10 +378,15 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
   });
 
   const settings = settingsFromRow(settingsRow, !activeOnly);
-  await ensureStoreContent(settingsRow.id, settings);
+  await ensureStoreContent(settingsRow.id, settings, settings.industry, settings.currency === "GBP" ? "GBP" : "KES");
   if (settingsRow.slug === CUSTOMS_SLUG) await ensureCustomsContent(settingsRow.id);
   const [footer, help] = await Promise.all([loadFooter(settingsRow.id), loadHelp(settingsRow.id)]);
   const methods = shopMethods(methodInput(settingsRow));
+  if (settingsRow.plan === "link") {
+    methods.mpesa = false;
+    methods.stripe = false;
+    methods.stripePublishableKey = null;
+  }
   const payload: StorefrontPayload = {
     storeId: settingsRow.id,
     settings,
@@ -360,6 +396,8 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
       name: department.name,
       sort: department.sort,
       shared: sharedSlugs.has(department.slug),
+      sourceId: department.sourceId,
+      sourceKind: department.sourceKind,
     })),
     heroes: heroRows.flatMap((hero) => {
       if (hero.department && !departmentSlugs.has(hero.department)) return [];
@@ -382,6 +420,7 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
       sort: highlight.sort,
       productId: highlight.productId,
       productName: highlight.productId ? productRows.find((product) => product.id === highlight.productId)?.name ?? null : null,
+      categoryName: highlight.categoryName,
     })),
     categories: categoryRows.flatMap((category) => {
       if (!departmentSlugs.has(category.department)) return [];

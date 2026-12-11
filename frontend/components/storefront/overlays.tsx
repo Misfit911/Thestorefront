@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { AnimatePresence } from "framer-motion";
 import { categoriesForDepartment, filterOptions, PRICE_LABELS } from "@/lib/catalog";
-import { deliveryFeeFor, formatKes } from "@/lib/money";
+import { deliveryFeeFor, formatMoney } from "@/lib/money";
 import { orderStatusLabel } from "@/lib/order-status";
 import { bagDeliveryNote } from "@/lib/policy";
 import { unitPriceCents } from "@/lib/pricing";
@@ -11,6 +11,8 @@ import { sortSizes } from "@/lib/sizes";
 import { selectionQuantity, variantQuantity } from "@/lib/stock";
 import { shopDepartments } from "@/lib/catalog";
 import { placeOf } from "@/lib/place";
+import { serviceFieldsFor } from "@/lib/electronics-catalogue";
+import { detailFields } from "@/lib/industries";
 import { departmentLabel, type FilterChip, type OrderReceipt, type Product } from "@/lib/types";
 import { MediaImage } from "@/components/media-image";
 import { CheckoutSheet } from "@/components/storefront/checkout";
@@ -119,11 +121,9 @@ function OverlayBody({ overlay }: { overlay: Overlay }) {
 }
 
 function MenuSheet() {
-  const { data, chooseDepartment, chooseCategory, push, back, toggleBag, navDepartments } = useStore();
+  const { data, chooseDepartment, chooseCategory, push, back, toggleBag } = useStore();
   const [openDepartment, setOpenDepartment] = useState<string | null>(null);
-  const drawerDepartments = shopDepartments(data)
-    .map((department) => department.slug)
-    .filter((department) => !navDepartments.includes(department));
+  const drawerDepartments = shopDepartments(data).map((department) => department.slug);
   return (
     <div className="px-6 py-6">
       <div className="flex justify-between">
@@ -145,7 +145,7 @@ function MenuSheet() {
                     }
                     setOpenDepartment(open ? null : department);
                   }}
-                  className="flex w-full items-center justify-between text-2xl"
+                  className="flex w-full items-center justify-between text-xl"
                 >
                   {departmentLabel(department, data.departments)}
                   <IconChevron className={open ? "rotate-180" : "-rotate-90"} />
@@ -204,6 +204,26 @@ function LocationAccordion({ product }: { product: Product }) {
   );
 }
 
+function ProductDescription({ product }: { product: Product }) {
+  const { data } = useStore();
+  return (
+    <div className="px-5 pt-6 text-sm leading-6">
+      <h3 className="text-base font-medium">Description</h3>
+      <p className="mt-2 whitespace-pre-line">{product.description}</p>
+      {product.details && Object.values(product.details).some((value) => value.trim()) ? (
+        <dl className="mt-4 space-y-2 text-sm">
+          {detailFields(data.settings.industry).filter((field) => product.details?.[field.key]?.trim()).map((field) => (
+            <div key={field.key}>
+              <dt className="text-muted">{field.label}</dt>
+              <dd className="whitespace-pre-line">{product.details?.[field.key]}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+    </div>
+  );
+}
+
 function EnquireSheet({ productId }: { productId: string }) {
   const { data, back } = useStore();
   const product = data.products.find((item) => item.id === productId);
@@ -249,9 +269,11 @@ function EnquireSheet({ productId }: { productId: string }) {
             placeholder="Ask about availability, dimensions, or anything else you want to know about this product."
             className="mt-4 min-h-24 w-full flex-1 resize-y rounded-xl border border-line px-3 py-3 text-sm leading-6 outline-none"
           />
-          <a href="https://www.sizemarker.com/blog/international-size-conversion-charts" target="_blank" rel="noopener noreferrer" className="mt-3 inline-block text-sm text-link-600 underline underline-offset-4">
-            Size guide
-          </a>
+          {data.settings.industry === "apparel" ? (
+            <a href="https://www.sizemarker.com/blog/international-size-conversion-charts" target="_blank" rel="noopener noreferrer" className="mt-3 inline-block text-sm text-link-600 underline underline-offset-4">
+              Size guide
+            </a>
+          ) : null}
           {error ? <p className="mt-2 text-sm text-sale">{error}</p> : null}
           <button type="button" disabled={status === "sending" || message.trim().length < 2} onClick={() => void submit()} className="mt-4 w-full rounded-full bg-ink py-3 text-sm text-canvas disabled:bg-[#cfcfcf]">
             {status === "sending" ? "Sending" : "Send enquiry"}
@@ -275,6 +297,105 @@ function LegalSheet({ title, body }: { title: string; body: string }) {
           </p>
         ))}
       </div>
+    </div>
+  );
+}
+
+function ShareProduct({ slug, productId, name }: { slug: string; productId: string; name: string }) {
+  const [note, setNote] = useState<string | null>(null);
+  async function share() {
+    const url = `${window.location.origin}/${slug}/p/${productId}`;
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({ title: name, url });
+        return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+      }
+    }
+    await navigator.clipboard.writeText(url);
+    setNote("Link copied");
+    window.setTimeout(() => setNote(null), 2500);
+  }
+  return (
+    <>
+      <button type="button" aria-label="Share this product" onClick={() => void share()} className="absolute bottom-3 right-3 z-10 grid h-11 w-11 place-items-center rounded-full border border-white bg-transparent text-white">
+        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+          <circle cx="18" cy="5" r="3" />
+          <circle cx="6" cy="12" r="3" />
+          <circle cx="18" cy="19" r="3" />
+          <path d="M8.6 13.5 15.4 17.5M15.4 6.5 8.6 10.5" />
+        </svg>
+      </button>
+      {note ? <p role="status" className="absolute bottom-16 right-3 z-10 rounded-full bg-black/70 px-3 py-1 text-xs text-white">{note}</p> : null}
+    </>
+  );
+}
+
+function ServiceEnquiry({ product }: { product: Product }) {
+  const { data } = useStore();
+  const department = data.departments.find((entry) => product.departments.some((item) => item.department === entry.slug));
+  const fields = serviceFieldsFor(department?.sourceId ?? "");
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [status, setStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [error, setError] = useState("");
+
+  async function submit() {
+    if (status === "sending") return;
+    const missing = fields.find((field) => !field.photos && !values[field.key]?.trim());
+    if (!fullName.trim() || !phone.trim() || missing) {
+      setError(missing ? `${missing.label}: enter a value` : "Name and phone: enter both");
+      return;
+    }
+    setStatus("sending");
+    setError("");
+    try {
+      const response = await fetch("/api/enquire", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          storeSlug: data.settings.slug,
+          productId: product.id,
+          message: fields.map((field) => `${field.label}: ${values[field.key] ?? ""}`).join("\n"),
+          fullName,
+          phone,
+          email,
+          fields: values,
+        }),
+      });
+      const json = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        setStatus("error");
+        setError(json?.error || "The enquiry could not be sent.");
+        return;
+      }
+      setStatus("sent");
+    } catch {
+      setStatus("error");
+      setError("The enquiry could not be sent.");
+    }
+  }
+
+  if (status === "sent") return <p className="text-sm leading-6">Your enquiry has been sent. The shop will reply with a quote.</p>;
+  return (
+    <div className="space-y-3">
+      {fields.map((field) => (
+        <label key={field.key} className="block text-sm">{field.label}
+          {field.photos ? <input type="file" accept="image/*" multiple className="mt-1 block w-full text-sm" onChange={(event) => setValues({ ...values, [field.key]: `${event.target.files?.length ?? 0} photo${event.target.files?.length === 1 ? "" : "s"} selected` })} /> : field.multiline ? (
+            <textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={values[field.key] ?? ""} onChange={(event) => setValues({ ...values, [field.key]: event.target.value })} />
+          ) : (
+            <input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={values[field.key] ?? ""} onChange={(event) => setValues({ ...values, [field.key]: event.target.value })} />
+          )}
+        </label>
+      ))}
+      <label className="block text-sm">Name<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={fullName} onChange={(event) => setFullName(event.target.value)} /></label>
+      <label className="block text-sm">Phone<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={phone} onChange={(event) => setPhone(event.target.value)} /></label>
+      <label className="block text-sm">Email<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+      {error ? <p className="text-sm text-sale">{error}</p> : null}
+      <button type="button" disabled={status === "sending"} onClick={() => void submit()} className="w-full rounded-full bg-ink py-3.5 text-canvas">Send enquiry</button>
     </div>
   );
 }
@@ -345,7 +466,7 @@ function ProductSheet({ productId }: { productId: string }) {
   return (
     <div className="flex h-full min-h-0 flex-col md:grid md:grid-cols-2">
       <div
-        className="hidden touch-pan-y bg-canvas md:flex md:h-full md:min-h-0 md:items-center md:justify-center md:overflow-hidden md:p-10"
+        className="relative hidden touch-pan-y bg-canvas md:flex md:h-full md:min-h-0 md:items-center md:justify-center md:overflow-hidden md:p-10"
         onPointerDown={(event) => {
           swipeStart.current = event.clientX;
         }}
@@ -354,6 +475,7 @@ function ProductSheet({ productId }: { productId: string }) {
         {activeImage ? (
           <MediaImage src={activeImage.image} alt={activeImage.alt || product.name} className="max-h-[72vh] w-auto max-w-full object-contain" />
         ) : null}
+        <ShareProduct slug={store.data.settings.slug} productId={product.id} name={product.name} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto md:h-full">
       <div className="px-5 pt-5">
@@ -366,13 +488,14 @@ function ProductSheet({ productId }: { productId: string }) {
         ) : null}
       </div>
       <div
-        className="mt-4 touch-pan-y bg-canvas md:hidden"
+        className="relative mt-4 touch-pan-y bg-canvas md:hidden"
         onPointerDown={(event) => {
           swipeStart.current = event.clientX;
         }}
         onPointerUp={swipeTo}
       >
         {activeImage ? <MediaImage src={activeImage.image} alt={activeImage.alt || product.name} className="aspect-square w-full object-contain" /> : null}
+        <ShareProduct slug={store.data.settings.slug} productId={product.id} name={product.name} />
       </div>
       {gallery.length > 1 ? (
         <div className="scrollbar-none-sm flex gap-2 overflow-x-auto px-5 py-3">
@@ -448,20 +571,29 @@ function ProductSheet({ productId }: { productId: string }) {
         </div>
       ) : null}
       </div>
+      {product.listingKind === "service" ? (
+        <>
+          <ProductDescription product={product} />
+          <LocationAccordion product={product} />
+        </>
+      ) : null}
       <div className="px-5 pt-4">
+        {product.listingKind === "service" ? <ServiceEnquiry product={product} /> : (
         <button type="button" onClick={add} className="w-full rounded-full bg-ink py-3.5 text-canvas">
           Add to Bag
         </button>
+        )}
         <button type="button" onClick={() => store.toggleFavourite(product.id)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-line py-3 text-sm">
           <IconHeart filled={saved} />
           {saved ? "Saved to Favourites" : "Favourite"}
         </button>
       </div>
-      <div className="px-5 pt-6 text-sm leading-6">
-        <h3 className="text-base font-medium">Description</h3>
-        <p className="mt-2 whitespace-pre-line">{product.description}</p>
-      </div>
-      <LocationAccordion product={product} />
+      {product.listingKind === "service" ? null : (
+        <>
+          <ProductDescription product={product} />
+          <LocationAccordion product={product} />
+        </>
+      )}
       {/* <details className="group mx-5 mt-4 border-t border-line">
         <summary className="flex cursor-pointer list-none items-center justify-between py-4 font-medium">
           Delivery and returns
@@ -499,13 +631,14 @@ function BagSheet({ review = false }: { review?: boolean }) {
     return sum + (product ? unitPriceCents(product, signedIn) * line.quantity : 0);
   }, 0);
   const delivery = deliveryFeeFor(subtotal, "delivery", store.data.settings);
+  const currency = store.data.settings.currency === "GBP" ? "GBP" : "KES";
   return (
     <div className="flex min-h-full flex-col">
       <div className="px-5 pt-5 text-center">
         <div className="text-left"><BackLink onClick={store.back} /></div>
         <h2 className="mt-4 text-3xl font-medium">Bag</h2>
         <p className="mt-1 text-sm text-muted">
-          {store.bagCount} {store.bagCount === 1 ? "item" : "items"} | {formatKes(subtotal)}
+          {store.bagCount} {store.bagCount === 1 ? "item" : "items"} | {formatMoney(subtotal, currency)}
         </p>
       </div>
       {store.bag.length === 0 ? (
@@ -517,8 +650,8 @@ function BagSheet({ review = false }: { review?: boolean }) {
         <>
           <div className="mx-5 mt-4 rounded-md border border-line p-4 text-sm leading-6">
             {bagDeliveryNote({
-              feeLabel: formatKes(delivery),
-              thresholdLabel: formatKes(store.data.settings.freeDeliveryThresholdCents),
+              feeLabel: formatMoney(delivery, currency),
+              thresholdLabel: formatMoney(store.data.settings.freeDeliveryThresholdCents, currency),
               free: delivery === 0,
             })}
           </div>
@@ -568,7 +701,8 @@ function BagSheet({ review = false }: { review?: boolean }) {
 }
 
 function SuccessSheet({ receipt }: { receipt: OrderReceipt }) {
-  const { back } = useStore();
+  const { back, data } = useStore();
+  const currency = data.settings.currency === "GBP" ? "GBP" : "KES";
   return (
     <div>
       <div className="px-5 pt-5">
@@ -586,13 +720,13 @@ function SuccessSheet({ receipt }: { receipt: OrderReceipt }) {
         {receipt.items.map((item, index) => (
           <li key={`${item.name}-${index}`} className="flex justify-between gap-3">
             <span>{item.name} × {item.quantity}</span>
-            <span>{formatKes(item.unitPriceCents * item.quantity)}</span>
+            <span>{formatMoney(item.unitPriceCents * item.quantity, currency)}</span>
           </li>
         ))}
       </ul>
       <p className="mt-4 flex justify-between px-5 text-base font-medium">
         <span>Total</span>
-        <span>{formatKes(receipt.totalCents)}</span>
+        <span>{formatMoney(receipt.totalCents, currency)}</span>
       </p>
       <InstallPrompt receipt={receipt} />
     </div>
@@ -769,6 +903,8 @@ function OrdersSheet() {
 }
 
 function ReceiptSummary({ receipt }: { receipt: OrderReceipt }) {
+  const { data } = useStore();
+  const currency = data.settings.currency === "GBP" ? "GBP" : "KES";
   const key = `nn-order-seen:${receipt.orderId}`;
   const [unseen, setUnseen] = useState(false);
   useEffect(() => {
@@ -794,7 +930,7 @@ function ReceiptSummary({ receipt }: { receipt: OrderReceipt }) {
         {unseen ? <span className="h-2 w-2 rounded-full bg-sale" aria-label="Status changed" /> : null}
       </button>
       <p className="text-muted">{orderStatusLabel(receipt.status)}</p>
-      <p className="mt-2">{formatKes(receipt.totalCents)}</p>
+      <p className="mt-2">{formatMoney(receipt.totalCents, currency)}</p>
       <ul className="mt-2 space-y-1 text-muted">
         {receipt.items.map((item, index) => (
           <li key={`${item.name}-${index}`}>{item.name} × {item.quantity}</li>
@@ -912,14 +1048,14 @@ function FilterGroups({
   }
   return (
     <div className="mt-2">
-      {show("gender") ? (
+      {show("gender") && store.data.settings.industry === "apparel" ? (
         <FilterSection label="Gender" expanded={open === "gender"} onToggle={only ? undefined : () => toggle("gender")}>
           {options.genders.map((gender) => (
             <Check key={gender} checked={store.filters.genders.includes(gender)} label={gender[0].toUpperCase() + gender.slice(1)} onChange={() => store.toggleGender(gender)} />
           ))}
         </FilterSection>
       ) : null}
-      {show("kids") ? (
+      {show("kids") && store.data.settings.industry === "apparel" ? (
         <FilterSection label="Kids" expanded={open === "kids"} onToggle={only ? undefined : () => toggle("kids")}>
           {options.kids ? <Check checked={store.filters.kids.includes("kids")} label="Kids" onChange={() => store.toggleKids("kids")} /> : null}
           {options.adults ? <Check checked={store.filters.kids.includes("adult")} label="Adult" onChange={() => store.toggleKids("adult")} /> : null}

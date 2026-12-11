@@ -4,7 +4,12 @@ export const ADMIN_COOKIE = "nn_admin";
 export const STORE_ADMIN_COOKIE = "nn_store_admin";
 export const MEMBER_COOKIE = "nn_member";
 const SESSION_MS = 12 * 60 * 60 * 1000;
+const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000;
 const MEMBER_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function sessionLifetime(remember: boolean) {
+  return remember ? REMEMBER_MS : SESSION_MS;
+}
 
 export function safeEqual(a: string, b: string) {
   const left = encoder.encode(a);
@@ -47,9 +52,9 @@ export async function signSession(secret: string) {
   return signPlatformSession(secret);
 }
 
-export async function signPlatformSession(secret: string) {
+export async function signPlatformSession(secret: string, remember = false) {
   const payload = base64url(
-    encoder.encode(JSON.stringify({ role: "platform", exp: Date.now() + SESSION_MS })),
+    encoder.encode(JSON.stringify({ role: "platform", exp: Date.now() + sessionLifetime(remember) })),
   );
   const signature = await hmac(secret, payload);
   return `${payload}.${signature}`;
@@ -65,9 +70,9 @@ export async function verifyPlatformSession(token: string | undefined | null) {
   return (json.role === "platform" || json.role === "admin") && typeof json.exp === "number" && json.exp > Date.now();
 }
 
-export async function signStoreSession(secret: string, storeId: string, slug: string) {
+export async function signStoreSession(secret: string, storeId: string, slug: string, remember = false) {
   const payload = base64url(
-    encoder.encode(JSON.stringify({ role: "store", storeId, slug, exp: Date.now() + SESSION_MS })),
+    encoder.encode(JSON.stringify({ role: "store", storeId, slug, exp: Date.now() + sessionLifetime(remember) })),
   );
   const signature = await hmac(secret, payload);
   return `${payload}.${signature}`;

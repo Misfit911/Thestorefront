@@ -52,6 +52,7 @@ export async function sendOrderStatusEmail(input: {
   status: string;
   fulfillment?: string;
   totalCents?: number;
+  currency?: string;
 }) {
   const message = orderStatusEmail(input);
   await sendMail({ to: input.to, ...message });

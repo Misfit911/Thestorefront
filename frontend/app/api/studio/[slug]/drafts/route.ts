@@ -1,6 +1,7 @@
 import { requireCommerce } from "@/lib/commerce/access";
 import { removeBatchItem } from "@/lib/commerce/batches";
-import { approveDraftField, editDraft, publishDraft, regenerateDraft, retryFailedDraft } from "@/lib/commerce/publish";
+import { approveDraftField, editDraft, publishDraft, readCommerceDraft, regenerateDraft, retryFailedDraft } from "@/lib/commerce/publish";
+import { saveUnfinishedSession } from "@/lib/ai-studio/save-generation";
 import type { CommerceDraft } from "@/lib/commerce/draft";
 import { GenerationActionError } from "@/lib/ai-studio/run-generation";
 
@@ -45,6 +46,13 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     }
     if (body?.action === "discard" && body.batchId && body.sessionId) {
       return Response.json({ batch: await removeBatchItem(access.gate, body.batchId, body.sessionId) });
+    }
+    if (body?.action === "keep" && body.sessionId) {
+      if (body.jobId) {
+        const current = await readCommerceDraft(body.jobId);
+        if (current?.draft) return Response.json(await publishDraft(access.gate, body.jobId, "draft"));
+      }
+      return Response.json(await saveUnfinishedSession(access.gate, body.sessionId));
     }
     if (body?.action === "save" && body.jobId) {
       const channel = body.channel ?? (body.publish ? (body.instagram === false ? "website" : "all") : "draft");

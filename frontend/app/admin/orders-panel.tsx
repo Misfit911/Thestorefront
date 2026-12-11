@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { listOrdersAction, reconcilePaymentsAction, updateOrderStatusAction } from "@/app/admin/actions";
 import type { AdminOrder } from "@/lib/admin-orders";
-import { formatKes } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { isOpenFulfilment, nextStatuses, orderStatusLabel } from "@/lib/order-status";
 import type { PaymentReadiness, ReconcileAction } from "@/lib/reconcile";
 
@@ -206,13 +206,13 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
                     {item.name} × {item.quantity}
                     {[item.color, item.size].filter(Boolean).length > 0 ? ` · ${[item.color, item.size].filter(Boolean).join(" / ")}` : ""}
                     {" · "}
-                    {formatKes(item.unitPriceCents * item.quantity)}
+                    {formatMoney(item.unitPriceCents * item.quantity, order.currency)}
                   </li>
                 ))}
               </ul>
               <p className="mt-2 font-medium">
-                {formatKes(order.totalCents)} · {order.paymentMethod === "mpesa" ? "M-Pesa" : order.paymentMethod === "card" ? "Card" : "Unpaid"}
-                {order.deliveryFeeCents > 0 ? ` · delivery ${formatKes(order.deliveryFeeCents)}` : ""}
+                {formatMoney(order.totalCents, order.currency)} · {order.paymentMethod === "mpesa" ? "M-Pesa" : order.paymentMethod === "card" ? "Card" : "Unpaid"}
+                {order.deliveryFeeCents > 0 ? ` · delivery ${formatMoney(order.deliveryFeeCents, order.currency)}` : ""}
               </p>
               {order.mpesaReceipt ? <p>M-Pesa receipt {order.mpesaReceipt}</p> : null}
               {order.stripePaymentIntentId ? <p className="break-all text-muted">Card reference {order.stripePaymentIntentId}</p> : null}

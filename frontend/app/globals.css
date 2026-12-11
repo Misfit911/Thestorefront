@@ -1,5 +1,14 @@
 
 @import "tailwindcss";
+@plugin "daisyui";
+@import "daisyui/utilities/glass.css";
+@import "daisyui/components/aura.css";
+
+@property --aura-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
 
 @theme {
   --font-sans: var(--font-arimo), "Helvetica Neue", Helvetica, sans-serif;

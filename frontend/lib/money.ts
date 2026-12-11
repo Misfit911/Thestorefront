@@ -3,13 +3,28 @@ export function kesToCents(kes: number) {
 }
 
 export function formatKes(cents: number) {
+  return formatMoney(cents, "KES");
+}
+
+export function formatMoney(cents: number, currency: string = "KES") {
   const negative = cents < 0;
   const absolute = Math.abs(Math.round(cents));
-  const shillings = Math.floor(absolute / 100);
+  const major = Math.floor(absolute / 100);
   const remainder = absolute % 100;
-  const grouped = shillings.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const grouped = major.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   const amount = remainder === 0 ? grouped : `${grouped}.${remainder.toString().padStart(2, "0")}`;
-  return `${negative ? "-" : ""}KES ${amount}`;
+  const prefix = currency === "GBP" ? "£" : "KES ";
+  return `${negative ? "-" : ""}${prefix}${amount}`;
+}
+
+export function formatShopTime(value: Date | string | number, timezone: string) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: timezone === "Europe/London" ? "Europe/London" : "Africa/Nairobi",
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
 }
 
 /** Daraja charges whole shillings. Stripe KES amounts stay in cents. */

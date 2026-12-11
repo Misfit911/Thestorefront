@@ -12,5 +12,13 @@ export default async function StudioLayout({ children, params }: { children: Rea
   const { slug } = await params;
   const access = await requireCommerce(slug);
   if (!access.ok) redirect("/studio");
-  return <CommerceShell slug={slug}>{children}</CommerceShell>;
+  return (
+    <CommerceShell
+      slug={slug}
+      industry={access.store.industry}
+      catalogueReady={access.store.catalogueReady}
+    >
+      {children}
+    </CommerceShell>
+  );
 }

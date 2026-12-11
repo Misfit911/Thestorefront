@@ -10,7 +10,7 @@ import { pickupLines, shopLocationText } from "@/lib/place";
 import { unitPriceCents } from "@/lib/pricing";
 import { mpesaOutcome, stkQuery } from "@/lib/mpesa";
 import { nextStatuses } from "@/lib/order-status";
-import { normalizeKePhone } from "@/lib/phone";
+import { normalizeShopPhone } from "@/lib/phone";
 import { decideMpesa, decideStripe, type StripeView } from "@/lib/reconcile";
 import { getStripe } from "@/lib/stripe";
 import { pickupChoices, readProviders } from "@/lib/commerce/fulfilment";
@@ -42,6 +42,8 @@ async function settingsRow(slug: string) {
 
 export async function priceCheckout(input: CheckoutInput, member = false) {
   const settings = await settingsRow(input.storeSlug);
+  const phone = normalizeShopPhone(input.phone, settings.country);
+  if (!phone) throw new OrderError(settings.country === "GB" ? "Enter a valid UK phone number" : "Enter a valid Kenyan phone number");
   if (input.fulfillment === "delivery") {
     const providers = readProviders(settings.deliveryProviders);
     if (providers.length > 0 && !providers.some((provider) => provider.id === input.deliveryProvider)) throw new OrderError("Choose a delivery provider");
@@ -104,7 +106,7 @@ export async function priceCheckout(input: CheckoutInput, member = false) {
     subtotalCents,
     deliveryFeeCents,
     totalCents: subtotalCents + deliveryFeeCents,
-    phone: normalizeKePhone(input.phone) ?? input.phone,
+    phone,
     pickupText: pickupLines(stops, aggregator).join("\n"),
     notifyEmails,
   };
@@ -294,6 +296,7 @@ export async function toReceipt(orderId: string): Promise<OrderReceipt | null> {
   const order = await getOrder(orderId);
   if (!order) return null;
   const items = await itemsFor(order.id);
+  const [shop] = await db.select({ currency: stores.currency }).from(stores).where(eq(stores.id, order.storeId)).limit(1);
   return {
     orderId: order.id,
     orderNumber: order.orderNumber,
@@ -312,6 +315,7 @@ export async function toReceipt(orderId: string): Promise<OrderReceipt | null> {
     totalCents: order.totalCents,
     paymentMethod: order.paymentMethod,
     mpesaReceipt: order.mpesaReceipt,
+    currency: shop?.currency === "GBP" ? "GBP" : "KES",
     createdAt: order.createdAt.toISOString(),
     items: items.map((item) => ({
       name: item.name,
@@ -560,7 +564,7 @@ export async function updateOrderStatus(orderId: string, next: string) {
   } catch (error) {
     console.error("Sold-out alert failed", error);
   }
-  const [shop] = await db.select({ plan: stores.plan, slug: stores.slug }).from(stores).where(eq(stores.id, notice.storeId)).limit(1);
+  const [shop] = await db.select({ plan: stores.plan, slug: stores.slug, currency: stores.currency }).from(stores).where(eq(stores.id, notice.storeId)).limit(1);
   if (shop?.plan === "link") return;
   await sendOrderStatusEmail({
     to: notice.email,
@@ -569,6 +573,7 @@ export async function updateOrderStatus(orderId: string, next: string) {
     status: next,
     fulfillment: notice.fulfillment,
     totalCents: notice.totalCents,
+    currency: shop?.currency === "GBP" ? "GBP" : "KES",
   });
   await sendOrderPush(orderId, {
     title: "Order update",

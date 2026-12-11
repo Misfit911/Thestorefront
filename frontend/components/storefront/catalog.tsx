@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type SyntheticEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from "react";
 import { applyFilters, categoriesForDepartment, filterOptions, filtersActive, shopDepartments } from "@/lib/catalog";
 import { departmentHeading, departmentLabel, type Product } from "@/lib/types";
 import { MediaImage } from "@/components/media-image";
@@ -91,14 +91,14 @@ export function Catalog() {
   }, [data, setNavDepartments]);
   const signedIn = Boolean(store.member);
   const products = applyFilters(data.products, department, filters, searchQuery, signedIn);
-  const options = filterOptions(data.products, department, filters.category, signedIn);
+  const options = filterOptions(data.products.filter((product) => product.active), department, filters.category, signedIn);
   const categories = categoriesForDepartment(data, department);
   const categoryHeroes = data.heroes
     .filter((item) => item.department === department)
     .sort((left, right) => left.sort - right.sort);
   const chips = [
-    options.genders.length > 0 ? { id: "gender" as const, label: "Gender", active: filters.genders.length > 0 } : null,
-    options.kids || options.adults ? { id: "kids" as const, label: "Kids", active: filters.kids.length > 0 } : null,
+    data.settings.industry === "apparel" && options.genders.length > 0 ? { id: "gender" as const, label: "Gender", active: filters.genders.length > 0 } : null,
+    data.settings.industry === "apparel" && (options.kids || options.adults) ? { id: "kids" as const, label: "Kids", active: filters.kids.length > 0 } : null,
     options.prices.length > 0 ? { id: "price" as const, label: "Shop By Price", active: filters.prices.length > 0 } : null,
     options.sale ? { id: "sale" as const, label: "Sale & Offers", active: filters.sale } : null,
     options.sizes.length > 0 ? { id: "size" as const, label: "Size", active: filters.sizes.length > 0 } : null,
@@ -185,27 +185,36 @@ export function Catalog() {
         <p className="py-16 text-center text-sm text-muted">No products match these filters.</p>
       ) : (
         <>
-          {categoryHeroes.map((hero) => (
-            <div key={hero.id} className="-mx-4 my-8 md:-mx-6 md:my-10">
-              <HeroPanel
-                image={hero.image}
-                eyebrow={hero.eyebrow}
-                headline={hero.headline}
-                buttonLabel={hero.buttonLabel}
-                onShop={store.scrollToCatalog}
-              />
-            </div>
-          ))}
           <div className="-mx-4 mt-4 grid grid-cols-2 gap-x-1 gap-y-8 md:mx-0 md:grid-cols-3 md:gap-x-3 md:gap-y-10 lg:grid-cols-4">
-            {products.map((product) => (
+            {products.slice(0, Math.min(4, products.length)).map((product) => (
               <ProductCard key={product.id} product={product} />
             ))}
           </div>
+          {categoryHeroes[0]?.image ? (
+            <div className="-mx-4 my-8 md:-mx-6 md:my-10">
+              <HeroPanel
+                zoom
+                image={categoryHeroes[0].image}
+                eyebrow={categoryHeroes[0].eyebrow}
+                headline={categoryHeroes[0].headline}
+                buttonLabel={categoryHeroes[0].buttonLabel}
+                onShop={store.scrollToCatalog}
+              />
+            </div>
+          ) : null}
+          {products.length > 4 ? (
+            <div className="-mx-4 mt-4 grid grid-cols-2 gap-x-1 gap-y-8 md:mx-0 md:grid-cols-3 md:gap-x-3 md:gap-y-10 lg:grid-cols-4">
+              {products.slice(4).map((product) => (
+                <ProductCard key={product.id} product={product} />
+              ))}
+            </div>
+          ) : null}
         </>
       )}
     </section>
   );
 }
+
 
 export function HeroPanel({
   image,
@@ -213,20 +222,68 @@ export function HeroPanel({
   headline,
   buttonLabel,
   onShop,
+  zoom = false,
 }: {
   image: string;
   eyebrow: string;
   headline: string;
   buttonLabel: string;
   onShop: () => void;
+  zoom?: boolean;
 }) {
+  const sectionRef = useRef<HTMLElement>(null);
+  const imageRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!zoom) return;
+    const section = sectionRef.current;
+    const photo = imageRef.current;
+    if (!section || !photo) return;
+    let frame = 0;
+    const apply = () => {
+      frame = 0;
+      const top = section.getBoundingClientRect().top;
+      const travel = Math.max(window.innerHeight * 0.85, 1);
+      const progress = Math.min(1, Math.max(0, -top / travel));
+      const isDesktop = window.matchMedia("(min-width: 768px)").matches;
+      const base = isDesktop
+        ? Math.min(window.innerHeight - 64, 720)
+        : window.innerHeight * 0.6;
+      const heightGrowth = isDesktop ? 0.12 : 0.22;
+      const baseScale = isDesktop ? 1.02 : 1.06;
+      const scaleGrowth = isDesktop ? 0.1 : 0.18;
+
+      section.style.height = `${base + progress * base * heightGrowth}px`;
+      photo.style.transform = `scale(${baseScale + progress * scaleGrowth})`;
+    };
+    const onScroll = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(apply);
+    };
+    apply();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [zoom]);
   return (
-    <section className="relative h-[60dvh] min-h-[320px] w-full overflow-hidden bg-neutral-950 md:h-[calc(100dvh-4rem)] md:min-h-[420px]">
-      <MediaImage
-        src={image}
-        alt=""
-        className="absolute inset-0 h-full w-full scale-110 object-cover object-center"
-      />
+    <section
+      ref={sectionRef}
+      className={`relative mx-auto w-full max-w-[1600px] overflow-hidden bg-neutral-950 ${
+        zoom
+          ? "min-h-[320px]"
+          : "h-[60dvh] min-h-[320px] md:h-[min(78dvh,720px)] md:min-h-[420px]"
+      }`}
+    >
+      <div ref={imageRef} className="absolute inset-0 origin-center will-change-transform">
+        <MediaImage
+          src={image}
+          alt=""
+          className="h-full w-full object-cover object-center"
+        />
+      </div>
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-black/15" />
       <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col items-center px-6 pb-8 text-center text-canvas md:pb-14">
         {eyebrow.trim() ? <p className="text-sm md:text-base">{eyebrow}</p> : null}

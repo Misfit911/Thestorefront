@@ -30,6 +30,9 @@ export async function GET(request: Request) {
     studio: signup ? "signup" : signin ? "signin" : studio?.kind ?? "platform",
     storeId: studio?.kind === "store" ? studio.storeId : null,
     shopName: signup ? shopName : "",
+    industry: signup ? url.searchParams.get("industry") ?? "" : "",
+    country: signup ? url.searchParams.get("country") ?? "" : "",
+    plan: signup ? url.searchParams.get("plan") ?? "" : "",
   }), {
     httpOnly: true,
     sameSite: "lax",

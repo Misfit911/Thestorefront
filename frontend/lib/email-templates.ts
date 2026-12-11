@@ -1,6 +1,10 @@
-import { formatKes } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { orderStatusLabel } from "@/lib/order-status";
 import type { OrderReceipt } from "@/lib/types";
+
+function money(cents: number, currency?: string) {
+  return money(cents, currency === "GBP" ? "GBP" : "KES");
+}
 
 function escapeHtml(value: string) {
   return value
@@ -109,7 +113,7 @@ function itemLines(receipt: OrderReceipt) {
   return receipt.items.map((item) => {
     const detail = [item.color, item.size].filter(Boolean).join(", ");
     const label = detail ? `${item.name} (${detail})` : item.name;
-    return `${label} × ${item.quantity} — ${formatKes(item.unitPriceCents * item.quantity)}`;
+    return `${label} × ${item.quantity} — ${money(item.unitPriceCents * item.quantity, receipt.currency)}`;
   });
 }
 
@@ -122,7 +126,7 @@ function itemRows(receipt: OrderReceipt) {
           ${escapeHtml(item.name)}${item.subtitle ? `<br /><span style="color:#707072;font-size:12px;">${escapeHtml(item.subtitle)}</span>` : ""}
           ${detail ? `<br /><span style="color:#707072;font-size:12px;">${escapeHtml(detail)} · Qty ${item.quantity}</span>` : `<br /><span style="color:#707072;font-size:12px;">Qty ${item.quantity}</span>`}
         </td>
-        <td style="padding:12px 0;border-bottom:1px solid #e5e5e5;font-size:14px;text-align:right;white-space:nowrap;vertical-align:top;">${escapeHtml(formatKes(item.unitPriceCents * item.quantity))}</td>
+        <td style="padding:12px 0;border-bottom:1px solid #e5e5e5;font-size:14px;text-align:right;white-space:nowrap;vertical-align:top;">${escapeHtml(money(item.unitPriceCents * item.quantity, receipt.currency))}</td>
       </tr>`;
     })
     .join("");
@@ -138,9 +142,9 @@ export function orderReceiptEmail(receipt: OrderReceipt) {
       paragraph(`Hi ${escapeHtml(first)},`),
       paragraph(`We've received payment for order <strong>${escapeHtml(receipt.orderNumber)}</strong>. Here's your receipt.`),
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${itemRows(receipt)}
-        <tr><td style="padding:12px 0 4px;font-size:14px;color:#707072;">Subtotal</td><td style="padding:12px 0 4px;font-size:14px;text-align:right;">${escapeHtml(formatKes(receipt.subtotalCents))}</td></tr>
-        <tr><td style="padding:4px 0;font-size:14px;color:#707072;">Delivery</td><td style="padding:4px 0;font-size:14px;text-align:right;">${receipt.deliveryFeeCents === 0 ? "Free" : escapeHtml(formatKes(receipt.deliveryFeeCents))}</td></tr>
-        <tr><td style="padding:12px 0 0;font-size:16px;font-weight:700;">Total</td><td style="padding:12px 0 0;font-size:16px;font-weight:700;text-align:right;">${escapeHtml(formatKes(receipt.totalCents))}</td></tr>
+        <tr><td style="padding:12px 0 4px;font-size:14px;color:#707072;">Subtotal</td><td style="padding:12px 0 4px;font-size:14px;text-align:right;">${escapeHtml(money(receipt.subtotalCents, receipt.currency))}</td></tr>
+        <tr><td style="padding:4px 0;font-size:14px;color:#707072;">Delivery</td><td style="padding:4px 0;font-size:14px;text-align:right;">${receipt.deliveryFeeCents === 0 ? "Free" : escapeHtml(money(receipt.deliveryFeeCents, receipt.currency))}</td></tr>
+        <tr><td style="padding:12px 0 0;font-size:16px;font-weight:700;">Total</td><td style="padding:12px 0 0;font-size:16px;font-weight:700;text-align:right;">${escapeHtml(money(receipt.totalCents, receipt.currency))}</td></tr>
       </table>`,
       paragraph(escapeHtml(fulfillmentLine(receipt))),
       paragraph(`Payment: ${escapeHtml(paymentLine(receipt))}`),
@@ -154,9 +158,9 @@ export function orderReceiptEmail(receipt: OrderReceipt) {
     "",
     ...itemLines(receipt),
     "",
-    `Subtotal: ${formatKes(receipt.subtotalCents)}`,
-    `Delivery: ${receipt.deliveryFeeCents === 0 ? "Free" : formatKes(receipt.deliveryFeeCents)}`,
-    `Total: ${formatKes(receipt.totalCents)}`,
+    `Subtotal: ${money(receipt.subtotalCents, receipt.currency)}`,
+    `Delivery: ${receipt.deliveryFeeCents === 0 ? "Free" : money(receipt.deliveryFeeCents, receipt.currency)}`,
+    `Total: ${money(receipt.totalCents, receipt.currency)}`,
     "",
     fulfillmentLine(receipt),
     `Payment: ${paymentLine(receipt)}`,
@@ -172,6 +176,7 @@ function statusCopy(input: {
   status: string;
   fulfillment?: string;
   totalCents?: number;
+  currency?: string;
 }) {
   const label = orderStatusLabel(input.status);
   if (input.status === "received") {
@@ -205,7 +210,7 @@ function statusCopy(input: {
     };
   }
   if (input.status === "cancelled") {
-    const amount = input.totalCents != null ? ` of ${formatKes(input.totalCents)}` : "";
+    const amount = input.totalCents != null ? ` of ${money(input.totalCents, input.currency)}` : "";
     return {
       title: "Order cancelled",
       body: `This order has been cancelled. A refund${amount} will be processed and should reach you within 5 business days.`,
@@ -223,6 +228,7 @@ export function orderStatusEmail(input: {
   status: string;
   fulfillment?: string;
   totalCents?: number;
+  currency?: string;
 }) {
   const label = orderStatusLabel(input.status);
   const copy = statusCopy(input);
@@ -288,7 +294,7 @@ export function placedOrderNotificationEmail(input: {
     "",
     ...items,
     "",
-    `Total: ${formatKes(receipt.totalCents)}`,
+    `Total: ${money(receipt.totalCents, receipt.currency)}`,
   ]
     .filter((line, index, lines) => line !== "" || lines[index - 1] !== "")
     .join("\n");
@@ -302,7 +308,7 @@ export function placedOrderNotificationEmail(input: {
       ),
       receipt.note ? paragraph(`Note: ${escapeHtml(receipt.note)}`) : "",
       `<ul style="margin:0 0 16px;padding-left:18px;font-size:14px;line-height:1.6;">${items.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,
-      paragraph(`<strong>Total ${formatKes(receipt.totalCents)}</strong>`),
+      paragraph(`<strong>Total ${money(receipt.totalCents, receipt.currency)}</strong>`),
     ].join(""),
     escapeHtml(input.storeName),
   );

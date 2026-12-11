@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createStoreFromApplicationAction, saveFooterAction, saveHelpAction } from "@/app/admin/actions";
 import type { FooterItem, HelpItem, StockAlert, StorefrontPayload } from "@/lib/types";
+import { SaveNote, useSaveNote } from "@/components/commerce/save-note";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { formatKes } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { planOffer } from "@/lib/plans";
 import { CUSTOMS_SLUG } from "@/lib/stores";
 import { IconDownload } from "@/components/storefront/icons";
@@ -118,7 +119,7 @@ export function DashboardPanel({
         <p className="text-sm text-muted">Welcome back</p>
         <h2 className="text-2xl font-medium">{data.settings.companyName}</h2>
         <p className="mt-1 text-sm text-muted">
-          {offer.name} · KES {offer.monthlyKes.toLocaleString("en-KE")} / month
+          {offer.name} · {formatMoney(offer.monthlyKes * 100, data.settings.currency)} / month
           {data.settings.subscriptionStatus === "trial" && data.settings.trialEndsAt
             ? ` · trial ends ${new Date(data.settings.trialEndsAt).toLocaleDateString("en-KE", { timeZone: "Africa/Nairobi" })}`
             : ` · ${data.settings.subscriptionStatus}`}
@@ -129,8 +130,8 @@ export function DashboardPanel({
         </div>
       </section>
       <section className="grid gap-3 sm:grid-cols-3">
-        <article className="rounded-2xl bg-white p-4"><p className="text-sm text-muted">Orders today</p><p className="text-2xl font-medium">{formatKes(orderStats.todayCents)}</p></article>
-        <article className="rounded-2xl bg-white p-4"><p className="text-sm text-muted">Unpaid placed orders</p><p className="text-2xl font-medium">{formatKes(orderStats.placedCents)}</p></article>
+        <article className="rounded-2xl bg-white p-4"><p className="text-sm text-muted">Orders today</p><p className="text-2xl font-medium">{formatMoney(orderStats.todayCents, data.settings.currency)}</p></article>
+        <article className="rounded-2xl bg-white p-4"><p className="text-sm text-muted">Unpaid placed orders</p><p className="text-2xl font-medium">{formatMoney(orderStats.placedCents, data.settings.currency)}</p></article>
         <article className="rounded-2xl bg-white p-4"><p className="text-sm text-muted">Sold-out variants</p><p className="text-2xl font-medium">{soldOut.length}</p></article>
       </section>
       <section className="rounded-2xl bg-white p-4">
@@ -201,6 +202,7 @@ export function DashboardPanel({
 
 export function ApplicationsPanel({
   applications,
+  instagramRequests = [],
 }: {
   applications: {
     id: string;
@@ -210,6 +212,7 @@ export function ApplicationsPanel({
     location: string;
     createdAt: Date | string;
   }[];
+  instagramRequests?: { id: string; title: string; body: string }[];
 }) {
   const router = useRouter();
   const [password, setPassword] = useState<Record<string, string>>({});
@@ -217,6 +220,17 @@ export function ApplicationsPanel({
   return (
     <div className="space-y-3">
       <h2 className="text-lg font-medium">Applications</h2>
+      {instagramRequests.length > 0 ? (
+        <div className="space-y-2">
+          <h3 className="text-sm font-medium">Notices</h3>
+          {instagramRequests.map((request) => (
+            <div key={request.id} className="rounded-2xl bg-white p-4">
+              <p className="font-medium">{request.title}</p>
+              <p className="text-sm text-muted">{request.body}</p>
+            </div>
+          ))}
+        </div>
+      ) : null}
       {applications.length === 0 ? <p className="text-sm text-muted">No new shops are waiting.</p> : null}
       {applications.map((application) => (
         <form
@@ -246,8 +260,9 @@ export function FooterEditor({ data, embedded = false }: { data: StorefrontPaylo
   const router = useRouter();
   const [items, setItems] = useState<FooterItem[]>(data.footer);
   const [help, setHelp] = useState<HelpItem[]>(data.help);
-  const [message, setMessage] = useState<string | null>(null);
-  const field = "w-full rounded-lg border border-line bg-white px-3 py-2 text-ink placeholder:text-muted";
+  const footerSave = useSaveNote();
+  const helpSave = useSaveNote();
+  const field = "w-full rounded-lg border bg-white px-3 py-2 text-ink placeholder:text-muted";
   return (
     <div className="space-y-4">
       <Accordion title="Footer" inset={embedded}>
@@ -255,17 +270,22 @@ export function FooterEditor({ data, embedded = false }: { data: StorefrontPaylo
         className="space-y-3"
         onSubmit={async (event) => {
           event.preventDefault();
+          const blank = items.findIndex((item) => item.body.trim() && !item.title.trim());
+          if (blank >= 0) {
+            footerSave.fail(`title-${blank}`, "Footer title: enter a title");
+            return;
+          }
           const result = await saveFooterAction(data.storeId, items.map(({ kind, title, body }) => ({ kind, title, body })));
-          setMessage("ok" in result ? "Footer saved" : "Could not save");
-          router.refresh();
+          footerSave.report("ok" in result ? { ok: true } : result);
+          if ("ok" in result) router.refresh();
         }}
       >
         <h2 className="sr-only">Footer</h2>
         {items.map((item, index) => (
           <div key={item.id} className="grid gap-2 rounded-xl border border-line p-3">
-            <input className={field} value={item.title} onChange={(event) => setItems(items.map((row, itemIndex) => itemIndex === index ? { ...row, title: event.target.value } : row))} />
+            <input className={`${field} ${footerSave.invalid(`title-${index}`) ? "border-sale" : "border-line"}`} value={item.title} onChange={(event) => { setItems(items.map((row, itemIndex) => itemIndex === index ? { ...row, title: event.target.value } : row)); footerSave.edit(`title-${index}`); }} />
             {item.kind === "contact" ? <p className="text-xs text-muted">Opens the shop phone and email.</p> : (
-              <textarea className={field} rows={3} value={item.body} onChange={(event) => setItems(items.map((row, itemIndex) => itemIndex === index ? { ...row, body: event.target.value } : row))} />
+              <textarea className={`${field} border-line`} rows={3} value={item.body} onChange={(event) => setItems(items.map((row, itemIndex) => itemIndex === index ? { ...row, body: event.target.value } : row))} />
             )}
             <button type="button" className="text-left text-sm underline" onClick={() => setItems(items.filter((_, itemIndex) => itemIndex !== index))}>Remove</button>
           </div>
@@ -275,6 +295,7 @@ export function FooterEditor({ data, embedded = false }: { data: StorefrontPaylo
           <button type="button" className="text-sm underline" onClick={() => setItems([...items, { id: crypto.randomUUID(), kind: "contact", title: "Contact", body: "", sort: items.length }])}>Add contact</button>
         </div>
         <button className="rounded-full bg-ink px-4 py-2 text-sm text-canvas" type="submit">Save footer</button>
+        <SaveNote note={footerSave.note} />
       </form>
       </Accordion>
       <Accordion title="Help questions" inset={embedded}>
@@ -282,24 +303,30 @@ export function FooterEditor({ data, embedded = false }: { data: StorefrontPaylo
         className="space-y-3"
         onSubmit={async (event) => {
           event.preventDefault();
+          const blank = help.findIndex((item) => (item.question.trim() && !item.answer.trim()) || (!item.question.trim() && item.answer.trim()));
+          if (blank >= 0) {
+            const missing = help[blank]?.question.trim() ? "answer" : "question";
+            helpSave.fail(`${missing}-${blank}`, missing === "question" ? "Help question: enter a question" : "Help answer: enter an answer");
+            return;
+          }
           const result = await saveHelpAction(data.storeId, help.map(({ question, answer }) => ({ question, answer })));
-          setMessage("ok" in result ? "Help saved" : "Could not save");
-          router.refresh();
+          helpSave.report("ok" in result ? { ok: true } : result);
+          if ("ok" in result) router.refresh();
         }}
       >
         <h2 className="sr-only">Help questions</h2>
         {help.map((item, index) => (
           <div key={item.id} className="grid gap-2 rounded-xl border border-line p-3">
-            <input className={field} value={item.question} onChange={(event) => setHelp(help.map((row, itemIndex) => itemIndex === index ? { ...row, question: event.target.value } : row))} />
-            <textarea className={field} rows={3} value={item.answer} onChange={(event) => setHelp(help.map((row, itemIndex) => itemIndex === index ? { ...row, answer: event.target.value } : row))} />
+            <input className={`${field} ${helpSave.invalid(`question-${index}`) ? "border-sale" : "border-line"}`} value={item.question} onChange={(event) => { setHelp(help.map((row, itemIndex) => itemIndex === index ? { ...row, question: event.target.value } : row)); helpSave.edit(`question-${index}`); }} />
+            <textarea className={`${field} ${helpSave.invalid(`answer-${index}`) ? "border-sale" : "border-line"}`} rows={3} value={item.answer} onChange={(event) => { setHelp(help.map((row, itemIndex) => itemIndex === index ? { ...row, answer: event.target.value } : row)); helpSave.edit(`answer-${index}`); }} />
             <button type="button" className="text-left text-sm underline" onClick={() => setHelp(help.filter((_, itemIndex) => itemIndex !== index))}>Remove</button>
           </div>
         ))}
         <button type="button" className="text-sm underline disabled:opacity-40" disabled={data.settings.slug === CUSTOMS_SLUG && help.length >= 6} onClick={() => setHelp([...help, { id: crypto.randomUUID(), question: "", answer: "", sort: help.length }])}>Add question</button>
         <button className="rounded-full bg-ink px-4 py-2 text-sm text-canvas" type="submit">Save help</button>
+        <SaveNote note={helpSave.note} />
       </form>
       </Accordion>
-      {message ? <p className="text-sm">{message}</p> : null}
     </div>
   );
 }

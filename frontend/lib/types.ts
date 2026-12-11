@@ -26,6 +26,11 @@ export type StoreSettings = {
   hoursOpen: string;
   hoursClose: string;
   plan: string;
+  industry: string;
+  country: string;
+  currency: string;
+  timezone: string;
+  storePrompt: string;
   trialEndsAt: string | null;
   setupPaid: boolean;
   pickupEnabled: boolean;
@@ -49,6 +54,8 @@ export type MainCategory = {
   name: string;
   sort: number;
   shared?: boolean;
+  sourceId?: string;
+  sourceKind?: string;
 };
 
 export type SourceShop = {
@@ -71,7 +78,7 @@ export type Hero = {
   buttonLabel: string;
 };
 
-export type Highlight = { id: string; image: string; sort: number; productId: string | null; productName: string | null };
+export type Highlight = { id: string; image: string; sort: number; productId: string | null; productName: string | null; categoryName: string };
 export type Category = { id: string; name: string; department: Department; sort: number };
 export type ProductColor = { id: string; name: string; hex: string; sort: number };
 export type ProductSize = { id: string; label: string; sort: number; inStock: boolean };
@@ -99,6 +106,8 @@ export type Product = {
   images: ProductImage[];
   tags: string[];
   sourceShop: SourceShop;
+  details?: Record<string, string>;
+  listingKind?: "product" | "service";
 };
 
 export type StorefrontPayload = {
@@ -180,6 +189,7 @@ export type OrderReceipt = {
   totalCents: number;
   paymentMethod: string;
   mpesaReceipt: string | null;
+  currency: "KES" | "GBP";
   createdAt: string;
   items: OrderReceiptItem[];
 };

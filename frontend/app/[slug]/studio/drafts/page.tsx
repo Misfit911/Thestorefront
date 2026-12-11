@@ -12,5 +12,5 @@ export default async function DraftsPage({ params }: { params: Promise<{ slug: s
     listStudioProducts(access.store.id, { status: "draft", page: 1, pageSize: 48 }),
     storeCatalogue(access.store.id),
   ]);
-  return <DraftsView slug={slug} products={list.products} catalogue={catalogue} />;
+  return <DraftsView slug={slug} products={list.products} catalogue={catalogue} memberPrices={access.store.plan !== "link"} currency={access.store.currency} industry={access.store.industry} />;
 }

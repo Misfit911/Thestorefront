@@ -31,6 +31,7 @@ import {
 } from "@/lib/db/ai-generations";
 import { applyColourHex, readUploadSession } from "@/lib/db/ai-uploads";
 import { readSellerInput, type CommerceDraft } from "@/lib/commerce/draft";
+import { getStoreById } from "@/lib/db/queries";
 import { getObject } from "@/lib/storage";
 import sharp from "sharp";
 
@@ -118,7 +119,7 @@ export async function startGeneration(gate: Gate, sessionId: string, idempotency
   }
   const primary = providers.find((provider) => provider.enabled && provider.isDefault && providerReady(provider));
   if (!primary) throw new GenerationActionError("Add a default provider before generating.", 400);
-  const limits = await studioLimits();
+  const limits = await studioLimits(session.storeId);
   const quota = await generationQuota(session.storeId, session.id);
   const generationLimit = limits?.maxGenerationsPerHour ?? 20;
   const regenerationLimit = limits?.maxRegenerationsPerHour ?? 3;
@@ -163,7 +164,7 @@ export async function startCommerceGeneration(gate: Gate, sessionId: string, ide
   }
   const primary = providers.find((provider) => provider.enabled && provider.isDefault && providerReady(provider));
   if (!primary) throw new GenerationActionError("Add a default provider before generating.", 400);
-  const limits = await studioLimits();
+  const limits = await studioLimits(session.storeId);
   const quota = await generationQuota(session.storeId, session.id);
   const generationLimit = limits?.maxGenerationsPerHour ?? 20;
   if (quota.generations >= generationLimit && !quota.regeneration) {
@@ -213,8 +214,11 @@ export async function processGeneration(jobId: string, mode: "catalogue" | "comm
       return;
     }
     const prompt = await activePrompt(session.storeId);
+    const shop = await getStoreById(session.storeId);
     const catalogue = await storeCatalogue(session.storeId);
-    const knownDepartments = catalogue.map((department) => department.name);
+    const checkoutCatalogue = catalogue.filter((department) => department.sourceKind !== "service" && department.sourceKind !== "service-category");
+    const knownDepartments = checkoutCatalogue.map((department) => department.name);
+    const serviceDepartments = catalogue.filter((department) => department.sourceKind === "service" || department.sourceKind === "service-category").map((department) => department.name);
     let usedFallback = false;
     const sequence = [primary, fallback].filter((provider): provider is ListedProvider => Boolean(provider));
     for (const [index, provider] of sequence.entries()) {
@@ -222,12 +226,14 @@ export async function processGeneration(jobId: string, mode: "catalogue" | "comm
         const seller = readSellerInput(session.sellerInput);
         const generated = await generateWith(provider, {
           image,
-          systemPrompt: prompt?.body || DEFAULT_SYSTEM_PROMPT,
+          industry: shop?.industry,
+          systemPrompt: mode === "commerce" ? shop?.storePrompt || "" : prompt?.body || DEFAULT_SYSTEM_PROMPT,
           additionalPrompt: seller.notes || session.additionalPrompt,
           sizes: mode === "commerce" && seller.sizes.length > 0 ? seller.sizes : session.sizes.map((size) => size.label),
           colours: mode === "commerce" && seller.colours.length > 0 ? seller.colours : session.colours.map((colour) => colour.name),
           departments: knownDepartments,
-          categories: catalogue.map((department) => ({ department: department.name, names: department.categories })),
+          serviceDepartments,
+          categories: checkoutCatalogue.map((department) => ({ department: department.name, names: department.categories })),
           mode,
           priceKes: seller.priceKes,
           stockQuantity: seller.stockQuantity,
@@ -327,10 +333,12 @@ async function generateWith(
   input: {
     image: Buffer;
     systemPrompt: string;
+    industry?: string;
     additionalPrompt: string;
     sizes: string[];
     colours: string[];
     departments: string[];
+    serviceDepartments?: string[];
     categories: { department: string; names: string[] }[];
     mode?: "catalogue" | "commerce";
     priceKes?: number | null;
@@ -351,10 +359,12 @@ async function generateWith(
     image: input.image,
     mimeType: "image/webp",
     systemPrompt: input.systemPrompt,
+    industry: input.industry,
     additionalPrompt: input.additionalPrompt,
     sizes: input.sizes,
     colours: input.colours,
     departments: input.departments,
+    serviceDepartments: input.serviceDepartments,
     categories: input.categories,
     mode: input.mode,
     priceKes: input.priceKes,

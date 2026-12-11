@@ -1,12 +1,12 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { deliveryFeeFor, formatKes } from "@/lib/money";
+import { deliveryFeeFor, formatMoney } from "@/lib/money";
 import { placeOf } from "@/lib/place";
 import { CUSTOMS_SLUG } from "@/lib/stores";
 import { unitPriceCents } from "@/lib/pricing";
 import { variantQuantity } from "@/lib/stock";
-import { normalizeKePhone } from "@/lib/phone";
+import { normalizeShopPhone } from "@/lib/phone";
 import type { OrderReceipt } from "@/lib/types";
 import { MediaImage } from "@/components/media-image";
 import { Footer } from "@/components/storefront/footer";
@@ -69,7 +69,7 @@ export function CheckoutSheet() {
   const contactReady =
     form.fullName.trim().length >= 2 &&
     /^\S+@\S+\.\S+$/.test(form.email.trim()) &&
-    Boolean(normalizeKePhone(form.phone)) &&
+    Boolean(normalizeShopPhone(form.phone, data.settings.country)) &&
     providerReady &&
     locationReady &&
     (fulfillment === "pickup" || (form.area.trim().length > 0 && form.street.trim().length > 0));
@@ -191,7 +191,7 @@ export function CheckoutSheet() {
         <BackLink onClick={back} />
         <h2 className="mt-4 text-3xl font-medium">Checkout</h2>
         <p className="mt-1 text-sm text-muted">
-          {lines.reduce((sum, entry) => sum + entry.line.quantity, 0)} items | {formatKes(total)}
+          {lines.reduce((sum, entry) => sum + entry.line.quantity, 0)} items | {formatMoney(total, data.settings.currency === "GBP" ? "GBP" : "KES")}
         </p>
       </div>
       <div className="border-t border-line px-5">
@@ -425,6 +425,8 @@ function Review({
 }) {
   const { bag, data, member } = useStore();
   const signedIn = Boolean(member);
+  const currency = data.settings.currency === "GBP" ? "GBP" : "KES";
+  const membersPrompt = !signedIn && bag.some((line) => data.products.find((product) => product.id === line.productId)?.membersOnly);
   return (
     <div className="mt-6 border-t border-line pt-5">
       <h3 className="text-2xl font-medium">Order Review</h3>
@@ -443,14 +445,15 @@ function Review({
         })}
       </ul>
       <div className="mt-4 space-y-1 text-sm">
-        <p className="flex justify-between"><span>Subtotal</span><span>{formatKes(subtotal)}</span></p>
-        <p className="flex justify-between"><span>Delivery</span><span>{delivery === 0 ? "Free" : formatKes(delivery)}</span></p>
-        <p className="flex justify-between text-base font-medium"><span>Total</span><span>{formatKes(total)}</span></p>
+        <p className="flex justify-between"><span>Subtotal</span><span>{formatMoney(subtotal, currency)}</span></p>
+        <p className="flex justify-between"><span>Delivery</span><span>{delivery === 0 ? "Free" : formatMoney(delivery, currency)}</span></p>
+        <p className="flex justify-between text-base font-medium"><span>Total</span><span>{formatMoney(total, currency)}</span></p>
       </div>
       <button type="button" disabled={busy} onClick={onBuy} className="mt-5 w-full rounded-full bg-ink py-3.5 text-canvas disabled:opacity-50">
         {busy ? "Placing order…" : "Place order"}
       </button>
-      {onMpesa ? (
+      {membersPrompt ? <p className="mt-2 text-xs text-muted">claim members' only price discount by signing in</p> : null}
+      {onMpesa && currency !== "GBP" ? (
         <button type="button" disabled={busy} onClick={onMpesa} className="mt-3 w-full rounded-full border border-ink py-3.5 disabled:opacity-50">
           Pay with M-Pesa
         </button>

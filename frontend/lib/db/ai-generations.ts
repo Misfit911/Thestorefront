@@ -14,6 +14,7 @@ export async function storeCatalogue(storeId: string) {
   return departmentRows.map((department) => ({
     slug: department.slug,
     name: department.name,
+    sourceKind: department.sourceKind,
     categories: categoryRows.filter((category) => category.department === department.slug).map((category) => category.name),
   }));
 }

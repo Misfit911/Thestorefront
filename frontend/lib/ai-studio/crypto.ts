@@ -3,6 +3,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEq
 const encoder = new TextEncoder();
 
 export const STAFF_COOKIE = "nn_staff";
+export const COMMERCE_COOKIE = "nn_commerce";
 export const GOOGLE_STATE_COOKIE = "nn_staff_google";
 
 export function sha256Hex(value: string) {
@@ -73,7 +74,7 @@ async function hmac(secret: string, value: string) {
 
 export async function signStaffState(
   secret: string,
-  payload: { state: string; nonce: string; returnTo: string; studio: "platform" | "store" | "signup" | "signin"; storeId: string | null; shopName?: string },
+  payload: { state: string; nonce: string; returnTo: string; studio: "platform" | "store" | "signup" | "signin"; storeId: string | null; shopName?: string; industry?: string; country?: string; plan?: string },
 ) {
   const body = base64url(
     encoder.encode(JSON.stringify({ ...payload, exp: Date.now() + 10 * 60 * 1000 })),
@@ -95,6 +96,9 @@ export async function readStaffState(secret: string, token: string | undefined |
       studio?: string;
       storeId?: string | null;
       shopName?: string;
+      industry?: string;
+      country?: string;
+      plan?: string;
       exp?: number;
     };
     if (!json.state || !json.nonce || !json.returnTo || typeof json.exp !== "number" || json.exp <= Date.now()) return null;
@@ -107,6 +111,9 @@ export async function readStaffState(secret: string, token: string | undefined |
       studio: json.studio,
       storeId: json.studio === "store" ? json.storeId ?? null : null,
       shopName: typeof json.shopName === "string" ? json.shopName : "",
+      industry: typeof json.industry === "string" ? json.industry : "",
+      country: typeof json.country === "string" ? json.country : "",
+      plan: typeof json.plan === "string" ? json.plan : "",
     };
   } catch {
     return null;

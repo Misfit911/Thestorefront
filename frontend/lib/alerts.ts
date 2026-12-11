@@ -1,5 +1,5 @@
 import { and, eq, isNull, or } from "drizzle-orm";
-import { isStoreOpen, nairobiDate } from "@/lib/hours";
+import { nairobiDate } from "@/lib/hours";
 import { nextSubscriptionStatus, planOffer } from "@/lib/plans";
 import { db } from "@/lib/db/index";
 import { orders, pushQueue, pushSubscriptions, stockAlerts, stores } from "@/lib/db/schema";
@@ -80,19 +80,9 @@ export async function sendOrderPush(orderId: string, message: PushMessage) {
   );
 }
 
-export async function notifyStore(storeId: string, message: PushMessage, respectHours: boolean) {
+export async function notifyStore(storeId: string, message: PushMessage, _respectHours = false) {
   const [store] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
   if (!store) return;
-  if (respectHours && !isStoreOpen(store)) {
-    await db.insert(pushQueue).values({
-      id: crypto.randomUUID(),
-      storeId,
-      title: message.title,
-      body: message.body,
-      url: message.url,
-    });
-    return;
-  }
   await sendPush(storeId, message);
 }
 
@@ -101,9 +91,7 @@ export async function recordNewOrder(storeId: string, orderId: string, orderNumb
   if (!store) return;
   const message = { title: "New order", body: orderNumber, url: `/${store.slug}/admin`, storeId };
   await notifyStore(storeId, message, false);
-  if (isStoreOpen(store)) {
-    await db.update(orders).set({ remindedOn: nairobiDate() }).where(eq(orders.id, orderId));
-  }
+  await db.update(orders).set({ remindedOn: nairobiDate() }).where(eq(orders.id, orderId));
 }
 
 export async function recordSoldOut(storeId: string, productId: string, colorName: string, sizeLabel: string, productName: string) {
@@ -146,7 +134,7 @@ export async function runDueAlerts() {
   const queued = await db.select().from(pushQueue).where(isNull(pushQueue.sentAt));
   for (const item of queued) {
     const store = shopRows.find((row) => row.id === item.storeId);
-    if (!store || !isStoreOpen(store)) continue;
+    if (!store) continue;
     await sendPush(item.storeId, { title: item.title, body: item.body, url: item.url });
     await db.update(pushQueue).set({ sentAt: new Date() }).where(eq(pushQueue.id, item.id));
   }
@@ -155,10 +143,8 @@ export async function runDueAlerts() {
   const placed = await db.select().from(orders).where(eq(orders.status, "placed"));
   for (const order of placed) {
     const store = shopRows.find((row) => row.id === order.storeId);
-    if (!store || !isStoreOpen(store)) continue;
+    if (!store) continue;
     if (order.remindedOn === today) continue;
-    const age = Date.now() - order.createdAt.getTime();
-    if (age < 2 * 60 * 60 * 1000) continue;
     await sendPush(store.id, {
       title: "Order still open",
       body: `${order.orderNumber} is not marked received`,
@@ -182,14 +168,14 @@ export async function runDueAlerts() {
     const offer = planOffer(store.plan);
     const body = `${store.companyName} · ${offer.name} · KES ${offer.monthlyKes.toLocaleString("en-KE")} / month`;
     const url = `/${store.slug}/admin`;
-    if (isStoreOpen(store)) await sendPush(store.id, { title, body, url });
+    await sendPush(store.id, { title, body, url });
     await db.insert(pushQueue).values({
       id: crypto.randomUUID(),
       storeId: store.id,
       title,
       body,
       url,
-      sentAt: isStoreOpen(store) ? new Date() : null,
+      sentAt: new Date(),
     });
   }
 }

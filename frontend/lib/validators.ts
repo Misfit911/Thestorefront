@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { GENDERS } from "@/lib/types";
-import { normalizeKePhone } from "@/lib/phone";
+import { normalizeGbPhone, normalizeKePhone } from "@/lib/phone";
+import { variantRules } from "@/lib/industries";
 import { isValidStoreSlug, MAX_PRODUCT_IMAGES } from "@/lib/stores";
 import { safeWebUrl } from "@/lib/web-url";
 
@@ -31,8 +32,8 @@ export const checkoutSchema = z
       if (!value.area) context.addIssue({ code: "custom", path: ["area"], message: "Area or estate is required" });
       if (!value.street) context.addIssue({ code: "custom", path: ["street"], message: "Street or building is required" });
     }
-    if (!normalizeKePhone(value.phone)) {
-      context.addIssue({ code: "custom", path: ["phone"], message: "Enter a valid Kenyan phone number" });
+    if (!normalizeKePhone(value.phone) && !normalizeGbPhone(value.phone)) {
+      context.addIssue({ code: "custom", path: ["phone"], message: "Enter a valid phone number" });
     }
   });
 
@@ -42,7 +43,7 @@ export const productInputSchema = z.object({
   subtitle: z.string().trim().min(1).max(160),
   description: z.string().trim().min(1).max(4000),
   deliveryReturns: z.string().trim().min(1).max(4000),
-  priceKes: z.number().positive().max(10_000_000),
+  priceKes: z.number().min(0).max(10_000_000),
   compareAtKes: z.number().positive().max(10_000_000).nullable(),
   membersOnly: z.boolean(),
   badge: z.string().trim().max(40).nullable(),
@@ -56,6 +57,9 @@ export const productInputSchema = z.object({
   seoTitle: z.string().trim().max(160).optional(),
   seoDescription: z.string().trim().max(320).optional(),
   marketing: z.string().trim().max(2000).optional(),
+  details: z.record(z.string().trim().max(2000)).optional(),
+  listingKind: z.enum(["product", "service"]).default("product"),
+  industry: z.string().trim().optional(),
   departments: z
     .array(
       z.object({
@@ -71,7 +75,7 @@ export const productInputSchema = z.object({
         hex: z.string().trim().regex(/^#([0-9a-fA-F]{6})$/, "Use a hex colour like #111111"),
       }),
     )
-    .min(1),
+    .min(0),
   sizes: z.array(
     z.object({
       label: z.string().trim().min(1).max(40),
@@ -95,9 +99,23 @@ export const productInputSchema = z.object({
         colorName: z.string().trim().max(40).nullable(),
       }),
     )
-    .min(1),
+    .min(0),
 })
   .superRefine((value, context) => {
+    if (value.listingKind === "service") return;
+    const rules = variantRules(value.industry || "apparel");
+    if (value.priceKes <= 0) {
+      context.addIssue({ code: "custom", path: ["priceKes"], message: "Enter a price" });
+    }
+    if (rules.colour && value.colors.length < 1) {
+      context.addIssue({ code: "custom", path: ["colors"], message: "Add a colour" });
+    }
+    if (rules.size && value.sizes.length < 1) {
+      context.addIssue({ code: "custom", path: ["sizes"], message: "Add a size" });
+    }
+    if (value.images.length < 1) {
+      context.addIssue({ code: "custom", path: ["images"], message: "Add a photo" });
+    }
     const photosByColor = new Map<string, number>();
     for (const image of value.images) {
       const colorName = (image.colorName ?? "").trim().toLowerCase();
@@ -169,45 +187,62 @@ export const memberLoginSchema = z.object({
   remember: z.boolean().optional().default(false),
 });
 
-export const settingsInputSchema = z.object({
+const profileFields = {
   storeId: z.string().min(1),
-  companyName: z.string().trim().min(1).max(80),
-  logo: z.string().trim().min(1).max(500),
-  description: z.string().trim().max(500),
+  companyName: z.string().trim().min(1, "Company name: enter a name").max(80, "Company name: use at most 80 characters"),
+  logo: z.string().trim().max(500).default(""),
+  description: z.string().trim().max(500, "Description: use at most 500 characters"),
   socialUrl: z.string().trim().max(500),
-  announcement: z.string().trim().min(1).max(400),
-  pickupAddress: z.string().trim().max(400).default(""),
-  deliveryFeeKes: z.number().min(0).max(100_000),
-  freeDeliveryThresholdKes: z.number().min(0).max(10_000_000),
-  password: z.string().min(8).max(200).optional().or(z.literal("")),
-  phone: z.string().trim().max(30).default(""),
+  pickupAddress: z.string().trim().max(400, "Pickup address: use at most 400 characters").default(""),
+  password: z.string().min(8, "Password: use at least 8 characters").max(200).optional().or(z.literal("")),
+  phone: z.string().trim().max(30, "Phone: use at most 30 characters").default(""),
   email: z.string().trim().max(200).default(""),
-  location: z.string().trim().max(200).default(""),
+  location: z.string().trim().max(200, "Location: use at most 200 characters").default(""),
   locationUrl: z.string().trim().max(500).default(""),
-  hoursDays: z.string().trim().max(80).default("mon,tue,wed,thu,fri,sat"),
-  hoursOpen: z.string().trim().regex(/^\d{2}:\d{2}$/).default("09:00"),
-  hoursClose: z.string().trim().regex(/^\d{2}:\d{2}$/).default("18:00"),
+  hoursDays: z.string().trim().max(80, "Working days: use at most 80 characters").default("mon,tue,wed,thu,fri,sat"),
+  hoursOpen: z.string().trim().regex(/^\d{2}:\d{2}$/, "Opens: use a time such as 09:00").default("09:00"),
+  hoursClose: z.string().trim().regex(/^\d{2}:\d{2}$/, "Closes: use a time such as 18:00").default("18:00"),
+};
+
+const paymentFields = {
+  storeId: z.string().min(1),
+  deliveryFeeKes: z.number().min(0, "Delivery fee: enter 0 or more").max(100_000, "Delivery fee: that amount is too high"),
+  freeDeliveryThresholdKes: z.number().min(0, "Free delivery from: enter 0 or more").max(10_000_000, "Free delivery from: that amount is too high"),
   pickupEnabled: z.boolean().default(false),
   deliveryEnabled: z.boolean().default(false),
   mtaaniAccount: z.string().trim().max(120).default(""),
-  mpesaShortcode: z.string().trim().max(20).default(""),
+  mpesaShortcode: z.string().trim().max(20, "Till or paybill number: use at most 20 characters").default(""),
   mpesaPasskey: z.string().trim().max(200).default(""),
   mpesaConsumerKey: z.string().trim().max(200).default(""),
   mpesaConsumerSecret: z.string().trim().max(200).default(""),
   stripePublishableKey: z.string().trim().max(200).default(""),
   stripeSecretKey: z.string().trim().max(200).default(""),
-}).superRefine((value, context) => {
+};
+
+function refineProfile(value: { socialUrl: string; locationUrl: string; email: string }, context: z.RefinementCtx) {
   if (value.socialUrl && !safeWebUrl(value.socialUrl)) {
-    context.addIssue({ code: "custom", path: ["socialUrl"], message: "Enter a web address" });
+    context.addIssue({ code: "custom", path: ["socialUrl"], message: "Social page: enter a web address" });
   }
   if (value.locationUrl && !safeWebUrl(value.locationUrl)) {
-    context.addIssue({ code: "custom", path: ["locationUrl"], message: "Enter a Google Maps link" });
+    context.addIssue({ code: "custom", path: ["locationUrl"], message: "Google Maps link: enter a link" });
   }
   if (value.email && !z.string().email().safeParse(value.email).success) {
-    context.addIssue({ code: "custom", path: ["email"], message: "Enter a valid email address" });
+    context.addIssue({ code: "custom", path: ["email"], message: "Email: enter a valid email address" });
   }
+}
+
+export const profileSettingsSchema = z.object(profileFields).superRefine(refineProfile);
+
+export const paymentSettingsSchema = z.object(paymentFields);
+
+export const settingsInputSchema = z.object({
+  ...profileFields,
+  ...paymentFields,
+  announcement: z.string().trim().min(1, "Announcement: write an announcement").max(2000, "Announcement: keep it under 2000 characters"),
+}).superRefine((value, context) => {
+  refineProfile(value, context);
   if (value.pickupEnabled && !value.pickupAddress) {
-    context.addIssue({ code: "custom", path: ["pickupAddress"], message: "Add a pickup address" });
+    context.addIssue({ code: "custom", path: ["pickupAddress"], message: "Pickup address: add a pickup address" });
   }
 });
 
@@ -236,6 +271,9 @@ const storeFields = {
   hoursOpen: z.string().trim().default("09:00"),
   hoursClose: z.string().trim().default("18:00"),
   setupPaid: z.boolean().default(false),
+  industry: z.string().trim().default("apparel"),
+  country: z.string().trim().default("KE"),
+  instagramUserId: z.string().trim().max(80).default(""),
 };
 
 export const storeCreateSchema = z
@@ -273,28 +311,29 @@ export const storeUpdateSchema = z
 export const heroInputSchema = z.object({
   storeId: z.string().min(1),
   id: z.string().min(1),
-  eyebrow: z.string().trim().max(120).default(""),
-  headline: z.string().trim().max(200).default(""),
-  image: z.string().trim().min(1).max(500),
-  buttonLabel: z.string().trim().max(40).default(""),
+  eyebrow: z.string().trim().max(120, "Eyebrow: use at most 120 characters").default(""),
+  headline: z.string().trim().max(200, "Headline: use at most 200 characters").default(""),
+  image: z.string().trim().min(1, "Background image: add an image").max(500),
+  buttonLabel: z.string().trim().max(40, "Button: use at most 40 characters").default(""),
 });
 
 export const heroCreateSchema = z.object({
   storeId: z.string().min(1),
   department: z.string().trim().max(40).nullable(),
-  eyebrow: z.string().trim().max(120).default(""),
-  headline: z.string().trim().max(200).default(""),
-  image: z.string().trim().min(1).max(500),
-  buttonLabel: z.string().trim().max(40).default(""),
+  eyebrow: z.string().trim().max(120, "Eyebrow: use at most 120 characters").default(""),
+  headline: z.string().trim().max(200, "Headline: use at most 200 characters").default(""),
+  image: z.string().trim().min(1, "Background image: add an image").max(500),
+  buttonLabel: z.string().trim().max(40, "Button: use at most 40 characters").default(""),
 });
 
 export const departmentInputSchema = z.object({
   storeId: z.string().min(1),
-  name: z.string().trim().min(1).max(40),
+  name: z.string().trim().min(1, "Main category: enter a name").max(40, "Main category: use at most 40 characters"),
+  listing: z.enum(["product", "service"]).optional(),
 });
 
 export const categoryInputSchema = z.object({
   storeId: z.string().min(1),
-  name: z.string().trim().min(1).max(80),
-  department: z.string().trim().min(1).max(40),
+  name: z.string().trim().min(1, "Category: enter a name").max(80, "Category: use at most 80 characters"),
+  department: z.string().trim().min(1, "Category: choose a main category").max(40),
 });

@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Arimo } from "next/font/google";
-import Script from "next/script";
 import { circularFaviconUrl } from "@/lib/circular-favicon";
+import { InstallPrompt } from "@/components/install-prompt";
 import { resolveImageSrc } from "@/lib/images";
 import { loadPlatformSettings } from "@/lib/db/queries";
 import "./globals.css";
@@ -11,6 +11,8 @@ const arimo = Arimo({
   weight: ["400", "500", "600", "700"],
   variable: "--font-arimo",
 });
+
+const themeScript = `try{var light=localStorage.getItem("theme")==="light";var studio=location.pathname.indexOf("/studio")!==-1;if(!studio&&!light)document.documentElement.classList.add("dark")}catch(e){}`;
 
 export const viewport: Viewport = {
   themeColor: "#ffffff",
@@ -39,16 +41,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className={arimo.className} suppressHydrationWarning>
       <head>
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `try{if(localStorage.getItem("theme")==="dark")document.documentElement.classList.add("dark")}catch(e){}`,
-          }}
-        />
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body>
-        <Script id="install-prompt" strategy="beforeInteractive">
-          {`window.addEventListener("beforeinstallprompt",function(event){event.preventDefault();window.deferredInstall=event;});`}
-        </Script>
+        <InstallPrompt />
         {children}
       </body>
     </html>

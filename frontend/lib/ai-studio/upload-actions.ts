@@ -46,8 +46,8 @@ const fallbackLimits = {
   maxStorageBytes: 10_737_418_240,
 };
 
-async function limits() {
-  const row = await studioLimits();
+async function limits(storeId?: string | null) {
+  const row = await studioLimits(storeId);
   return row
     ? {
         maxColours: row.maxColours,
@@ -82,9 +82,9 @@ export function canReadSession(gate: Gate, storeId: string) {
   return ownStore === storeId;
 }
 
-async function readyLimits() {
+async function readyLimits(storeId?: string | null) {
   await sweepExpiredUploads().catch((error) => console.error("upload sweep", error));
-  return limits();
+  return limits(storeId);
 }
 
 export async function initiateUpload(gate: Gate, body: unknown) {
@@ -92,7 +92,7 @@ export async function initiateUpload(gate: Gate, body: unknown) {
   if (!parsed.success) throw new UploadActionError(parsed.error.issues[0]?.message ?? "Check the product details", 400);
   const storeId = await storeForUpload(gate, parsed.data.storeId ?? null);
   if (!storeId) throw new UploadActionError("Choose a selling shop. Customs cannot hold new products.", 400);
-  const activeLimits = await readyLimits();
+  const activeLimits = await readyLimits(storeId);
   const countError = validateUploadBatch(
     {
       colourCount: parsed.data.colours.length,
@@ -120,7 +120,7 @@ export async function updateUpload(gate: Gate, sessionId: string, body: unknown)
   const session = await assertSession(gate, sessionId);
   const parsed = uploadSessionSchema.safeParse(body);
   if (!parsed.success) throw new UploadActionError(parsed.error.issues[0]?.message ?? "Check the product details", 400);
-  const activeLimits = await limits();
+  const activeLimits = await limits(session.storeId);
   if (parsed.data.colours.length > activeLimits.maxColours) {
     throw new UploadActionError(`A product can have at most ${activeLimits.maxColours} colours.`, 400);
   }
@@ -145,7 +145,7 @@ export async function acceptUpload(gate: Gate, sessionId: string, colourName: st
   const session = await assertSession(gate, sessionId);
   const colour = session.colours.find((item) => item.name.toLowerCase() === colourName.trim().toLowerCase());
   if (!colour) throw new UploadActionError("Choose a colour for this photograph", 400);
-  const activeLimits = await limits();
+  const activeLimits = await limits(session.storeId);
   if (!storageConfigured()) throw new UploadActionError("Image storage is not configured", 503);
   if (file.size > activeLimits.maxImageBytes) throw new UploadActionError("Each original photograph must be 3 MB or smaller.", 400);
   const declared = normalizeMime(file.type);
@@ -213,7 +213,7 @@ export async function completeUpload(gate: Gate, sessionId: string) {
   const baselines = session.images.filter((image) => image.isBaseline).length;
   if (baselines !== 1) throw new UploadActionError("Select exactly one baseline photograph.", 400);
   if (session.images.length === 0) throw new UploadActionError("Add a photograph before continuing.", 400);
-  const activeLimits = await limits();
+  const activeLimits = await limits(session.storeId);
   const perColour = session.colours.map((colour) => session.images.filter((image) => image.colourName === colour.name).length);
   const errors = validateUploadBatch(
     {

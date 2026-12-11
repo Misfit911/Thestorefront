@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { ADMIN_COOKIE, readStoreSession, STORE_ADMIN_COOKIE, verifyPlatformSession } from "@/lib/auth";
-import { STAFF_COOKIE, sha256Hex } from "@/lib/ai-studio/crypto";
+import { COMMERCE_COOKIE, STAFF_COOKIE, sha256Hex } from "@/lib/ai-studio/crypto";
 import { canGenerate, canManageAiSettings, type StaffRole } from "@/lib/ai-studio/roles";
 import { staffByTokenHash } from "@/lib/db/ai-studio";
 import { getStoreById } from "@/lib/db/queries";
@@ -30,28 +30,43 @@ export async function readStudioContext(): Promise<StudioContext | null> {
   return { kind: "store", storeId: store.id };
 }
 
-export async function readStaffContext(): Promise<StaffContext | null> {
+export type StaffCookieScope = "platform" | "commerce" | "either";
+
+function cookieFor(scope: Exclude<StaffCookieScope, "either">) {
+  return scope === "commerce" ? COMMERCE_COOKIE : STAFF_COOKIE;
+}
+
+export async function readStaffContext(scope: StaffCookieScope = "platform"): Promise<StaffContext | null> {
   const jar = await cookies();
+  if (scope === "commerce" || scope === "either") {
+    const commerce = jar.get(COMMERCE_COOKIE)?.value;
+    if (commerce) {
+      const staff = await staffByTokenHash(sha256Hex(commerce));
+      if (staff) return staff;
+    }
+    if (scope === "commerce") return null;
+  }
   const token = jar.get(STAFF_COOKIE)?.value;
   if (!token) return null;
   return staffByTokenHash(sha256Hex(token));
 }
 
-export async function setStaffCookie(token: string) {
+export async function setStaffCookie(token: string, remember = false, scope: Exclude<StaffCookieScope, "either"> = "platform") {
   const jar = await cookies();
-  jar.set(STAFF_COOKIE, token, {
+  jar.set(cookieFor(scope), token, {
     httpOnly: true,
     sameSite: "strict",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 12,
+    ...(remember ? { maxAge: 60 * 60 * 24 * 30 } : {}),
   });
 }
 
-export async function clearStaffCookie() {
+export async function clearStaffCookie(scope: Exclude<StaffCookieScope, "either"> = "platform") {
   const jar = await cookies();
-  const token = jar.get(STAFF_COOKIE)?.value;
-  jar.delete(STAFF_COOKIE);
+  const name = cookieFor(scope);
+  const token = jar.get(name)?.value;
+  jar.delete(name);
   return token ?? null;
 }
 

@@ -15,8 +15,8 @@ export const PLANS: Record<PlanId, PlanOffer> = {
   link: {
     id: "link",
     name: "Link",
-    monthlyKes: 999,
-    setupKes: 700,
+    monthlyKes: 799,
+    setupKes: 1000,
     setupOptional: true,
     productCap: 30,
     features: [
@@ -31,7 +31,7 @@ export const PLANS: Record<PlanId, PlanOffer> = {
   growth: {
     id: "growth",
     name: "Growth",
-    monthlyKes: 2499,
+    monthlyKes: 1999,
     setupKes: 2000,
     setupOptional: true,
     productCap: 150,
@@ -46,7 +46,7 @@ export const PLANS: Record<PlanId, PlanOffer> = {
   custom: {
     id: "custom",
     name: "Custom Brand",
-    monthlyKes: 4999,
+    monthlyKes: 4499,
     setupKes: 0,
     setupOptional: false,
     productCap: null,
@@ -65,6 +65,44 @@ export const GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 export function isPlanId(value: string): value is PlanId {
   return value === "link" || value === "growth" || value === "custom";
 }
+
+export const HOMEPAGE_FEATURES: Record<PlanId, string[]> = {
+  link: [
+    "AI assistant",
+    "Product links",
+    "Mobile-friendly online store",
+    "Live product catalogue",
+    "Product, stock and order management",
+    "Customer checkout with delivery details",
+    "Instant order notifications",
+    "Up to 30 active products",
+    "Up to 5 categories",
+    "Shareable shop link",
+  ],
+  growth: [
+    "Everything in Link",
+    "AI assistant",
+    "Up to 150 active products",
+    "Up to 10 categories",
+    "M-Pesa and card payment integration",
+    "Customer discounts and member pricing",
+    "Email marketing and newsletters",
+    "Customer order tracking by email",
+    "Enhanced customer communication",
+  ],
+  custom: [
+    "AI assistant",
+    "Everything in Growth",
+    "Unlimited active products",
+    "Unlimited categories",
+    "Assisted product catalogue upload",
+    "Customised storefront design",
+    "Tailored business and checkout rules",
+    "Advanced delivery fee calculator",
+    "Priority customer support",
+    "Personalised onboarding",
+  ],
+};
 
 export function planOffer(plan: string) {
   return isPlanId(plan) ? PLANS[plan] : PLANS.link;
