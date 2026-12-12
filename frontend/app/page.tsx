@@ -16,15 +16,15 @@ export default async function HomePage() {
     logo = "";
   }
   return (
-    <main className="min-h-screen bg-[#071422] text-canvas">
-      <section className="mx-auto max-w-5xl px-6 py-16">
+    <main className="min-h-screen  bg-[#071422] text-canvas">
+      <section className="relative left-1/2 right-1/2 -mx-[50vw] w-screen max-w-none items-center justify-items-center px-6 py-16">
         {logo ? <MediaImage src={logo} alt={name} className="mb-6 h-20 w-auto" /> : null}
         <p className="text-sm uppercase tracking-[0.18em] text-[#9fd7e2]">{name}</p>
-        <h1 className="mt-3 max-w-3xl text-4xl font-medium text-ink leading-tight md:text-6xl">From DMs to instant orders.</h1>
-        <p className="mt-5 max-w-2xl text-lg text-[#d5e4ee]">
+        <h1 className="mt-3 max-w-3xl text-4xl font-medium text-ink text-center leading-tight md:text-6xl">From DMs to instant orders.</h1>
+        <p className="mt-5 max-w-2xl text-lg text-[#d5e4ee] text-center">
           Customs Kenya gives social media sellers a live catalogue and a checkout their customers can use without asking “Is this available?”.
         </p>
-        <p className="mt-4 max-w-2xl text-[#d5e4ee]">
+        <p className="mt-4 text-center max-w-2xl text-[#d5e4ee]">
           Pick a package and use it FREE for 30 days. Link and Growth setup are optional. Custom Brand includes setup because we load the catalogue with you.
         </p>
         <div className="mt-10">
