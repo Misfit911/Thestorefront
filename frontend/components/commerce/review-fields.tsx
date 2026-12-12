@@ -293,7 +293,7 @@ export function ReviewFields({
       </div>
       <div aria-invalid={publishInvalid.has("stock")}>
         <p className="text-sm font-medium">Stock by colour and size <Mark field="stock" source={local.fields.stock} empty={stockEmpty} /></p>
-        <p className="mt-1 text-xs text-muted">Available to sell for that colour and size.</p>
+        <p className="mt-1 text-sm text-muted">Available to sell for that colour and size.</p>
         {stock.map((row) => (
           <div key={`${row.colorName}|${row.sizeLabel}`} className="mt-2 grid grid-cols-1 items-center gap-2 text-sm sm:grid-cols-[minmax(0,1fr)_6rem]">
             <span>{[row.colorName, row.sizeLabel].filter(Boolean).join(" / ") || "Add a colour and size"}</span>

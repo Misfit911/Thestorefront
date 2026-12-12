@@ -202,7 +202,7 @@ export function Studio({
     <div className="min-h-screen bg-[#f6f6f6] md:grid md:h-screen md:grid-cols-[220px_minmax(0,1fr)] md:overflow-hidden">
       <aside className="hidden bg-white md:block md:h-screen md:overflow-y-auto md:border-r md:border-line">
         <div className="px-4 py-5">
-          <p className="text-xs uppercase tracking-wide text-muted">{title}</p>
+          <p className="text-md uppercase tracking-wide text-muted">{title}</p>
           <h1 className="text-xl font-medium">Studio</h1>
         </div>
         <nav className="flex flex-col gap-1 px-3 pb-6">
@@ -210,7 +210,7 @@ export function Studio({
             <button key={id} type="button" onClick={() => openTab(id)} className={`flex items-center justify-between rounded-xl px-3 py-2 text-left text-sm ${tab === id ? "bg-ink text-canvas" : "hover:bg-canvas"}`}>
               <span>
                 {label}
-                {mode === "platform" && data && id === "orders" ? <span className="mt-0.5 block text-xs opacity-70">{data.settings.companyName}</span> : null}
+                {mode === "platform" && data && id === "orders" ? <span className="mt-0.5 block text-md opacity-70">{data.settings.companyName}</span> : null}
               </span>
               {count > 0 ? <span className={`rounded-full px-2 text-xs ${tab === id ? "bg-canvas text-ink" : "bg-ink text-canvas"}`}>{count}</span> : null}
             </button>
@@ -221,7 +221,7 @@ export function Studio({
         <header className="sticky top-0 z-20 bg-ink text-canvas">
           <div className="flex items-center gap-3 px-4 py-3">
             <div className="min-w-0 md:hidden">
-              <p className="truncate text-xs uppercase tracking-wide text-canvas/70">{title}</p>
+              <p className="truncate text-md uppercase tracking-wide text-canvas/70">{title}</p>
               <h1 className="text-lg font-medium">Studio</h1>
             </div>
             <div className="ml-auto flex items-center gap-3">
@@ -236,7 +236,7 @@ export function Studio({
             {menuTabs.map(([id, label, count]) => (
               <button key={id} type="button" onClick={() => openTab(id)} className={`relative shrink-0 rounded-full px-4 py-2 text-sm ${tab === id ? "bg-white text-ink" : "bg-white/15 text-canvas"}`}>
                 {label}
-                {mode === "platform" && data && id === "orders" ? <span className="ml-1 text-xs opacity-70">{data.settings.companyName}</span> : null}
+                {mode === "platform" && data && id === "orders" ? <span className="ml-1 text-md opacity-70">{data.settings.companyName}</span> : null}
                 {count > 0 ? <span className="ml-2 rounded-full bg-ink px-1.5 text-[10px] text-canvas">{count}</span> : null}
               </button>
             ))}
@@ -338,7 +338,7 @@ export function AnnouncementForm({ data }: { data: StorefrontPayload }) {
         if ("ok" in result) router.refresh();
       }}
     >
-      <label className="block text-sm">Announcement<span className="mt-1 block text-xs font-normal text-muted">One announcement per line. They take turns in the announcement bar in the homepage.</span><textarea className={inputClass(save.invalid("announcement"))} rows={4} value={announcement} onChange={(event) => { setAnnouncement(event.target.value); save.edit("announcement"); }} /></label>
+      <label className="block text-md">Announcement<span className="mt-1 block text-xs font-normal text-muted">One announcement per line. They take turns in the announcement bar in the homepage.</span><textarea className={inputClass(save.invalid("announcement"))} rows={4} value={announcement} onChange={(event) => { setAnnouncement(event.target.value); save.edit("announcement"); }} /></label>
       <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save announcement</button>
       <SaveNote note={save.note} />
     </form>
@@ -494,7 +494,7 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
     >
       <h2 className="text-lg font-medium">{store ? store.companyName : "Register a store"}</h2>
       <label className="block text-sm">Path<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.slug} onChange={(event) => setForm({ ...form, slug: event.target.value.toLowerCase() })} placeholder="new_store" /></label>
-      <p className="text-xs text-muted">The shop opens at /{form.slug || "path"} and its studio at /{form.slug || "path"}/admin.</p>
+      <p className="text-md text-muted">The shop opens at /{form.slug || "path"} and its studio at /{form.slug || "path"}/admin.</p>
       <label className="block text-sm">Company name<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.companyName} onChange={(event) => setForm({ ...form, companyName: event.target.value })} /></label>
       <div className="flex flex-wrap items-end gap-4">
         <label className="w-max text-sm">
@@ -639,14 +639,14 @@ export function StoreForm({ data, allowPassword, credentials }: { data: Storefro
             <label className="block text-sm">Phone<input className={inputClass(profile.invalid("phone"))} value={form.phone} onChange={(event) => change("phone", event.target.value)} /></label>
             <label className="block text-sm">Email<input className={inputClass(profile.invalid("email"))} value={form.email} onChange={(event) => change("email", event.target.value)} /></label>
             <label className="block text-sm">Location<textarea className={inputClass(profile.invalid("location"))} rows={2} value={form.location} onChange={(event) => change("location", event.target.value)} /></label>
-            <label className="block text-sm">Google Maps link<span className="mt-1 block text-xs font-normal text-muted">The location on a product opens this link.</span><input className={inputClass(profile.invalid("locationUrl"))} value={form.locationUrl} onChange={(event) => change("locationUrl", event.target.value)} placeholder="https://maps.google.com/..." /></label>
+            <label className="block text-sm">Google Maps link<span className="mt-1 block text-md font-normal text-muted">The location on a product opens this link.</span><input className={inputClass(profile.invalid("locationUrl"))} value={form.locationUrl} onChange={(event) => change("locationUrl", event.target.value)} placeholder="https://maps.google.com/..." /></label>
             <label className="block text-sm">Working days<input className={inputClass(profile.invalid("hoursDays"))} value={form.hoursDays} onChange={(event) => change("hoursDays", event.target.value)} placeholder="mon,tue,wed,thu,fri,sat" /></label>
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-sm">Opens<input type="time" className={inputClass(profile.invalid("hoursOpen"))} value={form.hoursOpen} onChange={(event) => change("hoursOpen", event.target.value)} /></label>
               <label className="block text-sm">Closes<input type="time" className={inputClass(profile.invalid("hoursClose"))} value={form.hoursClose} onChange={(event) => change("hoursClose", event.target.value)} /></label>
             </div>
             <label className="block text-sm">Description<textarea className={inputClass(profile.invalid("description"))} rows={3} value={form.description} onChange={(event) => change("description", event.target.value)} /></label>
-            <label className="block text-sm">Social page<span className="mt-1 block text-xs font-normal text-muted">The shop name in the copyright links here.</span><input className={inputClass(profile.invalid("socialUrl"))} value={form.socialUrl} onChange={(event) => change("socialUrl", event.target.value)} placeholder="https://instagram.com/yourshop" /></label>
+            <label className="block text-sm">Social page<span className="mt-1 block text-md font-normal text-muted">The shop name in the copyright links here.</span><input className={inputClass(profile.invalid("socialUrl"))} value={form.socialUrl} onChange={(event) => change("socialUrl", event.target.value)} placeholder="https://instagram.com/yourshop" /></label>
             {credentials ? <label className="block text-sm">Pickup address<textarea className={inputClass(profile.invalid("pickupAddress") || payment.invalid("pickupAddress"))} rows={2} value={form.pickupAddress} onChange={(event) => change("pickupAddress", event.target.value)} /></label> : null}
             {allowPassword ? <label className="block text-sm">Set new password<input type="password" className={inputClass(profile.invalid("password"))} value={form.password} onChange={(event) => change("password", event.target.value)} /></label> : null}
             <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save changes</button>
@@ -1624,7 +1624,7 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
 
       <div>
         <p className="text-sm font-medium">Stock by colour and size</p>
-        <p className="mt-1 text-xs text-muted">Available to sell for that colour and size. Checkout will not sell more than this. An unpaid checkout holds the quantity, and cancelling the order puts it back.</p>
+        <p className="mt-1 text-md text-muted">Available to sell for that colour and size. Checkout will not sell more than this. An unpaid checkout holds the quantity, and cancelling the order puts it back.</p>
         {stockCombinations(form.colors, form.sizes, form.stock).filter((row) => !row.hidden).map((row) => (
           <div key={`${row.colorName}|${row.sizeLabel}`} className="mt-2 grid grid-cols-1 items-center gap-2 text-sm sm:grid-cols-[minmax(0,1fr)_6rem_auto]">
             <span className="flex items-center gap-2">
@@ -1666,7 +1666,7 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
 
       <div className="space-y-3">
         <p className="text-sm font-medium">Images</p>
-        <p className="text-xs text-muted">Each colour can have up to {MAX_PRODUCT_IMAGES} photos.</p>
+        <p className="text-md text-muted">Each colour can have up to {MAX_PRODUCT_IMAGES} photos.</p>
         {imageGroups.map((group, index) => {
           const colorFull = photosForColor(imageGroups, group.colorName) >= MAX_PRODUCT_IMAGES;
           return (

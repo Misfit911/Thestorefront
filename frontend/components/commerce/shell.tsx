@@ -233,7 +233,7 @@ export function CommerceShell({
               <Icon className="h-4 w-4 shrink-0" aria-hidden />
               {label}
             </span>
-            {count > 0 ? <span className="rounded-full bg-ink px-2 text-xs text-canvas">{count}</span> : null}
+            {count > 0 ? <span className="rounded-full bg-ink px-2 text-sm text-canvas">{count}</span> : null}
           </Link>
           );
         })}
@@ -259,8 +259,8 @@ export function CommerceShell({
       >
         <ShopMark name={shop.name} logo={shop.logo} />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">Commerce Studio</p>
-          <p className="truncate text-xs text-muted">{message}</p>
+          <p className="truncate text-md font-medium">Commerce Studio</p>
+          <p className="truncate text-sm text-muted">{message}</p>
         </div>
         {batch && batch.total > 0 && batch.status === "running" ? (
           <Link href={`${base}/product-studio?batch=${batch.id}`} className="rounded-full border border-line px-3 py-1 text-xs">
@@ -350,9 +350,9 @@ export function CommerceShell({
       >
         {children}
         <p className="mt-8 border-t border-line pt-4 text-xs text-muted">
-          If you encounter any problem, screenshot the problem and send it to{" "}
+          If you encounter any issue, screenshot the issue and send it to{" "}
           <a className="underline underline-offset-4" href="https://wa.me/254704416016" target="_blank" rel="noopener noreferrer">WhatsApp</a>{" "}
-          stating the problem.
+          stating the issue.
         </p>
       </main>
     </div>
