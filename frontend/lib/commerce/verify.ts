@@ -109,8 +109,26 @@ export async function checkVerificationCode(email: string, code: string) {
     };
   }
 
-  await db.update(staffEmailVerifications).set({ usedAt: new Date(now) }).where(eq(staffEmailVerifications.id, row.id));
-  await db.update(staffUsers).set({ emailVerifiedAt: new Date(now) }).where(eq(staffUsers.id, user.id));
-
+  // The code is valid, but it is only consumed once the shop has been opened.
+  // This keeps the code usable if creating the shop fails part-way through.
   return { userId: user.id };
+}
+
+export async function consumeVerificationCode(userId: string, code: string) {
+  const [row] = await db
+    .select()
+    .from(staffEmailVerifications)
+    .where(and(eq(staffEmailVerifications.userId, userId), isNull(staffEmailVerifications.usedAt)))
+    .orderBy(desc(staffEmailVerifications.createdAt))
+    .limit(1);
+
+  const now = Date.now();
+  if (!row || row.expiresAt.getTime() <= now || row.tokenHash !== hashCode(userId, code)) {
+    return { error: "That code is no longer valid. Send a new one." as const };
+  }
+
+  await db.update(staffEmailVerifications).set({ usedAt: new Date(now) }).where(eq(staffEmailVerifications.id, row.id));
+  await db.update(staffUsers).set({ emailVerifiedAt: new Date(now) }).where(eq(staffUsers.id, userId));
+
+  return { ok: true as const };
 }

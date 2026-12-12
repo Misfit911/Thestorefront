@@ -16,7 +16,8 @@ export async function POST(request: Request) {
   const parsed = schema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "Enter the email address." }, { status: 400 });
   const user = await findStaffByEmail(parsed.data.email.toLowerCase());
-  if (!user || user.emailVerifiedAt) return Response.json({ ok: true });
+  // A verified account that has no shop yet is stuck mid-signup, so let it request a new code.
+  if (!user || (user.emailVerifiedAt && user.storeId)) return Response.json({ ok: true });
   const issued = await issueVerificationCode(user.id);
   if ("error" in issued) return Response.json({ error: issued.error }, { status: 429 });
   const sent = await sendVerificationCode({ to: user.email, code: issued.code });

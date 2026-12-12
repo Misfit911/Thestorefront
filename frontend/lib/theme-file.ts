@@ -26,10 +26,16 @@ async function exists(file: string) {
 }
 
 export async function writeThemeFile(slug: string) {
-  const file = themeCssPath(slug);
-  await mkdir(path.dirname(file), { recursive: true });
-  if (await exists(file)) return;
-  await writeFile(file, DEFAULT_THEME_CSS, "utf8");
+  // The deployment filesystem is read-only (e.g. Vercel), so a missing theme file
+  // must not crash store creation. The app falls back to the defaults in globals.css.
+  try {
+    const file = themeCssPath(slug);
+    await mkdir(path.dirname(file), { recursive: true });
+    if (await exists(file)) return;
+    await writeFile(file, DEFAULT_THEME_CSS, "utf8");
+  } catch (error) {
+    console.warn(`Theme file for "${slug}" could not be written; using the default theme.`, error);
+  }
 }
 
 export async function deleteThemeFile(slug: string) {
@@ -42,13 +48,17 @@ export async function deleteThemeFile(slug: string) {
 
 export async function renameThemeFile(from: string, to: string) {
   if (from === to) return;
-  const source = themeCssPath(from);
-  const target = themeCssPath(to);
-  await mkdir(path.dirname(target), { recursive: true });
-  if (await exists(target)) return;
-  if (await exists(source)) {
-    await rename(source, target);
-    return;
+  try {
+    const source = themeCssPath(from);
+    const target = themeCssPath(to);
+    await mkdir(path.dirname(target), { recursive: true });
+    if (await exists(target)) return;
+    if (await exists(source)) {
+      await rename(source, target);
+      return;
+    }
+    await writeFile(target, DEFAULT_THEME_CSS, "utf8");
+  } catch (error) {
+    console.warn(`Theme file could not be renamed from "${from}" to "${to}".`, error);
   }
-  await writeFile(target, DEFAULT_THEME_CSS, "utf8");
 }

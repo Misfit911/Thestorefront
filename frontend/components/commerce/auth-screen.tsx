@@ -78,6 +78,7 @@ export function AuthScreen() {
     const code = String(form.get("code") ?? "");
     setPending(true);
     setError(null);
+    setCodeInvalid(false);
     const response = await fetch("/api/auth/staff/verify", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -85,9 +86,14 @@ export function AuthScreen() {
     });
     const json = (await response.json().catch(() => ({}))) as { error?: string; slug?: string | null };
     setPending(false);
-    if (!response.ok || !json.slug) {
-      setCodeInvalid(true);
-      setError(json.error || "That code does not match.");
+    if (!response.ok) {
+      // 400 means the code itself was rejected; other statuses are server problems.
+      setCodeInvalid(response.status === 400);
+      setError(json.error || "We could not verify your code. Please try again.");
+      return;
+    }
+    if (!json.slug) {
+      setError("Your shop could not be opened. Please try again or contact support.");
       return;
     }
     router.push(`/${json.slug}/studio`);
