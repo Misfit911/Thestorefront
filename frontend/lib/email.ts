@@ -30,8 +30,8 @@ export async function sendMail(input: { to: string; subject: string; text: strin
 
 export async function sendVerificationCode(input: { to: string; code: string }) {
   const from = process.env.VERIFICATION_EMAIL_FROM || process.env.EMAIL_FROM;
-  const text = `Your Commerce Studio verification code is ${input.code}. It expires in 10 minutes. Check your inbox and spam folder. If you did not create an account, you can ignore this email.`;
-  const html = `<p>Your Commerce Studio verification code is <strong>${input.code}</strong>.</p><p>It expires in 10 minutes. Check your inbox and your spam folder.</p><p>If you did not create an account, you can ignore this email.</p>`;
+  const text = `Your Commerce Studio verification code is ${input.code}. It expires in 10 minutes. If you did not create an account, you can ignore this email.`;
+  const html = `<p>Your Commerce Studio verification code is <strong>${input.code}</strong>.</p><p>It expires in 10 minutes.</p><p>If you did not create an account, you can ignore this email.</p>`;
   return sendMail({ to: input.to, from, subject: "Your Commerce Studio verification code", text, html });
 }
 

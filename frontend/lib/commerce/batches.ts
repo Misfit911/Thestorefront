@@ -156,7 +156,7 @@ async function markReady(gate: Gate, batchId: string) {
   await db.update(aiStudioBatches).set({ status: "ready", finishedAt: new Date() }).where(eq(aiStudioBatches.id, batchId));
   await sendPush(gate.studio.storeId, {
     title: "Products are ready to review",
-    body: "Generation has finished. Open Commerce Studio to review the drafts.",
+    body: "Generation has finished. Open Studio to review the drafts.",
     url: `/${gate.slug}/studio/product-studio?batch=${batchId}`,
     storeId: gate.studio.storeId,
   }).catch(() => undefined);

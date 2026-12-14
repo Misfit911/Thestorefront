@@ -84,8 +84,36 @@ function nameColourRule(colours: string[]) {
 
 function hexRule(colours: string[]) {
   if (colours.length === 0) return "Do not invent colour names.";
-  return "Return colours as an array with one object for each colour name above. Copy each name exactly. Each hex is a # followed by six hex digits, matching that colour on the garment in the photograph rather than the background.";
+  return "Return colours as an array with one object for each colour name above. Copy each name exactly. Each hex is a # followed by six hex digits, sampled from the product itself rather than the background, backdrop, or surrounding scene.";
 }
+
+const BRAND_POSITIVE =
+  /\b(?:mention|include|state|use|add|show|display|name|write|put|allow|permit|require|encourage)\b[^.!?\n]{0,60}\bbrand(?:\s+name)?\b|\bbrand(?:\s+name)?\b[^.!?\n]{0,30}\b(?:allowed|permitted|required|encouraged|mentioned|included|stated|shown|displayed|used)\b/i;
+const BRAND_NEGATIVE =
+  /\b(?:do\s+not|don'?t|never|avoid|without|no|omit|skip|exclude|not)\b[^.!?\n]{0,60}\bbrand(?:\s+name)?\b|\bbrand(?:\s+name)?\b[^.!?\n]{0,30}\b(?:not|never)\b/i;
+
+/** A brand may be named only when the seller notes or store prompt explicitly ask for it. */
+export function brandMentionAllowed(...texts: (string | null | undefined)[]) {
+  for (const raw of texts) {
+    if (!raw) continue;
+    for (const sentence of raw.split(/[.!?\n]+/)) {
+      if (!/\bbrand\b/i.test(sentence)) continue;
+      if (/do\s+not\s+forget|don'?t\s+forget/i.test(sentence)) return true;
+      if (BRAND_NEGATIVE.test(sentence)) continue;
+      if (BRAND_POSITIVE.test(sentence)) return true;
+    }
+  }
+  return false;
+}
+
+function brandRule(brandAllowed: boolean) {
+  return brandAllowed
+    ? "Brand: the seller explicitly asked for the brand name to be mentioned. You may read the brand from the product itself — a logo, label, or markings visible in the photograph — and use it neutrally in the name and/or description. If the photograph does not clearly show a brand, do not invent one. Never imply sponsorship, endorsement, collaboration, official affiliation, or guaranteed authenticity."
+    : "Brand: do not name a brand. Do not infer a brand from a logo, label, packaging, or style, even when one is visible.";
+}
+
+const UNIVERSAL_RULE =
+  "For widely recognised product types, you may use general descriptions that are reliably true of that type and widely understood. Keep the tone persuasive but factual. Do not exaggerate, invent specifications, or imply any brand affiliation, sponsorship, collaboration, or authenticity.";
 
 export function keepKnownDepartments(copy: GeneratedProductCopy, known: string[]) {
   const canonical = new Map(known.map((name) => [name.toLowerCase(), name]));
@@ -109,6 +137,8 @@ export function buildCommerceGenerationRequest(input: {
   categories?: { department: string; names: string[] }[];
   priceKes?: number | null;
   stockQuantity?: number | null;
+  currency?: string;
+  brandAllowed?: boolean;
   seller?: { sku?: string; variations?: { colour: string; sizes: { size: string; quantity: number | null }[] }[] };
 }) {
   const notes = (input.additionalPrompt ?? "").trim();
@@ -116,10 +146,13 @@ export function buildCommerceGenerationRequest(input: {
   const departments = input.departments ?? [];
   const categories = (input.categories ?? []).filter((entry) => entry.names.length > 0);
   const industry = input.industry ?? "apparel";
+  const currency = (input.currency ?? "KES").trim() || "KES";
+  const brandAllowed = input.brandAllowed === true;
   const rules = variantRules(industry);
   const detailKeys = detailFields(industry).map((field) => field.key);
   const existing = {
     colours,
+    priceKes: input.priceKes ?? null,
     sku: input.seller?.sku?.trim() || null,
   };
   const user = [
@@ -141,15 +174,18 @@ export function buildCommerceGenerationRequest(input: {
     categories.length > 0 ? categories.map((entry) => `${entry.department}: ${entry.names.join(", ")}`).join("\n") : "None",
     "",
     rules.colour && industry === "apparel"
-      ? "Return one JSON object with keys: name, subtitle, description, category, gender, kids, membersOnly, departments, tags, colours, compareAtKes, badge, details."
-      : "Return one JSON object with keys: name, subtitle, description, category, membersOnly, departments, tags, colours, compareAtKes, badge, details. Do not include gender or kids.",
+      ? "Return one JSON object with keys: name, subtitle, description, category, gender, kids, membersOnly, departments, tags, colours, priceKes, compareAtKes, badge, details."
+      : "Return one JSON object with keys: name, subtitle, description, category, membersOnly, departments, tags, colours, priceKes, compareAtKes, badge, details. Do not include gender or kids.",
     `details uses only these keys: ${detailKeys.join(", ")}.`,
-    "Do not include priceKes, sizes, or stock.",
+    "Do not include sizes or stock.",
+    "colours is an array of objects with name and hex. Each hex must be sampled from the product itself — fabric, paint, finish, or shade — never from the background, backdrop, or surrounding scene.",
     "departments is an array of objects with department and category. category repeats the category from the first departments object.",
-    "colours is an array of objects with name and hex.",
+    brandRule(brandAllowed),
+    UNIVERSAL_RULE,
+    `If existing.priceKes is null, estimate a realistic selling price in ${currency} from the product's perceived value and return it as priceKes. If existing.priceKes is set, copy it unchanged. compareAtKes is null unless the notes state a previous price.`,
   ].join("\n");
   const context = input.systemPrompt.trim();
-  const system = `${commerceSystemPrompt(input.industry ?? "apparel")}${context ? `\nStore context:\n${context}` : ""}`;
+  const system = `${commerceSystemPrompt(input.industry ?? "apparel", currency, brandAllowed)}${context ? `\nStore context:\n${context}` : ""}`;
   return { system, user };
 }
 
@@ -161,10 +197,12 @@ export function buildGenerationRequest(input: {
   departments?: string[];
   categories?: { department: string; names: string[] }[];
   concise?: boolean;
+  brandAllowed?: boolean;
 }) {
   const notes = (input.additionalPrompt ?? "").trim();
   const colours = input.colours ?? [];
   const departments = input.departments ?? [];
+  const brandAllowed = input.brandAllowed === true;
   const categories = (input.categories ?? []).filter((entry) => entry.names.length > 0);
   const description = input.concise
     ? "Write description in 150 to 250 characters. The description length in the system prompt does not apply."
@@ -212,10 +250,12 @@ export function buildGenerationRequest(input: {
     "departments must contain exactly one name copied from the department list.",
     "category is one short name for that department.",
     "gender must be men, women, or unisex. kids must be a boolean.",
-    "Do not include price, cost, stock, seller, publication, brand, features, or SEO fields.",
+    "Do not include price, cost, stock, seller, publication, features, or SEO fields.",
+    brandRule(brandAllowed),
+    UNIVERSAL_RULE,
     ...example,
   ].join("\n");
-  return { system: input.systemPrompt, user };
+  return { system: `${input.systemPrompt}\n${brandRule(brandAllowed)}\n${UNIVERSAL_RULE}`, user };
 }
 
 function generationValue(value: unknown) {
@@ -264,146 +304,6 @@ export function parseProductGeneration(raw: string): GeneratedProductCopy {
   return parsed.data;
 }
 
-export function buildLocalModelPrompt(input: {
-  additionalPrompt?: string;
-  sizes: string[];
-  colours?: string[];
-  departments?: string[];
-  categories?: { department: string; names: string[] }[];
-}) {
-  const notes = (input.additionalPrompt ?? "").trim();
-  const colours = input.colours ?? [];
-  const departments = input.departments ?? [];
-  const categories = (input.categories ?? []).filter((entry) => entry.names.length > 0);
-  const exampleDepartment = departments[0] ?? "Tops";
-  const exampleCategory = categories[0]?.names[0] ?? "Shirts";
-  const example = JSON.stringify({
-    name: "Linen shirt",
-    subtitle: "Washed Linen Button-Up",
-    description:
-      "A short-sleeve shirt in a pale wash. The collar sits soft and the front closes with buttons. It is cut with a relaxed body for everyday wear. The fabric looks light and the hem is straight.",
-    category: exampleCategory,
-    gender: "men",
-    kids: false,
-    departments: [exampleDepartment],
-    tags: ["linen", "shirt"],
-    colours: [{ name: colours[0] ?? "Black", hex: "#111111" }],
-  });
-  return [
-    "Return one JSON object and nothing else. No sentences before or after it. No markdown.",
-    "Keys: name, subtitle, description, category, gender, kids, departments, tags, colours.",
-    "description is 150 to 250 characters and describes only what is visible.",
-    nameColourRule(colours),
-    SUBTITLE_RULE,
-    hexRule(colours),
-    "gender is men, women, or unisex. kids is true or false.",
-    `departments is an array with exactly one of: ${departments.length > 0 ? departments.join(", ") : "none"}.`,
-    categories.length > 0
-      ? `category is one of: ${categories.map((entry) => `${entry.department}: ${entry.names.join(", ")}`).join("; ")}.`
-      : "category is one short type name.",
-    `Sizes: ${input.sizes.length > 0 ? input.sizes.join(", ") : "none"}.`,
-    `Colours: ${colours.length > 0 ? colours.join(", ") : "none"}.`,
-    `Seller notes: ${notes || "none"}.`,
-    "Replace every value in this example with this product:",
-    example,
-  ].join("\n");
-}
-
-function firstBalancedObject(raw: string) {
-  const start = raw.indexOf("{");
-  if (start < 0) return null;
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let index = start; index < raw.length; index += 1) {
-    const char = raw[index];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
-      else if (char === '"') inString = false;
-      continue;
-    }
-    if (char === '"') inString = true;
-    else if (char === "{") depth += 1;
-    else if (char === "}") {
-      depth -= 1;
-      if (depth === 0) return raw.slice(start, index + 1);
-    }
-  }
-  return null;
-}
-
-function parseJsonObject(text: string) {
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return JSON.parse(text.replace(/,\s*([}\]])/g, "$1")) as unknown;
-  }
-}
-
-function nameAppears(caption: string, name: string) {
-  const trimmed = name.trim();
-  if (!trimmed) return false;
-  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?:^|[^A-Za-z0-9])${escaped}(?:$|[^A-Za-z0-9])`, "i").test(caption);
-}
-
-function copyFromCaption(raw: string, hints: { departments: string[]; categories: string[] }): GeneratedProductCopy {
-  const caption = raw.replace(/```(?:json)?/gi, " ").replace(/\s+/g, " ").trim();
-  if (caption.length < 12 || !caption.includes(" ")) throw new GenerationParseError("malformed");
-  const parts = caption
-    .split(/(?<=[.!?])\s+/)
-    .map((part) => part.replace(/[.!?]+$/g, "").trim())
-    .filter(Boolean);
-  const name = (parts[0] ?? "").slice(0, 160);
-  if (!name) throw new GenerationParseError("malformed");
-  const subtitle = (parts[1] ?? name).slice(0, 160);
-  const women = /\bwomen\b/i.test(caption);
-  const men = /\bmen\b/i.test(caption);
-  let gender: "men" | "women" | "unisex" = "unisex";
-  if (women && !men) gender = "women";
-  if (men && !women) gender = "men";
-  const department = hints.departments.find((item) => item.length <= 40 && nameAppears(caption, item));
-  const category = hints.categories.find((item) => item.length <= 80 && nameAppears(caption, item)) ?? "General";
-  const tags: string[] = [];
-  for (const word of name.split(/[^A-Za-z0-9]+/)) {
-    if (word.length < 3 || tags.some((tag) => tag.toLowerCase() === word.toLowerCase())) continue;
-    tags.push(word.slice(0, 40));
-    if (tags.length >= 6) break;
-  }
-  const parsed = generationSchema.safeParse({
-    name,
-    subtitle,
-    description: caption.slice(0, 4000),
-    category,
-    gender,
-    kids: /\b(kid|kids|child|children|baby|babies)\b/i.test(caption),
-    departments: department ? [department] : [],
-    tags,
-  });
-  if (!parsed.success) throw new GenerationParseError("malformed");
-  return parsed.data;
-}
-
-export function productCopyFromLocalText(raw: string, hints: { departments: string[]; categories: string[] }): GeneratedProductCopy {
-  try {
-    return parseProductGeneration(raw);
-  } catch (error) {
-    if (!(error instanceof GenerationParseError) || error.category !== "malformed") throw error;
-  }
-  const object = firstBalancedObject(raw);
-  if (object) {
-    try {
-      const parsed = generationSchema.safeParse(generationValue(parseJsonObject(object)));
-      if (parsed.success) return parsed.data;
-      throw new GenerationParseError("missing");
-    } catch (error) {
-      if (error instanceof GenerationParseError) throw error;
-    }
-  }
-  return copyFromCaption(raw, hints);
-}
-
 export const DEFAULT_SYSTEM_PROMPT = [
   "You write product copy for a fashion and clothing catalogue.",
   "Use simple, natural English.",
@@ -415,6 +315,7 @@ export const DEFAULT_SYSTEM_PROMPT = [
   "Do not exaggerate.",
   "Do not repeat the same claim in different words.",
   "Do not set a price, a cost, stock, a seller, or a publication status.",
+  "For widely recognised product types, you may use general descriptions that are reliably true of that type and widely understood. Keep the tone persuasive but factual. Do not exaggerate or imply any brand affiliation, sponsorship, collaboration, or authenticity.",
   "Write the description in 400 to 600 characters.",
   "Return valid JSON only.",
 ].join(" ");

@@ -2,13 +2,11 @@ import { z } from "zod";
 import { STAFF_ROLES } from "@/lib/ai-studio/roles";
 import { missingStockRows } from "@/lib/ai-studio/uploads";
 
-export const providerKinds = ["gemini", "openai", "openai_compatible", "local"] as const;
+export const providerKinds = ["gemini", "openai", "openai_compatible"] as const;
 export type ProviderKind = (typeof providerKinds)[number];
 
-export const LOCAL_MODEL_ID = "HuggingFaceTB/SmolVLM-Instruct";
-
-export function providerReady(provider: { kind: string; hasKey: boolean }) {
-  return provider.kind === "local" || provider.hasKey;
+export function providerReady(provider: { hasKey: boolean }) {
+  return provider.hasKey;
 }
 
 const endpointSchema = z
@@ -21,7 +19,7 @@ function refineProvider(value: { kind: string; endpoint?: string; apiKey?: strin
   if (value.kind === "openai_compatible" && !value.endpoint) {
     context.addIssue({ code: "custom", path: ["endpoint"], message: "A compatible provider needs an https endpoint" });
   }
-  if (requireKey && value.kind !== "local" && (value.apiKey ?? "").trim().length < 8) {
+  if (requireKey && (value.apiKey ?? "").trim().length < 8) {
     context.addIssue({ code: "custom", path: ["apiKey"], message: "Enter an API key" });
   }
 }

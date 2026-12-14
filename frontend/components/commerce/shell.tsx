@@ -7,6 +7,8 @@ import { CatalogueGate } from "@/components/commerce/catalogue-gate";
 import { ShopMark } from "@/components/shop-mark";
 import { Bell, ChevronDown, CreditCard, Download, ExternalLink, FileText, Images, LayoutDashboard, LogOut, Moon, MoreHorizontal, Package, Send, Settings, Share2, ShoppingBag, Sparkles, Store, Sun, Warehouse } from "lucide-react";
 
+const STUDIO_LOGO = "/NXTgen_logo.png";
+
 const bottom = [
   ["", "Overview", LayoutDashboard],
   ["/product-studio", "AI Studio", Images],
@@ -48,7 +50,7 @@ export function CommerceShell({
   const [moreOpen, setMoreOpen] = useState(false);
   const [openGroups, setOpenGroups] = useState<string[]>([]);
   const [headerHidden, setHeaderHidden] = useState(false);
-  const [shop, setShop] = useState({ id: "", name: "Commerce Studio", logo: "" });
+  const [shop, setShop] = useState({ id: "", name: "Studio", logo: "" });
   const [industry, setIndustry] = useState(initialIndustry);
   const [catalogueReady, setCatalogueReady] = useState(initialCatalogueReady);
   const [message, setMessage] = useState("Checking your plan…");
@@ -63,7 +65,7 @@ export function CommerceShell({
     if (cached) {
       try {
         const value = JSON.parse(cached) as { id?: string; name?: string; logo?: string; message?: string };
-        setShop({ id: value.id ?? "", name: value.name ?? "Commerce Studio", logo: value.logo ?? "" });
+        setShop({ id: value.id ?? "", name: value.name ?? "Studio", logo: value.logo ?? "" });
         if (value.message) setMessage(value.message);
       } catch {
         window.localStorage.removeItem(`commerce-studio:${slug}`);
@@ -135,7 +137,7 @@ export function CommerceShell({
       };
       if (stop) return;
       if (json.shop) {
-        const nextShop = { id: json.shop.id || "", name: json.shop.name || "Commerce Studio", logo: json.shop.logo || "" };
+        const nextShop = { id: json.shop.id || "", name: json.shop.name || "Studio", logo: json.shop.logo || "" };
         setShop(nextShop);
         if (json.shop.industry) setIndustry(json.shop.industry);
         if (typeof json.shop.catalogueReady === "boolean") setCatalogueReady(json.shop.catalogueReady);
@@ -205,7 +207,9 @@ export function CommerceShell({
   {!catalogueReady ? <CatalogueGate slug={slug} industry={industry} onReady={() => setCatalogueReady(true)} /> : null}
   <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 overflow-hidden">
     <aside className="hidden h-full min-h-0 w-56 shrink-0 overflow-y-auto border-r border-line px-3 py-4 lg:block">
-      <p className="px-3 text-sm font-semibold">Commerce Studio</p>
+      <div className="px-3">
+        <img src={STUDIO_LOGO} alt="NXTgen" className="h-8 w-auto max-w-[160px] object-contain" />
+      </div>
       <nav className="mt-4 space-y-1">
         <Link href={base} className={`flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm ${active("") ? "bg-canvas font-medium text-ink" : "text-muted"}`}>
           <LayoutDashboard className="h-4 w-4 shrink-0" aria-hidden />
@@ -259,8 +263,8 @@ export function CommerceShell({
       >
         <ShopMark name={shop.name} logo={shop.logo} />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-md font-medium">Commerce Studio</p>
-          <p className="truncate text-sm text-muted">{message}</p>
+          <img src={STUDIO_LOGO} alt="NXTgen" className="h-8 w-auto max-w-[140px] object-contain" />
+          <p className="truncate text-xs text-muted">{message}</p>
         </div>
         {batch && batch.total > 0 && batch.status === "running" ? (
           <Link href={`${base}/product-studio?batch=${batch.id}`} className="rounded-full border border-line px-3 py-1 text-xs">

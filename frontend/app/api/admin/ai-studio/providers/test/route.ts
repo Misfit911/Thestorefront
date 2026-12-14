@@ -15,7 +15,6 @@ export async function POST(request: Request) {
   if (!body?.providerId) return denied("Choose a provider", 400);
   const provider = (await listProviders()).find((item) => item.id === body.providerId);
   if (!provider) return denied("Save the provider and its key first", 404);
-  if (provider.kind === "local") return Response.json({ ok: true });
   if (!rateLimit(`provider-test:${gate.staff.userId}`, 10, 60 * 60 * 1000)) {
     return denied("Too many connection tests. Wait a while.", 429);
   }

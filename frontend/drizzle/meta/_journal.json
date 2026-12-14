@@ -204,6 +204,13 @@
       "when": 1797360000000,
       "tag": "0028_catalogue_ready",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797440000000,
+      "tag": "0029_remove_local_providers",
+      "breakpoints": true
     }
   ]
 }

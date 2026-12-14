@@ -22,6 +22,8 @@ export type GenerationInput = {
   mode?: "catalogue" | "commerce";
   priceKes?: number | null;
   stockQuantity?: number | null;
+  currency?: string;
+  brandAllowed?: boolean;
   seller?: SellerInput;
 };
 
@@ -41,7 +43,6 @@ type Completion = {
 export async function createAiProvider(config: ProviderConfig) {
   return {
     async testConnection() {
-      if (config.kind === "local") return { ok: true as const };
       try {
         if (config.kind === "gemini") await geminiTest(config);
         else await openAiTest(config);
@@ -52,7 +53,6 @@ export async function createAiProvider(config: ProviderConfig) {
       }
     },
     async generateProductDetails(input: GenerationInput): Promise<GeneratedProductCopy & { colourHex: { name: string; hex: string }[]; usage: Completion; commerce?: CommerceDraft }> {
-      if (config.kind === "local") throw new ProviderRequestError("unavailable", "local");
       const request = input.mode === "commerce" ? buildCommerceGenerationRequest(input) : buildGenerationRequest(input);
       const completion =
         config.kind === "gemini" ? await geminiComplete(config, input, request) : await openAiComplete(config, input, request);
@@ -97,7 +97,7 @@ async function geminiComplete(config: ProviderConfig, input: GenerationInput, re
         responseMimeType: "application/json",
         temperature: input.mode === "commerce" ? 0.3 : undefined,
         ...(input.mode === "commerce" ? { responseJsonSchema: commerceResponseSchema } : {}),
-        abortSignal: AbortSignal.timeout(120_000),
+        abortSignal: AbortSignal.timeout(60_000),
         ...geminiThinking(config.model, ThinkingLevel.MINIMAL),
       },
     });
@@ -171,7 +171,7 @@ async function openAiComplete(config: ProviderConfig, input: GenerationInput, re
 const commerceResponseSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["name", "subtitle", "description", "category", "gender", "kids", "membersOnly", "departments", "tags", "colours", "compareAtKes", "badge"],
+  required: ["name", "subtitle", "description", "category", "gender", "kids", "membersOnly", "departments", "tags", "colours", "priceKes", "compareAtKes", "badge"],
   properties: {
     name: { type: "string" },
     subtitle: { type: "string" },
@@ -202,6 +202,7 @@ const commerceResponseSchema = {
         properties: { name: { type: "string" }, hex: { type: "string" } },
       },
     },
+    priceKes: { anyOf: [{ type: "number" }, { type: "null" }] },
     compareAtKes: { anyOf: [{ type: "number" }, { type: "null" }] },
     badge: { type: "string", enum: ["", "new", "sale", "rare"] },
   },

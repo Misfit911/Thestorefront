@@ -66,7 +66,7 @@ const plans: Plan[] = [
     features: [
       "AI assistant",
       "Everything in Growth",
-      "Unlimited active products",
+      "Unlimited active products (Fair usage applies)",
       "Assisted product catalogue upload",
       "Customised storefront design",
       "Tailored business and checkout rules",

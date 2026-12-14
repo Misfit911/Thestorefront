@@ -8,7 +8,7 @@ export async function POST(_request: Request, context: { params: Promise<{ slug:
   const access = await requireCommerce(slug);
   if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
   const result = await sendPushToUser(access.store.id, access.gate.staff.userId, {
-    title: "Commerce Studio",
+    title: "Studio",
     body: "This is a test notification.",
     url: `/${slug}/studio`,
     storeId: access.store.id,

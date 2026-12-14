@@ -10,7 +10,7 @@ export async function GET(request: Request) {
   const studioStart = start.match(/^\/([a-z0-9]+(?:[_-][a-z0-9]+)*)\/studio\/?$/);
   if (studioStart) {
     const store = await getStoreBySlug(studioStart[1]).catch(() => null);
-    const name = store?.companyName ? `${store.companyName} Studio` : "Commerce Studio";
+    const name = store?.companyName ? `${store.companyName} Studio` : "Studio";
     const logo = resolveImageSrc(store?.logo) || "/mark.svg";
     const icon = logo.endsWith(".svg") ? logo : `/api/favicon?src=${encodeURIComponent(logo)}&size=192`;
     const iconLarge = logo.endsWith(".svg") ? logo : `/api/favicon?src=${encodeURIComponent(logo)}&size=512`;

@@ -148,7 +148,11 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
                 key={id}
                 type="button"
                 onClick={() => setFilter(id)}
-                className={`rounded-full px-3 py-1.5 text-sm ${filter === id ? "bg-ink text-black" : "bg-[#f6f6f6]"}`}
+                className={`rounded-full px-3 py-1.5 text-sm transition-colors ${
+                  filter === id
+                    ? "bg-ink text-studio-active"
+                    : "bg-canvas text-ink"
+                }`}
               >
                 {label}
               </button>

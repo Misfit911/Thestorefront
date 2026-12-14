@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { runLocalModel } from "@/components/admin/ai-studio-local";
+import { useEffect, useState } from "react";
 import { nameWithoutColour, colourHexFromValue } from "@/lib/ai-studio/generation";
 import { colourStockMatrix } from "@/lib/ai-studio/uploads";
 
@@ -127,7 +126,6 @@ type GenerationJob = {
   fallbackUsed: boolean;
   errorCategory: string;
   errorMessage: string;
-  localPrompt?: string | null;
   output?: DraftCopy | null;
 };
 
@@ -172,7 +170,6 @@ export function AiStudioCreate({
   const [photoErrors, setPhotoErrors] = useState<Record<string, string>>({});
   const [colourChoices, setColourChoices] = useState<string[]>(POPULAR_COLOURS);
   const [actionNote, setActionNote] = useState<string | null>(null);
-  const localStarted = useRef<string | null>(null);
 
   useEffect(() => {
     setColourChoices([...new Set([...POPULAR_COLOURS, ...savedColours()])].sort());
@@ -228,21 +225,6 @@ export function AiStudioCreate({
     }, 2000);
     return () => window.clearInterval(timer);
   }, [job?.id, job?.status, onError]);
-
-  useEffect(() => {
-    if (!job?.localPrompt || (job.status !== "pending" && job.status !== "processing")) return;
-    if (localStarted.current === job.id) return;
-    localStarted.current = job.id;
-    const prompt = job.localPrompt;
-    void runLocalModel(job.id, prompt, job.model, {
-      onProgress: (text) => setMessage(text),
-      onDone: (kind) => setMessage(kind === "error" ? "The on-device model could not finish. Trying the backup provider." : "Checking the on-device result."),
-    }).catch((reason: unknown) => {
-      const text = reason instanceof Error ? reason.message : "The on-device model could not finish";
-      setGenerationError(text);
-      onError(text);
-    });
-  }, [job?.id, job?.localPrompt, job?.model, job?.status, onError]);
 
   useEffect(() => {
     if (!session || job?.status !== "completed") return;
@@ -360,7 +342,6 @@ export function AiStudioCreate({
     setPrice("");
     setGenerationError(null);
     setMessage(null);
-    localStarted.current = null;
   }
 
   async function go() {

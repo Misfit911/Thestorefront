@@ -231,6 +231,15 @@ function sourceFor(_key: string, filled: boolean, provided: boolean): FieldSourc
   return "generated";
 }
 
+/** When the seller supplies no stock, default every variant to one unit. */
+function defaultStock(colours: { name: string }[], sizes: string[]): CommerceDraft["stock"] {
+  const names = colours.map((colour) => colour.name.trim()).filter(Boolean);
+  const labels = sizes.map((size) => size.trim()).filter(Boolean);
+  const colorNames = names.length > 0 ? names : [""];
+  const sizeLabels = labels.length > 0 ? labels : [""];
+  return colorNames.flatMap((colorName) => sizeLabels.map((sizeLabel) => ({ colorName, sizeLabel, quantity: 1 })));
+}
+
 function clip(value: unknown, limit: number) {
   if (typeof value === "number" && Number.isFinite(value)) return String(value).slice(0, limit);
   if (typeof value !== "string") return "";
@@ -401,6 +410,7 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
         colours: [],
         sizes: [],
         stock: [],
+        priceKes: null,
         compareAtKes: null,
         membersOnly: false,
         badge: "",
@@ -415,7 +425,8 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
   const rawRecord = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const ownedVariations = seller.variations.filter((section) => section.colour.trim() || section.sizes.some((row) => row.size.trim() || row.quantity != null));
   const providedPrice = seller.priceKes != null;
-  const priceKes = providedPrice ? seller.priceKes : null;
+  const modelPrice = typeof model.priceKes === "number" && model.priceKes > 0 ? model.priceKes : null;
+  const priceKes = providedPrice ? seller.priceKes : modelPrice;
   const providedSizes = ownedVariations.length > 0 ? ownedVariations.some((section) => section.sizes.some((row) => row.size.trim())) : seller.sizes.length > 0;
   const providedColours = ownedVariations.length > 0 ? ownedVariations.some((section) => section.colour.trim()) : seller.colours.length > 0;
   const sizes = providedSizes
@@ -445,6 +456,8 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
   } else if (providedStock && sizes.length > 0) {
     const names = colours.length > 0 ? colours.map((colour) => colour.name) : [""];
     stock = names.flatMap((colorName) => sizes.map((sizeLabel) => ({ colorName, sizeLabel, quantity: seller.stockQuantity ?? 0 })));
+  } else if (!providedStock) {
+    stock = defaultStock(colours, sizes);
   }
   const departments = assignments.slice(0, 5);
   const providedSku = seller.sku.trim().length > 0;
@@ -460,7 +473,7 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
     departments: departments.length > 0 ? "generated" : "missing",
     colours: sourceFor("colours", colours.length > 0, providedColours),
     sizes: sourceFor("sizes", sizes.length > 0, providedSizes),
-    stock: sourceFor("stock", stock.length > 0, providedStock),
+    stock: providedStock ? "provided" : "defaulted",
     badge: text(model.badge).length > 0 ? "generated" : "missing",
     compareAtKes: model.compareAtKes != null ? "generated" : "missing",
     membersOnly: "generated",

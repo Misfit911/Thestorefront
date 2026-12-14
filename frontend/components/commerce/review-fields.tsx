@@ -21,7 +21,7 @@ function catalogueDepartment(catalogue: ReviewCatalogue[], value: string) {
   return catalogue.find((item) => item.slug.toLowerCase() === key || item.name.toLowerCase() === key);
 }
 
-const OPTIONAL_MARKS = new Set(["compareAtKes", "tags", "membersOnly", "barcode", "weight", "sku", "seoTitle", "seoDescription", "marketing", "gender", "kids"]);
+const OPTIONAL_MARKS = new Set(["compareAtKes", "tags", "badge", "membersOnly", "barcode", "weight", "sku", "seoTitle", "seoDescription", "marketing", "gender", "kids"]);
 const REQUIRED_MARKS = new Set(["name", "subtitle", "description", "priceKes", "sizes", "stock", "colours", "departments"]);
 
 export type PublishValidationField = "name" | "subtitle" | "description" | "priceKes" | "departments" | "colours" | "sizes" | "stock";
@@ -70,6 +70,7 @@ function fieldPill(field: string, source: FieldSource | undefined, empty: boolea
   if (optional.has(field) && empty) return { text: "Optional", className: "bg-canvas text-muted" };
   if (required.has(field) && (empty || source === "missing")) return { text: "Missing", className: "bg-sale/15 text-sale" };
   if (source === "generated" && !empty) return { text: "Generated", className: "bg-canvas text-muted" };
+  if (source === "defaulted" && !empty) return { text: "Defaulted", className: "bg-canvas text-muted" };
   if (source === "provided") return { text: "Provided", className: "bg-canvas text-muted" };
   if (source === "edited") return { text: "Edited", className: "bg-canvas text-muted" };
   if (source === "verify") return { text: "Verify", className: "bg-canvas text-muted" };
@@ -167,7 +168,7 @@ export function ReviewFields({
       <Field field="name" label="Name" value={local.name} source={local.fields.name} invalid={publishInvalid.has("name")} onChange={(name) => stage({ name }, "name")} onBlur={() => commit()} />
       <Field field="subtitle" label="Subtitle" value={local.subtitle} source={local.fields.subtitle} invalid={publishInvalid.has("subtitle")} onChange={(subtitle) => stage({ subtitle }, "subtitle")} onBlur={() => commit()} />
       <Field field="priceKes" label={currency === "GBP" ? "Price in pounds" : "Price in KES"} value={local.priceKes ? String(local.priceKes) : ""} source={local.fields.priceKes} invalid={publishInvalid.has("priceKes")} onChange={(value) => stage({ priceKes: Number(value) || null }, "priceKes")} onBlur={() => commit()} onApprove={onApprove} />
-      <Field field="compareAtKes" label={currency === "GBP" ? "Compare-at price in pounds" : "Compare-at price in KES"} value={local.compareAtKes ? String(local.compareAtKes) : ""} source={local.fields.compareAtKes} onChange={(value) => stage({ compareAtKes: Number(value) || null }, "compareAtKes")} onBlur={() => commit()} />
+      <Field field="compareAtKes"  label={currency === "GBP" ? "Compare-at price in pounds" : "Compare-at price in KES"} value={local.compareAtKes ? String(local.compareAtKes) : ""} source={local.fields.compareAtKes} onChange={(value) => stage({ compareAtKes: Number(value) || null }, "compareAtKes")} onBlur={() => commit()} />
       {memberPrices ? (
         <>
           <label className="flex items-center gap-2 text-sm">

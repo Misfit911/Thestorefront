@@ -134,8 +134,8 @@ export function AuthScreen() {
       <main className="commerce-studio studio-auth grid min-h-dvh place-items-center overflow-y-auto px-4 py-10">
         <form onSubmit={(event) => void verify(event)} className="w-full max-w-md space-y-4 rounded-2xl border border-line bg-canvas p-5">
           <div>
-            <h1 className="text-xl font-semibold">Commerce Studio</h1>
-            <p className="mt-1 text-sm text-muted">Check your inbox and your spam folder for the verification code.</p>
+            <img src="/NXTgen_logo.png" alt="NXTgen" className="h-10 w-auto max-w-[180px] object-contain" />
+            <p className="mt-2 text-sm text-muted">Check your inbox and your spam folder for the verification code.</p>
           </div>
           <label className="block text-sm">
             Verification code
@@ -157,8 +157,8 @@ export function AuthScreen() {
     <main className="commerce-studio studio-auth grid min-h-dvh place-items-center overflow-y-auto px-4 py-10">
       <form onSubmit={(event) => void submit(event)} className="w-full max-w-md space-y-4 rounded-2xl border border-line bg-canvas p-5">
         <div>
-          <h1 className="text-xl font-semibold">Commerce Studio</h1>
-          <p className="mt-1 text-sm text-muted">{mode === "create" ? "Create a shop and start adding products." : "Sign in to your shop."}</p>
+          <img src="/NXTgen_logo.png" alt="NXTgen" className="h-10 w-auto max-w-[180px] object-contain" />
+          <p className="mt-2 text-sm text-muted">{mode === "create" ? "Create a shop and start adding products." : "Sign in to your shop."}</p>
         </div>
         {mode === "create" ? (
           <>

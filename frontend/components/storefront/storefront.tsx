@@ -324,7 +324,7 @@ function Shell() {
               key={highlight.id}
               type="button"
               onClick={() => (highlight.categoryName ? store.openCategory(highlight.categoryName) : store.scrollToCatalog())}
-              className="h-64 w-48 shrink-0 overflow-hidden md:h-80 md:w-60"
+              className="h-54 w-38 shrink-0 overflow-hidden md:h-80 md:w-60"
             >
               <MediaImage src={highlight.image} alt={highlight.categoryName} className="h-full w-full object-cover" />
             </button>

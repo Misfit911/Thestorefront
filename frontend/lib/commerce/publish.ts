@@ -52,7 +52,7 @@ export async function approveDraftField(gate: Gate, jobId: string, key: string) 
 async function assertModelConnected() {
   const providers = await listProviders();
   const primary = providers.find((provider) => provider.enabled && provider.isDefault && providerReady(provider));
-  if (!primary || primary.kind === "local") throw new GenerationActionError("The model is not connected.", 400);
+  if (!primary) throw new GenerationActionError("The model is not connected.", 400);
   const row = await providerSecret(primary.id);
   if (!row) throw new GenerationActionError("The model is not connected.", 400);
   try {

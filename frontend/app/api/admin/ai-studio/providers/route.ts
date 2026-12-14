@@ -22,7 +22,7 @@ export async function POST(request: Request) {
   if (!parsed.success) return denied(parsed.error.issues[0]?.message ?? "Check the provider details", 400);
   if (parsed.data.isDefault && parsed.data.isFallback) return denied("Choose a default or a fallback, not both on one provider", 400);
   try {
-    const apiKey = parsed.data.kind === "local" ? undefined : parsed.data.apiKey?.trim() || undefined;
+    const apiKey = parsed.data.apiKey?.trim() || undefined;
     const id = await saveProvider({ actorId: gate.staff.userId, ...parsed.data, apiKey });
     return Response.json({ ok: true, id });
   } catch (error) {

@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { AiStudioCreate, AiStudioDrafts } from "@/components/admin/ai-studio-create";
 import { DEFAULT_SYSTEM_PROMPT } from "@/lib/ai-studio/generation";
-import { LOCAL_MODEL_ID } from "@/lib/ai-studio/validators";
 
 type Role = "owner" | "administrator" | "content_editor";
 type Staff = { id: string; email: string; fullName: string; role: Role; storeId: string | null };
@@ -84,7 +83,7 @@ export function AiStudioPanel({
   return (
     <section className="rounded-2xl bg-white p-4 sm:p-5">
       <h2 className="text-lg font-medium">AI Product Studio</h2>
-      <a className="mt-1 inline-block text-sm underline" href="/studio">Open Commerce Studio</a>
+      <a className="mt-1 inline-block text-sm underline" href="/studio">Open Studio</a>
       <p className="mt-1 text-sm text-muted">
         {mode === "platform" ? "Platform" : "Store"}
       </p>
@@ -354,7 +353,7 @@ function Settings({
         {providers.map((provider) => (
           <li key={provider.id} className="rounded-xl border border-line p-3">
             <p className="font-medium">{provider.label}</p>
-            <p className="text-muted">{provider.kind} · {provider.model}{provider.kind === "local" ? " · on this computer" : provider.hasKey ? " · key saved" : " · no key"}{provider.isDefault ? " · default" : ""}{provider.isFallback ? " · fallback" : ""}{provider.enabled ? "" : " · disabled"}</p>
+            <p className="text-muted">{provider.kind} · {provider.model}{provider.hasKey ? " · key saved" : " · no key"}{provider.isDefault ? " · default" : ""}{provider.isFallback ? " · first backup" : ""}{provider.enabled ? "" : " · disabled"}</p>
             <div className="mt-2 flex gap-3">
               <button
                 type="button"
@@ -504,7 +503,6 @@ function ProviderForm({ onSaved, onError }: { onSaved: () => Promise<void>; onEr
   const [pending, setPending] = useState(false);
   const [kind, setKind] = useState("gemini");
   const [model, setModel] = useState("");
-  const local = kind === "local";
   return (
     <form
       className="grid gap-2 sm:grid-cols-2"
@@ -520,9 +518,9 @@ function ProviderForm({ onSaved, onError }: { onSaved: () => Promise<void>; onEr
             body: JSON.stringify({
               kind,
               label: form.get("label"),
-              endpoint: local ? "" : form.get("endpoint") || "",
-              model: local ? model || LOCAL_MODEL_ID : model,
-              apiKey: local ? "" : form.get("apiKey"),
+              endpoint: form.get("endpoint") || "",
+              model,
+              apiKey: form.get("apiKey"),
               enabled: form.get("enabled") === "on",
               isDefault: form.get("isDefault") === "on",
               isFallback: form.get("isFallback") === "on",
@@ -545,31 +543,20 @@ function ProviderForm({ onSaved, onError }: { onSaved: () => Promise<void>; onEr
           name="kind"
           value={kind}
           className="mt-1 w-full rounded-lg border border-line px-3 py-2"
-          onChange={(event) => {
-            const next = event.target.value;
-            setKind(next);
-            if (next === "local") setModel(LOCAL_MODEL_ID);
-            else if (model === LOCAL_MODEL_ID) setModel("");
-          }}
+          onChange={(event) => setKind(event.target.value)}
         >
           <option value="gemini">Gemini</option>
           <option value="openai">OpenAI</option>
           <option value="openai_compatible">OpenAI-compatible</option>
-          <option value="local">On this computer</option>
         </select>
       </label>
       <label className="block text-sm">Model<input name="model" required value={model} onChange={(event) => setModel(event.target.value)} className="mt-1 w-full rounded-lg border border-line px-3 py-2" placeholder="Configured per provider" /></label>
-      {local ? (
-        <p className="text-sm text-muted sm:col-span-2">This model runs in the browser and does not use an API key. The first run downloads it.</p>
-      ) : (
-        <>
-          <label className="block text-sm">Endpoint<input name="endpoint" className="mt-1 w-full rounded-lg border border-line px-3 py-2" placeholder="Leave empty for Gemini and OpenAI" /></label>
-          <label className="block text-sm sm:col-span-2">API key<input name="apiKey" type="password" required minLength={8} autoComplete="off" className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
-        </>
-      )}
+      <label className="block text-sm">Endpoint<input name="endpoint" className="mt-1 w-full rounded-lg border border-line px-3 py-2" placeholder="Leave empty for Gemini and OpenAI" /></label>
+      <label className="block text-sm sm:col-span-2">API key<input name="apiKey" type="password" required minLength={8} autoComplete="off" className="mt-1 w-full rounded-lg border border-line px-3 py-2" /></label>
       <label className="flex items-center gap-2 text-sm"><input name="enabled" type="checkbox" defaultChecked /> Enabled</label>
       <label className="flex items-center gap-2 text-sm"><input name="isDefault" type="checkbox" defaultChecked /> Default</label>
-      <label className="flex items-center gap-2 text-sm"><input name="isFallback" type="checkbox" /> Fallback</label>
+      <label className="flex items-center gap-2 text-sm"><input name="isFallback" type="checkbox" /> First backup</label>
+      <p className="text-xs text-muted sm:col-span-2">The default provider runs first. The first backup runs next, then every other enabled provider with a saved key.</p>
       <button type="submit" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-sm text-canvas disabled:opacity-50">{pending ? "Saving…" : "Add provider"}</button>
     </form>
   );

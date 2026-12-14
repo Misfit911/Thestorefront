@@ -44,12 +44,25 @@ export function classifyProviderException(error: unknown): ProviderFailure {
   return "unknown";
 }
 
-export function fallbackAllowed(category: ProviderFailure) {
-  return category === "timeout" || category === "unavailable" || category === "rate_limited";
+export function fallbackAllowed(_category: ProviderFailure) {
+  return true;
 }
 
-export function localFailureFallsBack(category: ProviderFailure) {
-  return category === "malformed" || category === "invalid_input" || category === "timeout" || category === "unavailable" || category === "unknown";
+export type ChainProvider = { id: string; enabled: boolean; isDefault: boolean; isFallback: boolean; hasKey: boolean };
+
+/**
+ * The provider chain: the requested provider first, then the first backup,
+ * then every other enabled provider with a key.
+ */
+export function providerSequence<T extends ChainProvider>(providers: T[], requestedProviderId: string | null): T[] {
+  const primary =
+    providers.find((provider) => provider.id === requestedProviderId) ??
+    providers.find((provider) => provider.enabled && provider.isDefault && provider.hasKey);
+  if (!primary) return [];
+  const backups = providers
+    .filter((provider) => provider.enabled && provider.hasKey && provider.id !== primary.id)
+    .sort((a, b) => Number(b.isFallback) - Number(a.isFallback));
+  return [primary, ...backups];
 }
 
 export function providerFailureMessage(category: ProviderFailure) {

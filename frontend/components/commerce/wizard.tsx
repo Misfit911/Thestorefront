@@ -477,6 +477,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
           <p className="text-xs text-muted">{batch.done} of {batch.total}</p>
         ) : null}
       </div>
+      
       <div className="flex w-full max-w-full items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {tabs.map(([id, label], index) => {
           const isCurrent = step === id;
@@ -488,12 +489,12 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                 type="button"
                 disabled={index > reached}
                 aria-current={isCurrent ? "step" : undefined}
-                className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors disabled:opacity-40 ${
+                className={`flex h-8 text-studio-active shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors disabled:opacity-40 ${
                   isCurrent
-                    ? "bg-ink text-[#07111f]"
+                    ? "bg-ink text-studio-active-text"
                     : isCompleted
-                      ? "border border-ink/50 bg-ink/10 text-ink"
-                      : "border border-line text-muted"
+                      ? "border border-ink/50 bg-muted text-canvas"
+                      : "border border-line text-muted" 
                 }`}
                 onClick={() => {
                   if (index > reached) return;
@@ -504,9 +505,9 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                 <span
                   className={`grid size-4 shrink-0 place-items-center rounded-full text-[10px] font-semibold ${
                     isCurrent
-                      ? "bg-[#07111f] text-ink"
+                      ? "bg-ink text-[var(--studio-active-text)]"
                       : isCompleted
-                        ? "bg-ink text-[#07111f]"
+                        ? "bg-ink text-studio-active-text"
                         : "border border-current"
                   }`}
                 >
@@ -518,7 +519,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
               {index < tabs.length - 1 ? (
                 <div
                   aria-hidden="true"
-                  className={`h-px w-3 shrink-0 sm:w-5 transition-colors ${
+                  className={`h-px w-3 shrink-0 transition-colors sm:w-5 ${
                     index < reached ? "bg-ink" : "bg-line"
                   }`}
                 />
@@ -527,6 +528,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
           );
         })}
       </div>
+
       {!storePrompt.trim() && (step === "generating" || step === "review") ? (
         <p className="rounded-xl border border-line bg-canvas px-3 py-2 text-sm">Add a store prompt in Settings to generate more accurate descriptions for the products.</p>
       ) : null}
@@ -704,9 +706,16 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       {step === "products" || step === "describe" ? (
         <div className="lg:sticky lg:bottom-4">
           {step === "products" ? (
-            <button type="button" disabled={!ready} className="h-12 w-full rounded-full bg-ink text-sm text-[#07111f] disabled:opacity-40" onClick={() => setStep("describe")}>Continue</button>
+            <button
+            type="button"
+            disabled={!ready}
+            className="h-12 w-full rounded-full bg-ink text-[var(--studio-active-text)] text-sm font-medium transition-opacity disabled:opacity-40"
+            onClick={() => setStep("describe")}
+          >
+            Continue
+          </button>
           ) : (
-            <button type="button" disabled={locks.busy("generate")} className="h-12 w-full rounded-full bg-ink text-sm text-[#07111f] disabled:opacity-40" onClick={() => void generate()}>{locks.busy("generate") ? "Starting…" : "Generate"}</button>
+            <button type="button" disabled={locks.busy("generate")} className="h-12 w-full rounded-full bg-ink text-sm text-canvas disabled:opacity-40" onClick={() => void generate()}>{locks.busy("generate") ? "Starting…" : "Generate"}</button>
           )}
         </div>
       ) : null}
@@ -718,7 +727,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
             <h2 className="text-lg font-semibold" aria-invalid={preview.draft.fields.name === "verify"}>{preview.draft.name}</h2>
             <p className="text-sm text-muted" aria-invalid={preview.draft.fields.subtitle === "verify"}>{preview.draft.subtitle}</p>
             <p className="mt-3 text-sm" aria-invalid={preview.draft.fields.description === "verify"}>{preview.draft.description}</p>
-            <p className="mt-3 text-sm font-medium" aria-invalid={preview.draft.fields.priceKes === "verify"}>KES {preview.draft.priceKes?.toLocaleString("en-KE")}</p>
+            <p className="mt-3 text-sm font-medium" aria-invalid={preview.draft.fields.priceKes === "verify"}>{preview.draft.priceKes ? formatMoney(Math.round(preview.draft.priceKes * 100), currency === "GBP" ? "GBP" : "KES") : ""}</p>
           </div>
         </div>
       ) : null}

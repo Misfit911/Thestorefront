@@ -167,6 +167,21 @@ html.dark .bg-canvas {
   color: #111111;
 }
 
+
+/* Active tab and button text */
+.commerce-studio {
+  --studio-active-text: #07111f;
+}
+
+.commerce-studio.light {
+  --studio-active-text: #ffffff;
+}
+
+/* Reusable text utility */
+.commerce-studio .text-studio-active {
+  color: var(--studio-active-text);
+}
+
 button,
 a,
 summary {
