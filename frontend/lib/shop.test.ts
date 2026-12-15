@@ -238,6 +238,7 @@ test("help answers use the live delivery fee, pickup, and refund window", async 
     logo: "/customs_kenya_logo.png",
     description: "Nike store in Nairobi.",
     socialUrl: "",
+    facebookPageLink: "",
     announcement: "",
     pickupAddress: "Nike Nairobi, Westlands",
     deliveryFeeCents: 45000,
