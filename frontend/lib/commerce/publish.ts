@@ -15,7 +15,7 @@ import { aiGenerationJobs, productImages } from "@/lib/db/schema";
 import { readUploadSession, replaceUploadDetails, retagOrphanPhotos } from "@/lib/db/ai-uploads";
 import { approveField, draftNeedsAttention, mergeGeneratedDraft, stockIsSellable, type CommerceDraft } from "@/lib/commerce/draft";
 import { canPublish } from "@/lib/commerce/access";
-import { publishInstagram, recordWebsitePost } from "@/lib/commerce/instagram";
+import { publishFacebook, publishInstagram, recordWebsitePost } from "@/lib/commerce/instagram";
 import { variantRules } from "@/lib/industries";
 import { kesToCents } from "@/lib/money";
 import { getStoreById } from "@/lib/db/queries";
@@ -103,7 +103,7 @@ export async function regenerateDraft(gate: Gate, sessionId: string, scope: stri
   return { ...next, draft: merged };
 }
 
-export async function publishDraft(gate: Gate, jobId: string, channel: "draft" | "website" | "instagram" | "all") {
+export async function publishDraft(gate: Gate, jobId: string, channel: "draft" | "website" | "instagram" | "facebook" | "all") {
   if (!canPublish(gate.staff.role)) throw new GenerationActionError("Only an owner or administrator can save this product.", 403);
   const current = await readCommerceDraft(jobId);
   if (!current?.draft || !canReadSession(gate, current.generation.storeId)) throw new GenerationActionError("Draft was not found", 404);
@@ -120,6 +120,7 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
     : current.draft;
   const website = channel === "website" || channel === "all";
   const instagram = channel === "instagram" || channel === "all";
+  const facebook = channel === "facebook" || channel === "all";
   if (channel !== "draft" && draftNeedsAttention(draft, rules)) {
     throw new GenerationActionError("Review every field marked verify before publishing.", 400);
   }
@@ -207,15 +208,23 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
   const results: { channel: string; ok: boolean; detail: string }[] = [
     { channel: "Shop", ok: true, detail: website ? "Published on the shop." : "Saved as a draft." },
   ];
-  if (instagram) {
+  if (instagram || facebook) {
     const images = await db.select({ image: productImages.image }).from(productImages).where(eq(productImages.productId, saved.productId));
     const imageKeys = images.map((row) => row.image).filter(Boolean);
     const captionBase = (draft.marketing ?? "").trim() || [draft.name, draft.subtitle, draft.description, `KES ${(draft.priceKes ?? 0).toLocaleString("en-KE")}`].filter(Boolean).join("\n\n");
     const caption = `${captionBase}\n\n${siteOrigin()}/${gate.slug}/p/${saved.productId}`;
-    const posted = imageKeys.length
-      ? await publishInstagram({ storeId: gate.studio.storeId, productId: saved.productId, imageKeys, caption, operationKey: `instagram:${jobId}` })
-      : { ok: false as const, detail: "Instagram needs a photograph." };
-    results.push({ channel: "Instagram", ok: posted.ok === true, detail: "detail" in posted && posted.detail ? posted.detail : posted.ok ? "Posted to Instagram." : "Instagram is not connected." });
+    if (instagram) {
+      const posted = imageKeys.length
+        ? await publishInstagram({ storeId: gate.studio.storeId, productId: saved.productId, imageKeys, caption, operationKey: `instagram:${jobId}` })
+        : { ok: false as const, detail: "Instagram needs a photograph." };
+      results.push({ channel: "Instagram", ok: posted.ok === true, detail: "detail" in posted && posted.detail ? posted.detail : posted.ok ? "Posted to Instagram." : "Instagram is not connected." });
+    }
+    if (facebook) {
+      const posted = imageKeys.length
+        ? await publishFacebook({ storeId: gate.studio.storeId, productId: saved.productId, imageKeys, caption, operationKey: `facebook:${jobId}` })
+        : { ok: false as const, detail: "Facebook needs a photograph." };
+      results.push({ channel: "Facebook", ok: posted.ok === true, detail: "detail" in posted && posted.detail ? posted.detail : posted.ok ? "Posted to Facebook." : "Facebook is not connected." });
+    }
   }
   return { productId: saved.productId, results };
 }

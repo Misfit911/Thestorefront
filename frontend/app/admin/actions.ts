@@ -46,8 +46,11 @@ import { reconcilePendingPayments } from "@/lib/reconcile-run";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { CUSTOMS_SLUG } from "@/lib/stores";
 import { db } from "@/lib/db";
-import { platformNotices, stores } from "@/lib/db/schema";
-import { eq } from "drizzle-orm";
+import { platformNotices, storeConnectionRequests, stores } from "@/lib/db/schema";
+import { sendPush } from "@/lib/alerts";
+import { eq, inArray } from "drizzle-orm";
+// import { platformNotices, stores } from "@/lib/db/schema";
+// import { eq } from "drizzle-orm";
 import {
   categoryInputSchema,
   departmentInputSchema,
@@ -125,7 +128,7 @@ export async function loginAction(_state: { error: string } | null, formData: Fo
     sameSite: "strict",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    ...(remember ? { maxAge: 60 * 60 * 24 * 30 } : {}),
+    maxAge: 60 * 60 * 24 * (remember ? 30 : 1),
   });
   redirect("/admin");
 }
@@ -154,7 +157,7 @@ export async function storeLoginAction(slug: string, _state: { error: string } |
     sameSite: "strict",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    ...(remember ? { maxAge: 60 * 60 * 24 * 30 } : {}),
+    maxAge: 60 * 60 * 24 * (remember ? 30 : 1),
   });
   redirect(`/${store.slug}/admin`);
 }
@@ -394,6 +397,20 @@ export async function sendNoticeAction(input: { storeIds: string[]; title: strin
     title: title.slice(0, 120),
     body: body.slice(0, 2000),
   })));
+  const storeRows = await db.select({ id: stores.id, slug: stores.slug }).from(stores).where(inArray(stores.id, storeIds));
+  const slugById = new Map(storeRows.map((s) => [s.id, s.slug]));
+  await Promise.all(storeIds.map((storeId) => sendPush(storeId, {
+    title: title.slice(0, 120),
+    body: (body || "You have a new system notice.").slice(0, 240),
+    url: slugById.get(storeId) ? `/${slugById.get(storeId)}/studio/alerts` : "/studio",
+    storeId,
+  }).catch(() => undefined)));
+  return { ok: true as const };
+}
+
+export async function markConnectionRequestsSeenAction() {
+  await requirePlatform();
+  await db.update(storeConnectionRequests).set({ seenAt: new Date() }).where(eq(storeConnectionRequests.status, "pending"));
   return { ok: true as const };
 }
 

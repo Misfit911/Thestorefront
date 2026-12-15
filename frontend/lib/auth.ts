@@ -3,7 +3,7 @@ const encoder = new TextEncoder();
 export const ADMIN_COOKIE = "nn_admin";
 export const STORE_ADMIN_COOKIE = "nn_store_admin";
 export const MEMBER_COOKIE = "nn_member";
-const SESSION_MS = 12 * 60 * 60 * 1000;
+const SESSION_MS = 24 * 60 * 60 * 1000;
 const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000;
 const MEMBER_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 

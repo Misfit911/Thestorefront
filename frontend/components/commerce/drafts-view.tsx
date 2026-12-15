@@ -291,7 +291,13 @@ export function DraftsView({ slug, products, catalogue, memberPrices = true, cur
       setDeleting(false);
     }
   }
-  const destinations = ["website", ...channels.filter((channel) => channel.connected).map((channel) => channel.provider), "all"];
+  const channelState = (provider: string) => channels.find((c) => c.provider === provider);
+  const destinations: { key: PublishChannel; label: string; disabled: boolean; hint?: string }[] = [
+    { key: "website", label: "Website", disabled: false },
+    { key: "instagram", label: "Instagram", disabled: !channelState("instagram")?.connected, hint: !channelState("instagram")?.connected ? "Connect Instagram in Settings" : undefined },
+    { key: "facebook", label: "Facebook", disabled: !channelState("facebook")?.connected, hint: !channelState("facebook")?.connected ? "Connect Facebook in Settings" : undefined },
+    { key: "all", label: "All", disabled: false },
+  ];
   return (
     <div className="space-y-3">
       <h1 className="text-lg font-semibold">Drafts</h1>
@@ -361,7 +367,7 @@ function DraftEditor({
   slug: string;
   id: string;
   catalogue: ReviewCatalogue[];
-  destinations: string[];
+  destinations: { key: PublishChannel; label: string; disabled: boolean; hint?: string }[];
   memberPrices?: boolean;
   currency?: string;
   industry?: string;
@@ -563,9 +569,12 @@ function DraftEditor({
         <button type="button" disabled={locks.busy(`save:${id}`)} className="h-11 rounded-full border border-line px-4 text-sm" onClick={() => void persist("draft")}>{locks.busy(`save:${id}`) ? "Saving…" : "Save draft"}</button>
         <details ref={menu} className="relative">
           <summary className="grid h-11 cursor-pointer list-none place-items-center rounded-full bg-ink px-4 text-sm text-[#07111f]" onClick={(event) => { if (locks.pending?.startsWith(`publish:${id}`)) event.preventDefault(); }}>{locks.pending?.startsWith(`publish:${id}`) ? "Publishing…" : "Publish"}</summary>
-          <div className="absolute right-0 z-30 mt-1 w-44 rounded-lg border border-line bg-canvas p-1 text-sm shadow">
+          <div className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-line bg-canvas p-1 text-sm shadow">
             {destinations.map((channel) => (
-              <button key={channel} type="button" disabled={Boolean(locks.pending?.startsWith(`publish:${id}`))} className="block w-full rounded px-2 py-2 text-left disabled:opacity-50" onClick={() => { menu.current?.removeAttribute("open"); void persist(channel as PublishChannel); }}>{CHANNEL_LABEL[channel] ?? channel}</button>
+              <button key={channel.key} type="button" disabled={channel.disabled || Boolean(locks.pending?.startsWith(`publish:${id}`))} title={channel.hint} className="block w-full rounded px-2 py-2 text-left disabled:opacity-50" onClick={() => { if (channel.disabled) return; menu.current?.removeAttribute("open"); void persist(channel.key); }}>
+                <span className="block">{channel.label}</span>
+                {channel.hint ? <span className="block text-[11px] text-muted">{channel.hint}</span> : null}
+              </button>
             ))}
           </div>
         </details>

@@ -12,14 +12,24 @@ export function CookieBar() {
   const [optional, setOptional] = useState(false);
 
   useEffect(() => {
-    setChoice(window.localStorage.getItem(KEY));
-    setReady(true);
+    try {
+      setChoice(window.localStorage.getItem(KEY));
+    } catch {
+      // Storage is blocked by browser settings; fall back to "necessary" so the banner closes cleanly
+      setChoice("necessary");
+    } finally {
+      setReady(true);
+    }
   }, []);
 
   if (!ready || choice) return null;
 
   function save(value: "all" | "necessary") {
-    window.localStorage.setItem(KEY, value);
+    try {
+      window.localStorage.setItem(KEY, value);
+    } catch {
+      // Ignore write failure when storage is blocked
+    }
     setChoice(value);
   }
 

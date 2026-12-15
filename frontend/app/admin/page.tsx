@@ -3,8 +3,8 @@ import { ensureLegacyStorePasswords } from "@/lib/db/mutations";
 import { runDueAlerts } from "@/lib/alerts";
 import { countPlacedOrders, getAdminCatalog, listManageStores, listPendingApplications, listUnseenStockAlerts, loadPlatformSettings, storeOrderStats } from "@/lib/db/queries";
 import { db } from "@/lib/db";
-import { platformNotices } from "@/lib/db/schema";
-import { inArray } from "drizzle-orm";
+import { platformNotices, storeConnectionRequests } from "@/lib/db/schema";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -14,14 +14,26 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   try {
     await ensureLegacyStorePasswords();
     await runDueAlerts();
-    const [platform, stores, applications, alerts, placedCount, instagramRequests] = await Promise.all([
+    const [platform, stores, applications, alerts, placedCount, legacyRequests, connectionRequests] = await Promise.all([
       loadPlatformSettings(),
       listManageStores(),
       listPendingApplications(),
       listUnseenStockAlerts(null),
       countPlacedOrders(null),
-      db.select({ id: platformNotices.id, title: platformNotices.title, body: platformNotices.body }).from(platformNotices).where(inArray(platformNotices.target, ["instagram", "application"])),
+      db.select({ id: platformNotices.id, title: platformNotices.title, body: platformNotices.body }).from(platformNotices).where(inArray(platformNotices.target, ["instagram", "application", "connection_request"])),
+      db.select().from(storeConnectionRequests).where(and(eq(storeConnectionRequests.status, "pending"), isNull(storeConnectionRequests.seenAt))),
     ]);
+    const requestItems = [
+      ...connectionRequests.map((r) => ({
+        id: r.id,
+        title: `${r.provider === "instagram" ? "Instagram" : "Facebook"} connection request`,
+        body: `Instagram link: ${r.instagramLink || "(not set)"}. Facebook page link: ${r.facebookPageLink || "(not set)"}.`,
+      })),
+      ...legacyRequests.map((r) => ({ id: r.id, title: r.title, body: r.body })),
+    ];
+    // de-dupe by id
+    const seenIds = new Set<string>();
+    const deduped = requestItems.filter((r) => (seenIds.has(r.id) ? false : (seenIds.add(r.id), true)));
     const selected = query.store ? stores.find((store) => store.slug === query.store) ?? null : null;
     const data = selected ? await getAdminCatalog(selected.id) : null;
     const storeAlerts = selected ? alerts.filter((alert) => alert.storeId === selected.id) : alerts;
@@ -32,7 +44,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         stores={stores}
         data={data}
         applications={applications}
-        instagramRequests={instagramRequests}
+        instagramRequests={deduped}
         alerts={storeAlerts}
         placedCount={selected ? await countPlacedOrders(selected.id) : placedCount}
         orderStats={selected ? await storeOrderStats(selected.id) : { todayCents: 0, placedCents: 0 }}

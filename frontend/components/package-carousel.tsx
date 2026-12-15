@@ -108,6 +108,7 @@ export function PackageCarousel() {
   }
 
   return (
+    <div className="w-full overflow-x-clip">
     <section aria-label="Plans" className="mx-auto flex w-full  max-w-4xl flex-col px-2 py-6 sm:px-4 sm:py-10">
       <div
         role="region"
@@ -167,13 +168,13 @@ export function PackageCarousel() {
                       {plan.popular ? "Most Popular" : plan.kicker}
                     </span>
 
-                    <h2 className="text-3xl font-bold leading-tight">{plan.name}</h2>
-                    <span className="text-xl leading-snug">{plan.price}/mo</span>
+                    <h2 className="text-[30px] font-bold leading-tight">{plan.name}</h2>
+                    <span className="text-[20px] leading-snug">{plan.price}/mo</span>
 
-                    <p className="grow-0 text-xs leading-5 opacity-60">{plan.note}</p>
-                    <p className="grow-0 text-xs leading-5">{plan.setup}</p>
+                    <p className="grow-0 text-[12px] leading-5 opacity-60">{plan.note}</p>
+                    <p className="grow-0 text-[12px] leading-5">{plan.setup}</p>
 
-                    <ul className="mt-6 flex flex-col gap-2 text-sm leading-5">
+                    <ul className="mt-6 flex flex-col gap-2 text-[14px] leading-5">
                       {plan.features.map((feature) => (
                         <li key={feature} className="flex items-start">
                           <Tick />
@@ -213,5 +214,6 @@ export function PackageCarousel() {
         })}
       </div>
     </section>
+    </div>
   );
 }

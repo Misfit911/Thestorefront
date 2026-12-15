@@ -1,7 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { decryptSecret, encryptSecret } from "@/lib/ai-studio/crypto";
 import { db } from "@/lib/db";
-import { channelPosts, platformNotices, productImages, products, socialAccounts, stores } from "@/lib/db/schema";
+import { channelPosts, platformNotices, productImages, products, socialAccounts, storeConnectionRequests, stores } from "@/lib/db/schema";
 import { getObject, publicObjectUrl, putPublicObject } from "@/lib/storage";
 import { siteOrigin } from "@/lib/site";
 
@@ -9,15 +9,26 @@ export const CHANNELS = ["instagram", "facebook", "x"] as const;
 export type Channel = (typeof CHANNELS)[number];
 
 export async function listChannels(storeId: string) {
-  const rows = await db.select().from(socialAccounts).where(eq(socialAccounts.storeId, storeId));
+  const [rows, storeRows, pendingRows] = await Promise.all([
+    db.select().from(socialAccounts).where(eq(socialAccounts.storeId, storeId)),
+    db.select().from(stores).where(eq(stores.id, storeId)).limit(1),
+    db.select({ provider: storeConnectionRequests.provider }).from(storeConnectionRequests).where(and(eq(storeConnectionRequests.storeId, storeId), eq(storeConnectionRequests.status, "pending"))),
+  ]);
+  const store = storeRows[0];
+  const pending = new Set(pendingRows.map((row) => row.provider));
+  const fbReady = Boolean(store?.fbPageId?.trim() && store?.fbAccessCiphertext && store?.fbAccessIv && store?.fbAccessAuthTag);
+  const igReady = Boolean(store?.igUserCiphertext && store?.igUserIv && store?.igUserAuthTag && store?.igAccessCiphertext && store?.igAccessIv && store?.igAccessAuthTag);
   return CHANNELS.map((provider) => {
     const row = rows.find((item) => item.provider === provider);
+    const connected = row?.status === "connected" || (provider === "facebook" && fbReady) || (provider === "instagram" && row?.status === "connected");
     return {
       provider,
-      status: row?.status ?? "disconnected",
-      accountName: row?.accountName ?? "",
-      connected: row?.status === "connected",
-      connectable: provider === "instagram",
+      status: connected ? "connected" : pending.has(provider) ? "requested" : row?.status ?? "disconnected",
+      accountName: row?.accountName ?? (provider === "facebook" && fbReady ? "Facebook page" : ""),
+      connected,
+      requested: pending.has(provider) && !connected,
+      connectable: provider === "instagram" || provider === "facebook",
+      configured: provider === "instagram" ? igReady : provider === "facebook" ? fbReady : false,
     };
   });
 }
@@ -101,29 +112,104 @@ export function openInstagramUserId(row: { igUserCiphertext: string; igUserIv: s
   }
 }
 
+export function sealSecret(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return { ciphertext: "", iv: "", authTag: "" };
+  const secret = encryptSecret(trimmed);
+  return { ciphertext: secret.ciphertext, iv: secret.iv, authTag: secret.authTag };
+}
+
+export function openSecret(row: { ciphertext: string; iv: string; authTag: string }) {
+  if (!row.ciphertext || !row.iv || !row.authTag) return "";
+  try {
+    return decryptSecret(row);
+  } catch {
+    return "";
+  }
+}
+
+async function ensureConnectionRequest(storeId: string, provider: "instagram" | "facebook", store: { companyName: string; socialUrl: string; fbPageLink: string }) {
+  const [existing] = await db
+    .select({ id: storeConnectionRequests.id, status: storeConnectionRequests.status })
+    .from(storeConnectionRequests)
+    .where(and(eq(storeConnectionRequests.storeId, storeId), eq(storeConnectionRequests.provider, provider), eq(storeConnectionRequests.status, "pending")))
+    .limit(1);
+  if (!existing) {
+    await db.insert(storeConnectionRequests).values({
+      id: crypto.randomUUID(),
+      storeId,
+      provider,
+      instagramLink: store.socialUrl ?? "",
+      facebookPageLink: store.fbPageLink ?? "",
+      status: "pending",
+    });
+    await db.insert(platformNotices).values({
+      id: crypto.randomUUID(),
+      storeId,
+      title: `${provider === "instagram" ? "Instagram" : "Facebook"} connection request`,
+      body: `${store.companyName} requested ${provider === "instagram" ? "Instagram" : "Facebook"} connection. Instagram link: ${store.socialUrl || "(not set)"}. Facebook page link: ${store.fbPageLink || "(not set)"}.`,
+      target: "connection_request",
+    });
+    try {
+      const { sendPush } = await import("@/lib/alerts");
+      // push to store (and platform subs receive store-targeted pushes too via sendPush query)
+      await sendPush(storeId, {
+        title: "Connection request sent",
+        body: `Your ${provider === "instagram" ? "Instagram" : "Facebook"} connection request was sent.`,
+        url: "/studio/settings",
+        storeId,
+      });
+    } catch { /* best effort */ }
+  }
+  return { requested: true as const };
+}
+
+export async function requestChannelConnection(storeId: string, provider: "instagram" | "facebook") {
+  const [store] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
+  if (!store) return { error: "This shop could not be found." as const };
+  const link = provider === "instagram" ? store.socialUrl.trim() : store.fbPageLink.trim();
+  if (!link) {
+    return {
+      error: provider === "instagram"
+        ? "add instagram account link/facebook page link in the business profile in settings then try again"
+        : "add instagram account link/facebook page link in the business profile in settings then try again",
+      missingLink: true as const,
+      provider,
+    };
+  }
+  const credsReady = provider === "instagram"
+    ? Boolean(store.igUserCiphertext && store.igUserIv && store.igUserAuthTag && store.igAccessCiphertext && store.igAccessIv && store.igAccessAuthTag)
+    : Boolean(store.fbPageId?.trim() && store.fbAccessCiphertext && store.fbAccessIv && store.fbAccessAuthTag);
+  if (!credsReady) {
+    await ensureConnectionRequest(storeId, provider, { companyName: store.companyName, socialUrl: store.socialUrl, fbPageLink: store.fbPageLink });
+    return { requested: true as const, message: "connection request sent" };
+  }
+  // credentials exist - try to connect/mark connected
+  if (provider === "instagram") return connectInstagram(storeId);
+  // facebook: mark connected via social_accounts record
+  const existing = await db.select({ id: socialAccounts.id }).from(socialAccounts).where(and(eq(socialAccounts.storeId, storeId), eq(socialAccounts.provider, "facebook"))).limit(1);
+  const values = { status: "connected", accountName: "Facebook page", externalId: store.fbPageId.trim(), connectedAt: new Date() };
+  if (existing[0]) await db.update(socialAccounts).set(values).where(eq(socialAccounts.id, existing[0].id));
+  else await db.insert(socialAccounts).values({ id: crypto.randomUUID(), storeId, provider: "facebook", ...values, ciphertext: null, iv: null, authTag: null });
+  return { ok: true as const, accountName: "Facebook page" };
+}
+
 export async function connectInstagram(storeId: string) {
   const [store] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
   if (!store) return { error: "This shop could not be found." as const };
   const userId = openInstagramUserId(store);
-  if (!userId) {
-    const [existing] = await db
-      .select({ id: platformNotices.id })
-      .from(platformNotices)
-      .where(and(eq(platformNotices.storeId, storeId), eq(platformNotices.target, "instagram")))
-      .limit(1);
-    if (!existing) {
-      await db.insert(platformNotices).values({
-        id: crypto.randomUUID(),
-        storeId,
-        title: "Instagram connection",
-        body: `${store.companyName} asked to connect Instagram. Add its Instagram user id on the Stores tab.`,
-        target: "instagram",
-      });
+  const storeToken = openSecret({ ciphertext: store.igAccessCiphertext ?? "", iv: store.igAccessIv ?? "", authTag: store.igAccessAuthTag ?? "" });
+  if (!userId || !storeToken) {
+    if (!store.socialUrl.trim()) {
+      return {
+        error: "add instagram account link/facebook page link in the business profile in settings then try again" as const,
+        missingLink: true as const,
+      };
     }
-    return { requested: true as const, message: "This shop has no Instagram user id yet. The platform studio has been asked to add one." };
+    await ensureConnectionRequest(storeId, "instagram", { companyName: store.companyName, socialUrl: store.socialUrl, fbPageLink: store.fbPageLink });
+    return { requested: true as const, message: "connection request sent" };
   }
-  const token = process.env.IG_ACCESS_TOKEN?.trim();
-  if (!token) return { error: "Add IG_ACCESS_TOKEN for this server before connecting Instagram." as const };
+  const token = storeToken;
   let externalId = userId;
   let accountName = "";
   const lookup = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(externalId)}?fields=id,username&access_token=${encodeURIComponent(token)}`);
@@ -194,28 +280,61 @@ export async function publishInstagram(input: { storeId: string; productId: stri
     .from(socialAccounts)
     .where(and(eq(socialAccounts.storeId, input.storeId), eq(socialAccounts.provider, "instagram"), eq(socialAccounts.status, "connected")))
     .limit(1);
-  if (!account?.ciphertext || !account.iv || !account.authTag || !account.externalId) {
+  const [store] = await db.select().from(stores).where(eq(stores.id, input.storeId)).limit(1);
+  const token = account?.ciphertext && account.iv && account.authTag
+    ? decryptSecret({ ciphertext: account.ciphertext, iv: account.iv, authTag: account.authTag })
+    : openSecret({ ciphertext: store?.igAccessCiphertext ?? "", iv: store?.igAccessIv ?? "", authTag: store?.igAccessAuthTag ?? "" }) || process.env.IG_ACCESS_TOKEN?.trim() || "";
+  const externalId = account?.externalId || openInstagramUserId(store ?? { igUserCiphertext: "", igUserIv: "", igUserAuthTag: "" });
+  if (!token || !externalId) {
     return { skipped: true as const };
   }
-  const token = decryptSecret({ ciphertext: account.ciphertext, iv: account.iv, authTag: account.authTag });
   try {
     const urls = (await Promise.all(input.imageKeys.map((key) => publicImageUrl(key)))).filter(Boolean);
     if (urls.length === 0) return { ok: false as const, detail: "Instagram needs a public photograph." };
     const caption = input.caption.slice(0, 2200);
     const creationId = urls.length === 1
-      ? await graphPost(`${account.externalId}/media`, { image_url: urls[0], caption, access_token: token })
-      : await graphPost(`${account.externalId}/media`, {
+      ? await graphPost(`${externalId}/media`, { image_url: urls[0], caption, access_token: token })
+      : await graphPost(`${externalId}/media`, {
           media_type: "CAROUSEL",
-          children: (await Promise.all(urls.map((url) => graphPost(`${account.externalId}/media`, { image_url: url, is_carousel_item: true, access_token: token })))).join(","),
+          children: (await Promise.all(urls.map((url) => graphPost(`${externalId}/media`, { image_url: url, is_carousel_item: true, access_token: token })))).join(","),
           caption,
           access_token: token,
         });
-    const mediaId = await graphPost(`${account.externalId}/media_publish`, { creation_id: creationId, access_token: token });
+    const mediaId = await graphPost(`${externalId}/media_publish`, { creation_id: creationId, access_token: token });
     await recordPost({ storeId: input.storeId, productId: input.productId, provider: "instagram", status: "published", detail: mediaId, operationKey: input.operationKey });
     return { ok: true as const, detail: "Posted to Instagram." };
   } catch (error) {
     const detail = error instanceof Error ? error.message : "Instagram could not be reached";
     await recordPost({ storeId: input.storeId, productId: input.productId, provider: "instagram", status: "failed", detail, operationKey: input.operationKey });
+    return { ok: false as const, detail };
+  }
+}
+
+export async function publishFacebook(input: { storeId: string; productId: string; imageKeys: string[]; caption: string; operationKey?: string }) {
+  if (input.operationKey) {
+    const [existing] = await db.select().from(channelPosts).where(and(eq(channelPosts.storeId, input.storeId), eq(channelPosts.operationKey, input.operationKey))).limit(1);
+    if (existing?.status === "published") return { ok: true as const, detail: existing.detail };
+    if (existing && existing.status !== "failed") return { ok: false as const, detail: "This publish is already in progress. It was not sent again." };
+  }
+  const [store] = await db.select().from(stores).where(eq(stores.id, input.storeId)).limit(1);
+  const token = openSecret({ ciphertext: store?.fbAccessCiphertext ?? "", iv: store?.fbAccessIv ?? "", authTag: store?.fbAccessAuthTag ?? "" });
+  const pageId = store?.fbPageId?.trim() ?? "";
+  if (!token || !pageId) return { skipped: true as const };
+  try {
+    const urls = (await Promise.all(input.imageKeys.map((key) => publicImageUrl(key)))).filter(Boolean);
+    if (urls.length === 0) return { ok: false as const, detail: "Facebook needs a public photograph." };
+    let postId = "";
+    if (urls.length === 1) {
+      postId = await graphPost(`${pageId}/photos`, { url: urls[0], caption: input.caption.slice(0, 5000), access_token: token });
+    } else {
+      const attached = await Promise.all(urls.map(async (url) => ({ media_fbid: await graphPost(`${pageId}/photos`, { url, published: false, access_token: token }) })));
+      postId = await graphPost(`${pageId}/feed`, { message: input.caption.slice(0, 5000), attached_media: attached, access_token: token });
+    }
+    await recordPost({ storeId: input.storeId, productId: input.productId, provider: "facebook", status: "published", detail: postId, operationKey: input.operationKey });
+    return { ok: true as const, detail: "Posted to Facebook." };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "Facebook could not be reached";
+    await recordPost({ storeId: input.storeId, productId: input.productId, provider: "facebook", status: "failed", detail, operationKey: input.operationKey });
     return { ok: false as const, detail };
   }
 }
@@ -244,13 +363,21 @@ export async function publishSavedProduct(input: {
   channel: "website" | "instagram" | "facebook" | "x" | "all";
   operationKey: string;
 }) {
-  const connected = (await listChannels(input.storeId)).filter((item) => item.connected).map((item) => item.provider);
+  const channels = await listChannels(input.storeId);
+  const connected = channels.filter((item) => item.connected).map((item) => item.provider);
   const website = input.channel === "website" || input.channel === "all";
-  const socials = input.channel === "all" ? connected : input.channel === "website" ? [] : [input.channel];
+  const socials = input.channel === "all"
+    ? connected.filter((provider) => provider === "instagram" || provider === "facebook")
+    : input.channel === "website" ? [] : [input.channel];
   const results: { channel: string; ok: boolean; detail: string }[] = [];
   if (website) {
     await recordWebsitePost(input.storeId, input.productId, "published", "Published on the shop.", `website:${input.operationKey}`);
     results.push({ channel: "Website", ok: true, detail: "Published on the shop." });
+  }
+  if (input.channel === "all") {
+    for (const provider of ["instagram", "facebook"] as const) {
+      if (!connected.includes(provider)) results.push({ channel: CHANNEL_LABEL[provider], ok: false, detail: `${CHANNEL_LABEL[provider]} was skipped because it is not connected.` });
+    }
   }
   const captionBase = input.marketing.trim() || [input.name, input.subtitle, input.description, `KES ${input.priceKes.toLocaleString("en-KE")}`].filter(Boolean).join("\n\n");
   const caption = `${captionBase}\n\n${siteOrigin()}/${input.slug}/p/${input.productId}`;
@@ -263,6 +390,15 @@ export async function publishSavedProduct(input: {
       const ok = "ok" in posted && posted.ok === true;
       const detail = "detail" in posted && posted.detail ? posted.detail : ok ? "Posted to Instagram." : "skipped" in posted ? "Instagram is not connected." : "Instagram could not be posted.";
       results.push({ channel: "Instagram", ok, detail });
+      continue;
+    }
+    if (provider === "facebook") {
+      const posted = input.imageKeys.length
+        ? await publishFacebook({ storeId: input.storeId, productId: input.productId, imageKeys: input.imageKeys, caption, operationKey: `facebook:${input.operationKey}` })
+        : { ok: false as const, detail: "Facebook needs a photograph." };
+      const ok = "ok" in posted && posted.ok === true;
+      const detail = "detail" in posted && posted.detail ? posted.detail : ok ? "Posted to Facebook." : "skipped" in posted ? "Facebook is not connected." : "Facebook could not be posted.";
+      results.push({ channel: "Facebook", ok, detail });
       continue;
     }
     await recordPost({ storeId: input.storeId, productId: input.productId, provider, status: "failed", detail: `${label} posting is not available yet.`, operationKey: `${provider}:${input.operationKey}` });

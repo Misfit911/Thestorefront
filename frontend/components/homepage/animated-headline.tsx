@@ -29,7 +29,7 @@ export function AnimatedHeadline() {
       setTimeout(() => {
         setActiveIndex(0);
         setCycle((previous) => previous + 1);
-      }, 30_000),
+      }, 20_000),
     ];
 
     return () => timers.forEach(clearTimeout);

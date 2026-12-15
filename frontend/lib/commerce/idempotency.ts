@@ -2,12 +2,11 @@ import { createHash } from "node:crypto";
 import { and, eq, lt } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { idempotencyRecords } from "@/lib/db/schema";
+import { decideIdempotencyReplay } from "@/lib/commerce/idempotency-decision";
 
 export function requestFingerprint(payload: unknown) {
   return createHash("sha256").update(JSON.stringify(payload ?? {})).digest("hex");
 }
-
-type Outcome<T> = { status: number; body: T };
 
 export async function withIdempotency<T = Record<string, unknown>>(input: {
   key?: string | null;
@@ -29,30 +28,31 @@ export async function withIdempotency<T = Record<string, unknown>>(input: {
     eq(idempotencyRecords.idempotencyKey, key),
   );
   const [existing] = await db.select().from(idempotencyRecords).where(scope).limit(1);
-  if (existing && existing.fingerprint !== fingerprint) {
+  const decision = decideIdempotencyReplay(existing ? { status: existing.status, fingerprint: existing.fingerprint, response: existing.response } : null, fingerprint);
+  if (decision.action === "mismatch") {
     return { status: 409, body: { error: "This idempotency key was already used for a different request." } };
   }
-  if (existing?.status === "completed" && existing.response) return { status: 200, body: existing.response as T };
-  if (existing?.status === "processing" && now.getTime() - existing.updatedAt.getTime() < 120_000) {
-    return { status: 202, body: { error: "This request is already being processed." } };
+  if (decision.action === "replay") return { status: 200, body: decision.body as T };
+  if (decision.action === "processing") {
+    return { status: 409, body: { error: "This request did not finish. Refresh and try again." } };
   }
-  if (existing) {
-    await db.update(idempotencyRecords).set({ status: "processing", fingerprint, response: null, updatedAt: now }).where(eq(idempotencyRecords.id, existing.id));
-  } else {
-    try {
-      await db.insert(idempotencyRecords).values({
-        id: crypto.randomUUID(),
-        idempotencyKey: key,
-        storeId: input.storeId,
-        userId: input.userId || "",
-        operation: input.operation,
-        fingerprint,
-        status: "processing",
-        expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
-      });
-    } catch {
-      return { status: 202, body: { error: "This request is already being processed." } };
-    }
+  if (decision.action === "failed") {
+    const body = decision.body && typeof decision.body === "object" ? decision.body as { error?: string } : { error: "The operation failed" };
+    return { status: 409, body: { error: body.error || "The operation failed" } };
+  }
+  try {
+    await db.insert(idempotencyRecords).values({
+      id: crypto.randomUUID(),
+      idempotencyKey: key,
+      storeId: input.storeId,
+      userId: input.userId || "",
+      operation: input.operation,
+      fingerprint,
+      status: "processing",
+      expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+    });
+  } catch {
+    return { status: 409, body: { error: "This request is already being processed." } };
   }
   try {
     const result = await input.run();

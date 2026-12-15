@@ -7,6 +7,7 @@ import { publishValidationFields, publishValidationMessage, ReviewFields } from 
 import { Toast } from "@/components/commerce/toast";
 import { VariationEditor } from "@/components/commerce/variations";
 import { useActionLocks } from "@/lib/commerce/lock";
+import { isTerminalUploadSessionError, navigationConfirms, reconcileItemActions, shouldApplyEdit, studioExitRisk, type ItemActionState, type ReviewSaveState } from "@/lib/commerce/studio-sync";
 import { duplicateSizeMessage, emptyVariation, sellerFromVariations, type CommerceDraft, type ColourVariation, type SellerInput } from "@/lib/commerce/draft";
 import { variantLabels } from "@/lib/industries";
 import { formatMoney } from "@/lib/money";
@@ -63,19 +64,39 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   const [confirmDelete, setConfirmDelete] = useState<Item | null>(null);
   const [publishValidationIds, setPublishValidationIds] = useState<Set<string>>(() => new Set());
   const [instagramOn, setInstagramOn] = useState(false);
+  const [channels, setChannels] = useState<{ provider: string; connected: boolean }[]>([]);
+  const [reviewSaveState, setReviewSaveState] = useState<Record<string, ReviewSaveState>>({});
+  const [itemActionState, setItemActionState] = useState<Record<string, ItemActionState>>({});
+  const [bulkAction, setBulkAction] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [leaveReady, setLeaveReady] = useState(false);
+  const [discardPrompt, setDiscardPrompt] = useState<{ count: number; noun: string; resolve: (value: boolean) => void } | null>(null);
+  const channelConnected = (provider: string) => channels.some((channel) => channel.provider === provider && channel.connected);
   const cards = useRef<Record<string, HTMLElement | null>>({});
-  const flushReview = useRef<(() => Promise<CommerceDraft | void>) | null>(null);
+  const flushReview = useRef<(() => Promise<CommerceDraft>) | null>(null);
   const locks = useActionLocks();
   const batchRef = useRef(batch);
   const stepRef = useRef(step);
+  const openRef = useRef<string | null>(null);
+  const reviewSaveStateRef = useRef<Record<string, ReviewSaveState>>({});
+  const bulkActionRef = useRef<string | null>(null);
+  const publishQueueRef = useRef<string[]>([]);
+  const itemActionStateRef = useRef<Record<string, ItemActionState>>({});
+  const lockPendingRef = useRef<string | null>(null);
+  const editEpochRef = useRef<Record<string, number>>({});
   batchRef.current = batch;
   stepRef.current = step;
+  openRef.current = open;
+  bulkActionRef.current = bulkAction;
+  publishQueueRef.current = publishQueue;
+  itemActionStateRef.current = itemActionState;
+  lockPendingRef.current = locks.pending;
 
   async function refresh(id: string) {
     const json = await send<{ batch: Batch }>(`/api/studio/${slug}/batches/${id}`);
     setBatch(json.batch);
-    if (json.batch.status === "ready") setStep("review");
-    else if (json.batch.status === "running") setStep("generating");
+    setItemActionState((current) => reconcileItemActions(json.batch.items, current));
+    if (json.batch.status === "ready" && stepRef.current === "generating" && !navigationConfirms("program", true)) setStep("review");
     return json.batch;
   }
 
@@ -84,7 +105,10 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     async function boot() {
       try {
         if (initialBatch) {
-          await refresh(initialBatch);
+          const next = await refresh(initialBatch);
+          if (stop) return;
+          if (next.status === "ready") setStep("review");
+          else if (next.status === "running") setStep("generating");
           return;
         }
         const created = await send<{ id: string }>(`/api/studio/${slug}/batches`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
@@ -111,7 +135,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     void fetch(`/api/studio/${slug}/channels`)
       .then((response) => response.json())
       .then((json: { channels?: { provider: string; connected: boolean }[] }) => {
-        setInstagramOn(Boolean(json.channels?.some((channel) => channel.provider === "instagram" && channel.connected)));
+        setChannels(json.channels ?? []);
       })
       .catch(() => undefined);
   }, [slug]);
@@ -122,27 +146,94 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     return () => window.clearInterval(timer);
   }, [batch?.id, step]);
 
-  function unsaved() {
+  function setActionState(sessionId: string, state: ItemActionState) {
+    setItemActionState((current) => ({ ...current, [sessionId]: state }));
+  }
+
+  function hasExitRisk() {
     const current = batchRef.current;
     const stage = stepRef.current;
-    return (stage === "review" || stage === "generating") && Boolean(current?.items.some((item) => !item.saved));
+    const saves = Object.values(reviewSaveStateRef.current);
+    return studioExitRisk({
+      reviewDirty: saves.some((state) => state.dirty),
+      reviewSaving: saves.some((state) => state.saving),
+      actionsRunning: Object.values(itemActionStateRef.current).some((state) => state.kind === "running"),
+      publishQueued: publishQueueRef.current.length > 0,
+      bulkRunning: bulkActionRef.current !== null,
+      lockPending: lockPendingRef.current !== null,
+      generatingUnfinished: stage === "generating" && current?.status !== "ready",
+      shopUnsaved: (stage === "review" || stage === "generating") && Boolean(current?.items.some((item) => !item.saved)),
+    });
+  }
+
+  function actionInFlight() {
+    return bulkActionRef.current !== null
+      || publishQueueRef.current.length > 0
+      || lockPendingRef.current !== null
+      || Object.values(itemActionStateRef.current).some((state) => state.kind === "running");
+  }
+
+  async function flushOpenReviewCard() {
+    const sessionId = openRef.current;
+    if (!sessionId) return true;
+    const flush = flushReview.current;
+    if (!flush) return true;
+    try {
+      await flush();
+      return true;
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : "The product changes could not be saved";
+      setCardNote((current) => ({ ...current, [sessionId]: { kind: "error", message } }));
+      setNotice({ kind: "error", message });
+      setOpen(sessionId);
+      return false;
+    }
+  }
+
+  async function requestStepChange(next: "products" | "describe" | "generating" | "review") {
+    if (next === stepRef.current) return true;
+    if (navigationConfirms("user-tab", hasExitRisk())) return false;
+    if (actionInFlight()) {
+      setNotice({ kind: "error", message: "Wait for the current action to finish." });
+      return false;
+    }
+    if (stepRef.current === "review") {
+      const ok = await flushOpenReviewCard();
+      if (!ok) return false;
+      if (actionInFlight()) {
+        setNotice({ kind: "error", message: "Wait for the current action to finish." });
+        return false;
+      }
+    }
+    setStep(next);
+    return true;
   }
 
   useEffect(() => {
     function onBeforeUnload(event: BeforeUnloadEvent) {
-      if (!unsaved()) return;
+      if (!hasExitRisk()) return;
       event.preventDefault();
       event.returnValue = "";
     }
     function onClick(event: MouseEvent) {
-      if (!unsaved() || leaveHref) return;
+      if (leaveHref) return;
       const anchor = (event.target as HTMLElement | null)?.closest("a");
       if (!anchor) return;
       const href = anchor.getAttribute("href") || "";
       if (!href.startsWith("/") || href.includes("/product-studio")) return;
+      if (!hasExitRisk()) return;
       event.preventDefault();
       event.stopPropagation();
-      setLeaveHref(href);
+      void (async () => {
+        const ok = await flushOpenReviewCard();
+        if (ok && !hasExitRisk()) {
+          window.location.href = href;
+          return;
+        }
+        if (!navigationConfirms("user-leave", hasExitRisk())) return;
+        setLeaveReady(false);
+        setLeaveHref(href);
+      })();
     }
     window.addEventListener("beforeunload", onBeforeUnload);
     document.addEventListener("click", onClick, true);
@@ -150,7 +241,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       window.removeEventListener("beforeunload", onBeforeUnload);
       document.removeEventListener("click", onClick, true);
     };
-  }, [leaveHref]);
+  }, [leaveHref, itemActionState, publishQueue, bulkAction, locks.pending]);
 
   async function removePhoto(sessionId: string, imageId: string) {
     if (!batch) return;
@@ -194,11 +285,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     if (!extras.length) return current;
     let latest = current;
     for (const item of extras) {
-      const json = await send<{ batch: Batch }>(`/api/studio/${slug}/drafts`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "discard", batchId: current.id, sessionId: item.sessionId }),
-      });
+      const json = await draftRequest({ action: "discard", batchId: current.id, sessionId: item.sessionId });
       if (json.batch) latest = json.batch;
     }
     return latest;
@@ -225,11 +312,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       setError(null);
       setBatch((current) => current && { ...current, items: current.items.filter((entry) => entry.sessionId !== item.sessionId) });
       try {
-        const json = await send<{ batch: Batch }>(`/api/studio/${slug}/drafts`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ action: "discard", batchId: batch.id, sessionId: item.sessionId }),
-        });
+        const json = await draftRequest({ action: "discard", batchId: batch.id, sessionId: item.sessionId });
         if (json.batch) setBatch(json.batch);
       } catch (reason) {
         await refresh(batch.id).catch(() => undefined);
@@ -273,7 +356,10 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
           const put = await fetch(signed.uploadUrl, { method: "PUT", body: compressed, headers: { "Content-Type": compressed.type || "image/webp" } });
           if (!put.ok) throw new Error("direct");
           await send(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: job.sessionId, key: signed.key, colourName: colour }) });
-        } catch {
+        } catch (reason) {
+          const message = reason instanceof Error ? reason.message : "";
+          // 410/404 session errors won't be fixed by multipart fallback; surface them.
+          if (isTerminalUploadSessionError(message)) throw reason instanceof Error ? reason : new Error(message);
           const form = new FormData();
           form.set("file", compressed, "photo.webp");
           form.set("sessionId", job.sessionId);
@@ -283,7 +369,29 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       }
       await refresh(batch.id);
     } catch (reason) {
-      setNotice({ kind: "error", message: reason instanceof Error ? reason.message : "Save the photo as a JPEG and try again." });
+      const message = reason instanceof Error ? reason.message : "Save the photo as a JPEG and try again.";
+      const gone = isTerminalUploadSessionError(message);
+      if (gone) {
+        // Drop queued uploads for this dead session, replace it with a fresh one automatically.
+        uploadQueue.current = uploadQueue.current.filter((entry) => entry.sessionId !== job.sessionId);
+        setWaiting((current) => {
+          const next = { ...current };
+          delete next[job.sessionId];
+          return next;
+        });
+        setBatch((current) => current && { ...current, items: current.items.filter((entry) => entry.sessionId !== job.sessionId) });
+        try {
+          await draftRequest({ action: "discard", batchId: batch.id, sessionId: job.sessionId }).catch(() => undefined);
+          await send(`/api/studio/${slug}/batches`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ batchId: batch.id }) });
+          await refresh(batch.id);
+          setNotice({ kind: "success", message: "That upload session expired, so a new product card was created. Please upload the photos again." });
+        } catch {
+          await refresh(batch.id).catch(() => undefined);
+          setNotice({ kind: "error", message: "This upload session expired. Refresh the page and add the product again." });
+        }
+      } else {
+        setNotice({ kind: "error", message });
+      }
       } finally {
         setBusy(null);
       }
@@ -308,18 +416,35 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     await send(`/api/studio/${slug}/batches/${item.sessionId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(seller) });
   }
 
+  function defaultStockIfEmpty(seller: SellerInput): SellerInput {
+    const variations = seller.variations.length > 0 ? seller.variations : [emptyVariation()];
+    const hasAnyStock = seller.variations.some((section) => section.sizes.some((row) => row.quantity != null));
+    if (hasAnyStock || seller.stockQuantity != null) return seller;
+    const normalized = variations.map((section) => ({
+      ...section,
+      sizes: (section.sizes.length > 0 ? section.sizes : [{ size: "", quantity: null }]).map((row) => ({ ...row, quantity: 1 })),
+    }));
+    return sellerFromVariations({ ...seller, stockQuantity: 1 }, normalized);
+  }
+
   async function generate() {
     if (!batch) return;
     await locks.run("generate", async () => {
       setError(null);
       try {
-        for (const item of batch.items) {
-          const duplicate = duplicateSizeMessage(item.seller.variations);
+        const prepared = batch.items.map((item) => ({ item, seller: defaultStockIfEmpty(item.seller) }));
+        setBatch((current) => current && { ...current, items: current.items.map((entry) => {
+          const next = prepared.find((p) => p.item.sessionId === entry.sessionId);
+          return next ? { ...entry, seller: next.seller } : entry;
+        }) });
+        for (const { item, seller } of prepared) {
+          const duplicate = duplicateSizeMessage(seller.variations);
           if (duplicate) throw new Error(duplicate);
-          await saveNotes(item, item.seller);
+          await saveNotes(item, seller);
         }
         const key = locks.operationKey(`generate:${batch.id}`);
         await send(`/api/studio/${slug}/batches`, { method: "PUT", headers: { "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify({ batchId: batch.id, idempotencyKey: key }) });
+        stepRef.current = "generating";
         setStep("generating");
         await refresh(batch.id);
         locks.clearKey(`generate:${batch.id}`);
@@ -331,23 +456,44 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
 
   async function edit(item: Item, draft: CommerceDraft) {
     if (!item.jobId) return;
+    const sessionId = item.sessionId;
+    const jobId = item.jobId;
+    const epoch = (editEpochRef.current[sessionId] ?? 0) + 1;
+    editEpochRef.current[sessionId] = epoch;
     const json = await send<{ draft: CommerceDraft }>(`/api/studio/${slug}/drafts`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "edit", jobId: item.jobId, draft }),
+      body: JSON.stringify({ action: "edit", jobId, draft }),
     });
-    setBatch((current) => current && { ...current, items: current.items.map((entry) => entry.sessionId === item.sessionId ? { ...entry, commerce: json.draft } : entry) });
+    if (!shouldApplyEdit(epoch, editEpochRef.current[sessionId] ?? 0)) return;
+    setBatch((current) => {
+      if (!current) return current;
+      return { ...current, items: current.items.map((entry) => entry.sessionId === sessionId && entry.jobId === jobId ? { ...entry, commerce: json.draft } : entry) };
+    });
+  }
+
+  function draftRequest(body: Record<string, unknown>) {
+    const key = crypto.randomUUID();
+    return send<{ batch?: Batch; draft?: CommerceDraft; results?: { channel: string; ok: boolean; detail: string }[] }>(`/api/studio/${slug}/drafts`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": key },
+      body: JSON.stringify({ ...body, idempotencyKey: key }),
+    });
   }
 
   async function act(item: Item, body: Record<string, unknown>, lockName: string) {
-    if (!batch) return;
+    if (!batch) return false;
+    const batchId = batch.id;
+    const actionName = body.action === "save" && body.publish ? "publish" : body.action === "save" ? "save-draft" : String(body.action ?? "");
+    let ok = false;
     await locks.run(lockName, async () => {
+      setActionState(item.sessionId, { kind: "running", action: actionName });
       setCardNote((current) => ({ ...current, [item.sessionId]: undefined as never }));
       const key = locks.operationKey(lockName);
       try {
         if (body.action === "save" && body.publish) {
           setPublishValidationIds((current) => new Set(current).add(item.sessionId));
-          const flushed = open === item.sessionId ? await flushReview.current?.() : undefined;
+          const flushed = openRef.current === item.sessionId ? await flushReview.current?.() : undefined;
           const currentDraft = flushed ?? item.commerce;
           if (!currentDraft) throw new Error("Review this product before publishing.");
           const invalid = publishValidationFields(currentDraft, industry);
@@ -357,49 +503,67 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
             throw new Error(publishValidationMessage(invalid));
           }
         } else if (body.action === "save") {
-          await (open === item.sessionId ? flushReview.current?.() : undefined);
+          if (openRef.current === item.sessionId) await flushReview.current?.();
         }
-        const json = await send<{ draft?: CommerceDraft; batch?: Batch; instagram?: { skipped?: boolean; ok?: boolean; detail?: string }; error?: string }>(`/api/studio/${slug}/drafts`, {
+        const json = await send<{ draft?: CommerceDraft; batch?: Batch; results?: { channel: string; ok: boolean; detail: string }[] }>(`/api/studio/${slug}/drafts`, {
           method: "POST",
           headers: { "content-type": "application/json", "idempotency-key": key },
           body: JSON.stringify({ ...body, idempotencyKey: key }),
         });
         if (json.batch) setBatch(json.batch);
-        else if (json.draft) await refresh(batch.id);
+        else if (json.draft) await refresh(batchId);
         if (body.action === "save") {
-          const results = (json as { results?: { channel: string; ok: boolean; detail: string }[] }).results ?? [];
+          const results = json.results ?? [];
           const failed = results.filter((result) => !result.ok);
-          const message = results.length ? results.map((result) => `${result.channel}: ${result.ok ? result.detail : result.detail}`).join(" ") : body.channel === "draft" ? "Draft saved." : "Published.";
+          const message = results.length ? results.map((result) => `${result.channel}: ${result.detail}`).join(" ") : body.channel === "draft" ? "Draft saved." : "Published.";
           setNotice({ kind: failed.length ? "error" : "success", message });
-          setBatch((current) => current && { ...current, items: current.items.map((entry) => entry.sessionId === item.sessionId ? { ...entry, saved: true } : entry) });
-          setOpen(null);
+          setBatch((current) => current && { ...current, items: current.items.map((entry) => entry.sessionId === item.sessionId ? { ...entry, saved: body.channel === "draft" ? true : entry.saved || !failed.length } : entry) });
+          if (!failed.length || body.channel === "draft") setOpen(null);
+          const success = body.channel === "draft" ? true : !failed.length;
+          setActionState(item.sessionId, { kind: success ? "success" : "error", action: actionName, message });
           locks.clearKey(lockName);
+          ok = success;
+          return;
         } else if (body.action === "regenerate" || body.action === "retry") {
           setCardNote((current) => ({ ...current, [item.sessionId]: { kind: "success", message: "Updated." } }));
+          setActionState(item.sessionId, { kind: "success", action: actionName, message: "Updated." });
           locks.clearKey(lockName);
+          ok = true;
+          return;
         } else if (body.action === "discard") {
           setNotice({ kind: "success", message: "Generated product removed." });
           setConfirmDelete(null);
+          setActionState(item.sessionId, { kind: "success", action: actionName, message: "Removed." });
           locks.clearKey(lockName);
+          ok = true;
+          return;
+        } else {
+          setActionState(item.sessionId, { kind: "success", action: actionName });
+          ok = true;
         }
       } catch (reason) {
         const message = reason instanceof Error ? reason.message : "That action could not be completed";
         setCardNote((current) => ({ ...current, [item.sessionId]: { kind: "error", message } }));
         setNotice({ kind: "error", message });
-        if (body.action === "discard") void refresh(batch.id);
+        setActionState(item.sessionId, { kind: "error", action: actionName, message });
+        if (body.action === "discard") void refresh(batchId).catch(() => undefined);
+        // New user retry should get a new idempotency key; repeated same-click retries reuse the in-flight key.
+        locks.clearKey(lockName);
+        ok = false;
       }
     });
+    return ok;
   }
 
   async function publishAll() {
-    if (!batch) return;
+    if (!batch || bulkAction) return;
+    if (openRef.current) {
+      const ok = await flushOpenReviewCard();
+      if (!ok) return;
+    }
     const items = batch.items.filter((item) => item.commerce && !item.saved && item.jobId && item.status === "completed" && !item.error);
-    const flushed = open ? await flushReview.current?.().catch((reason: unknown) => {
-      setNotice({ kind: "error", message: reason instanceof Error ? reason.message : "The product changes could not be checked" });
-      return undefined;
-    }) : undefined;
     const invalidItems = items.flatMap((item) => {
-      const currentDraft = item.sessionId === open && flushed ? flushed : item.commerce;
+      const currentDraft = item.commerce;
       if (!currentDraft) return [];
       const invalid = publishValidationFields(currentDraft, industry);
       return invalid.size > 0 ? [{ item, invalid }] : [];
@@ -412,47 +576,195 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
         ...Object.fromEntries(invalidItems.map(({ item, invalid }) => [item.sessionId, { kind: "error" as const, message: publishValidationMessage(invalid) }])),
       }));
       setNotice({ kind: "error", message: `Fix the highlighted fields in ${invalidItems.length === 1 ? "1 product" : `${invalidItems.length} products`} before publishing all.` });
-      openReview(ids[0]);
+      void openReview(ids[0]);
       return;
     }
+    setBulkAction("publish-all");
     setPublishQueue(items.map((item) => item.sessionId));
+    let okCount = 0;
+    let failCount = 0;
     for (const item of items) {
       setPublishQueue((current) => current.filter((id) => id !== item.sessionId));
-      await act(item, { action: "save", jobId: item.jobId, channel: "all", publish: true }, `publish:${item.sessionId}`);
+      const ok = await act(item, { action: "save", jobId: item.jobId, channel: "all", publish: true }, `publish:${item.sessionId}`);
+      if (ok) okCount += 1;
+      else failCount += 1;
     }
+    if (batch.id) await refresh(batch.id).catch(() => undefined);
     setPublishQueue([]);
+    setBulkAction(null);
+    setNotice({ kind: failCount ? "error" : "success", message: failCount ? `Published ${okCount} product${okCount === 1 ? "" : "s"}; ${failCount} failed.` : `Published ${okCount} product${okCount === 1 ? "" : "s"}.` });
+  }
+
+  function confirmDiscard(count: number, noun: string) {
+    return new Promise<boolean>((resolve) => {
+      setDiscardPrompt({ count, noun, resolve });
+    });
+  }
+
+  async function retryFailed() {
+    if (!batch || bulkAction) return;
+    const items = batch.items.filter((item) => item.status === "failed" && !item.saved);
+    if (items.length === 0) {
+      setNotice({ kind: "success", message: "No failed products to retry." });
+      return;
+    }
+    setBulkAction("retry-failed");
+    let okCount = 0;
+    let failCount = 0;
+    for (const item of items) {
+      const ok = await act(item, { action: "retry", sessionId: item.sessionId }, `retry:${item.sessionId}`);
+      if (ok) okCount += 1; else failCount += 1;
+    }
+    if (batchRef.current?.id) await refresh(batchRef.current.id).catch(() => undefined);
+    setBulkAction(null);
+    setNotice({ kind: failCount ? "error" : "success", message: failCount ? `Retried ${okCount} product${okCount === 1 ? "" : "s"}; ${failCount} failed.` : `Retry started for ${okCount} product${okCount === 1 ? "" : "s"}.` });
+  }
+
+  async function discardFailed() {
+    if (!batch || bulkAction) return;
+    const items = batch.items.filter((item) => item.status === "failed" && !item.saved);
+    if (items.length === 0) {
+      setNotice({ kind: "success", message: "No failed products to discard." });
+      return;
+    }
+    if (!await confirmDiscard(items.length, "failed product")) return;
+    setBulkAction("discard-failed");
+    let okCount = 0;
+    let failCount = 0;
+    for (const item of items) {
+      const ok = await act(item, { action: "discard", batchId: batch.id, sessionId: item.sessionId }, `discard:${item.sessionId}`);
+      if (ok) okCount += 1; else failCount += 1;
+    }
+    await refresh(batch.id).catch(() => undefined);
+    setBulkAction(null);
+    setNotice({ kind: failCount ? "error" : "success", message: failCount ? `Discarded ${okCount} product${okCount === 1 ? "" : "s"}; ${failCount} failed.` : `Discarded ${okCount} failed product${okCount === 1 ? "" : "s"}.` });
+  }
+
+  async function discardSelected() {
+    if (!batch || bulkAction) return;
+    const items = batch.items.filter((item) => selectedIds.has(item.sessionId) && !item.saved);
+    if (items.length === 0) {
+      setNotice({ kind: "warning", message: "Select products to discard." });
+      return;
+    }
+    if (!await confirmDiscard(items.length, "selected product")) return;
+    setBulkAction("discard-selected");
+    let okCount = 0;
+    let failCount = 0;
+    for (const item of items) {
+      const ok = await act(item, { action: "discard", batchId: batch.id, sessionId: item.sessionId }, `discard:${item.sessionId}`);
+      if (ok) okCount += 1;
+      else failCount += 1;
+    }
+    setSelectedIds(new Set());
+    await refresh(batch.id).catch(() => undefined);
+    setBulkAction(null);
+    setNotice({ kind: failCount ? "error" : "success", message: failCount ? `Discarded ${okCount} selected product${okCount === 1 ? "" : "s"}; ${failCount} failed.` : `Discarded ${okCount} selected product${okCount === 1 ? "" : "s"}.` });
   }
 
   async function saveAllDrafts() {
-    if (!batch) return;
+    if (!batch || bulkAction) return;
     const href = leaveHref;
     setError(null);
-    try {
-      for (const item of batch.items) {
-        if (item.saved) continue;
+    setBulkAction("save-all");
+    if (openRef.current) {
+      const ok = await flushOpenReviewCard();
+      if (!ok) {
+        setBulkAction(null);
+        return;
+      }
+    }
+    let savedCount = 0;
+    let failCount = 0;
+    const failed: string[] = [];
+    for (const item of batchRef.current?.items ?? []) {
+      if (item.saved) continue;
+      const actionName = item.jobId && item.commerce ? "save-draft" : "keep";
+      setActionState(item.sessionId, { kind: "running", action: actionName });
+      try {
+        const key = locks.operationKey(`bulk-save:${item.sessionId}`);
         if (item.jobId && item.commerce) {
           await send(`/api/studio/${slug}/drafts`, {
             method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ action: "save", jobId: item.jobId, channel: "draft", publish: false }),
+            headers: { "content-type": "application/json", "idempotency-key": key },
+            body: JSON.stringify({ action: "save", jobId: item.jobId, channel: "draft", publish: false, idempotencyKey: key }),
           });
         } else {
           await send(`/api/studio/${slug}/drafts`, {
             method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ action: "keep", sessionId: item.sessionId, jobId: item.jobId }),
+            headers: { "content-type": "application/json", "idempotency-key": key },
+            body: JSON.stringify({ action: "keep", sessionId: item.sessionId, jobId: item.jobId, idempotencyKey: key }),
           });
         }
+        locks.clearKey(`bulk-save:${item.sessionId}`);
+        savedCount += 1;
+        setActionState(item.sessionId, { kind: "success", action: actionName, message: "Draft saved." });
+        setBatch((current) => current && { ...current, items: current.items.map((entry) => entry.sessionId === item.sessionId ? { ...entry, saved: true } : entry) });
+      } catch (reason) {
+        failCount += 1;
+        const message = reason instanceof Error ? reason.message : "The draft could not be saved";
+        failed.push(item.commerce?.name?.trim() || "Untitled product");
+        locks.clearKey(`bulk-save:${item.sessionId}`);
+        setActionState(item.sessionId, { kind: "error", action: actionName, message });
+        setCardNote((current) => ({ ...current, [item.sessionId]: { kind: "error", message } }));
       }
-      if (href) window.location.href = href;
-    } catch (reason) {
-      setNotice({ kind: "error", message: reason instanceof Error ? reason.message : "The drafts could not be saved" });
     }
+    if (batch.id) await refresh(batch.id).catch(() => undefined);
+    setBulkAction(null);
+    if (failCount > 0) {
+      setLeaveReady(false);
+      setNotice({ kind: "error", message: `Saved ${savedCount} draft${savedCount === 1 ? "" : "s"}; ${failCount} failed${failed.length ? `: ${failed.slice(0, 2).join(", ")}${failed.length > 2 ? "…" : ""}` : ""}.` });
+      return;
+    }
+    setNotice({ kind: "success", message: savedCount > 0 ? `Saved ${savedCount} draft${savedCount === 1 ? "" : "s"}.` : "All drafts are already saved." });
+    if (href) setLeaveReady(true);
   }
 
-  function openReview(sessionId: string) {
-    setOpen(sessionId);
-    window.setTimeout(() => cards.current[sessionId]?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
+  async function keepItem(item: Item) {
+    const lockName = `keep:${item.sessionId}`;
+    await locks.run(lockName, async () => {
+      setActionState(item.sessionId, { kind: "running", action: "keep" });
+      const key = locks.operationKey(lockName);
+      try {
+        await send(`/api/studio/${slug}/drafts`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "idempotency-key": key },
+          body: JSON.stringify({ action: "keep", sessionId: item.sessionId, jobId: item.jobId, idempotencyKey: key }),
+        });
+        locks.clearKey(lockName);
+        setActionState(item.sessionId, { kind: "success", action: "keep", message: "Draft saved." });
+        setBatch((current) => current && { ...current, items: current.items.map((entry) => entry.sessionId === item.sessionId ? { ...entry, saved: true } : entry) });
+        setNotice({ kind: "success", message: "Draft saved." });
+      } catch (reason) {
+        locks.clearKey(lockName);
+        const message = reason instanceof Error ? reason.message : "The draft could not be saved";
+        setActionState(item.sessionId, { kind: "error", action: "keep", message });
+        setNotice({ kind: "error", message });
+      }
+    });
+  }
+
+  async function openReview(sessionId: string) {
+    if (sessionId && openRef.current && sessionId !== openRef.current) {
+      const ok = await flushOpenReviewCard();
+      if (!ok) return;
+    }
+    if (!sessionId && openRef.current) {
+      const ok = await flushOpenReviewCard();
+      if (!ok) return;
+    }
+    setOpen(sessionId || null);
+    if (sessionId) window.setTimeout(() => cards.current[sessionId]?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
+  }
+
+  function actionStatusText(state: ItemActionState | undefined) {
+    if (!state) return null;
+    if (state.kind === "running") {
+      const label = state.action === "publish" ? "Publishing…" : state.action === "discard" ? "Discarding…" : state.action === "retry" ? "Retrying…" : state.action === "regenerate" ? "Regenerating…" : "Saving…";
+      return <p className="text-xs text-muted">{label}</p>;
+    }
+    if (state.kind === "error") return <p className="text-xs text-sale">{state.message || "Needs another try"}</p>;
+    return <p className="text-xs text-muted">{state.message || "Saved."}</p>;
   }
 
   if (!batch) return <p className="text-sm text-muted">{error || "Opening Product Studio…"}</p>;
@@ -470,13 +782,20 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   return (
     <div className="space-y-4 pb-8">
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-lg font-semibold">Product Studio</h1>
-        {step === "review" && batch.status === "ready" ? (
-          <button type="button" className="h-11 rounded-full bg-ink px-4 text-sm text-[#07111f]" onClick={() => void publishAll()}>Publish all</button>
-        ) : step === "generating" ? (
-          <p className="text-xs text-muted">{batch.done} of {batch.total}</p>
-        ) : null}
-      </div>
+  <h1 className="text-lg font-semibold">Product Studio</h1>
+  {step === "generating" ? (
+    <p className="text-xs text-muted">{batch.done} of {batch.total}</p>
+  ) : step === "review" && batch.status === "ready" ? (
+    <button
+      type="button"
+      disabled={bulkAction !== null}
+      className="h-8 shrink-0 whitespace-nowrap rounded-full bg-ink px-3 text-sm text-[#07111f] disabled:opacity-50"
+      onClick={() => void publishAll()}
+    >
+      Publish all
+    </button>
+  ) : null}
+</div>
       
       <div className="flex w-full max-w-full items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {tabs.map(([id, label], index) => {
@@ -499,7 +818,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                 onClick={() => {
                   if (index > reached) return;
                   if (id === "review" && step !== "review") return;
-                  setStep(id);
+                  void requestStepChange(id);
                 }}
               >
                 <span
@@ -528,6 +847,14 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
           );
         })}
       </div>
+
+      {step === "review" && batch.status === "ready" ? (
+  <div className="flex w-full max-w-full flex-nowrap items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>:first-child]:ml-auto">
+    <button type="button" disabled={bulkAction !== null} className="h-8 shrink-0 whitespace-nowrap rounded-full border border-line px-3 text-xs disabled:opacity-50" onClick={() => void retryFailed()}>Retry failed</button>
+    <button type="button" disabled={bulkAction !== null} className="h-8 shrink-0 whitespace-nowrap rounded-full border border-line px-3 text-xs disabled:opacity-50" onClick={() => void discardFailed()}>Discard failed</button>
+    <button type="button" disabled={bulkAction !== null || selectedIds.size === 0} className="h-8 shrink-0 whitespace-nowrap rounded-full border border-line px-3 text-xs disabled:opacity-50" onClick={() => void discardSelected()}>Discard selected{selectedIds.size ? ` (${selectedIds.size})` : ""}</button>
+  </div>
+) : null}
 
       {!storePrompt.trim() && (step === "generating" || step === "review") ? (
         <p className="rounded-xl border border-line bg-canvas px-3 py-2 text-sm">Add a store prompt in Settings to generate more accurate descriptions for the products.</p>
@@ -624,6 +951,17 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
             return (
               <article key={item.sessionId} ref={(node) => { cards.current[item.sessionId] = node; }} aria-invalid={Boolean(draft && publishValidationIds.has(item.sessionId) && publishValidationFields(draft, industry).size > 0)} className={`min-w-0 scroll-mt-24 rounded-2xl border p-3 ${draft && publishValidationIds.has(item.sessionId) && publishValidationFields(draft, industry).size > 0 ? "border-sale" : "border-line"}`}>
                 <div className="flex gap-3">
+                  <label className="flex shrink-0 items-start pt-1">
+                    <input type="checkbox" aria-label={`Select ${draft?.name || "product"}`} checked={selectedIds.has(item.sessionId)} onChange={(event) => {
+                      const checked = event.target.checked;
+                      setSelectedIds((current) => {
+                        const next = new Set(current);
+                        if (checked) next.add(item.sessionId);
+                        else next.delete(item.sessionId);
+                        return next;
+                      });
+                    }} />
+                  </label>
                   <div className="flex shrink-0 gap-1">
                     {(item.images.find((image) => image.isBaseline) ? [item.images.find((image) => image.isBaseline)!] : item.images.slice(0, 1)).map((image) => (
                       <img key={image.id} alt="" src={photoUrl(image.thumbKey)} className="h-14 w-14 rounded-lg object-cover outline outline-2 outline-offset-2 outline-emerald-500" />
@@ -633,6 +971,8 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                     <p className="truncate text-sm font-medium">{draft?.name || "Needs another try"}</p>
                     <p className="truncate text-xs text-muted">{draft?.subtitle || item.error}</p>
                     {draft?.priceKes ? <p className="text-sm">{formatMoney(Math.round(draft.priceKes * 100), currency === "GBP" ? "GBP" : "KES")}</p> : null}
+                    {item.status === "failed" && item.error && draft?.subtitle ? <p className="text-xs text-sale">{item.error}</p> : null}
+                    {actionStatusText(itemActionState[item.sessionId])}
                     {publishQueue.includes(item.sessionId) ? <p className="text-xs text-muted">Waiting for queue</p> : null}
                   </div>
                 </div>
@@ -643,23 +983,30 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                       catalogue={batch?.catalogue ?? []}
                       images={item.images}
                       busy={busy === item.sessionId}
-                      onChange={(next) => edit(item, next)}
+                      onChange={async (next) => { await edit(item, next); }}
                       onApprove={() => void act(item, { action: "approve", jobId: item.jobId, key: "priceKes" }, `approve:${item.sessionId}:price`)}
                       onUpload={(colour, files) => upload(item.sessionId, files, colour)}
                       onRemovePhoto={(imageId) => removePhoto(item.sessionId, imageId)}
                       onBindFlush={(flush) => { flushReview.current = flush; }}
+                      onSaveStateChange={(state) => {
+                        reviewSaveStateRef.current = { ...reviewSaveStateRef.current, [item.sessionId]: state };
+                        setReviewSaveState((current) => ({ ...current, [item.sessionId]: state }));
+                      }}
                       memberPrices={memberPrices}
                       currency={currency}
                       industry={industry}
                       validationRequested={publishValidationIds.has(item.sessionId)}
                     />
+                    {reviewSaveState[item.sessionId]?.saving ? <p className="text-xs text-muted">Saving changes…</p> : null}
+                    {reviewSaveState[item.sessionId]?.dirty && !reviewSaveState[item.sessionId]?.saving ? <p className="text-xs text-muted">Unsaved changes will be saved automatically.</p> : null}
+                    {reviewSaveState[item.sessionId]?.error ? <p className="text-xs text-sale">{reviewSaveState[item.sessionId]?.error}</p> : null}
                     {cardNote[item.sessionId] ? <Toast kind={cardNote[item.sessionId].kind} message={cardNote[item.sessionId].message} /> : null}
                   </div>
                 ) : null}
                 <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
                   <button type="button" className="grid h-11 w-11 place-items-center rounded-full border border-line text-sale" aria-label="Delete product" onClick={() => setConfirmDelete(item)}><Trash2 className="h-4 w-4" /></button>
-                  {draft ? <button type="button" className="h-11 rounded-full border border-line px-3 text-sm" onClick={() => openReview(expanded ? "" : item.sessionId)}>{expanded ? "Hide" : "Review"}</button> : null}
-                  <button type="button" disabled={locks.busy(`save:${item.sessionId}`)} className="h-11 rounded-full border border-line px-4 text-sm" onClick={() => void (draft && item.jobId ? act(item, { action: "save", jobId: item.jobId, channel: "draft", publish: false }, `save:${item.sessionId}`) : send(`/api/studio/${slug}/drafts`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "keep", sessionId: item.sessionId, jobId: item.jobId }) }).then(() => { setBatch((current) => current && { ...current, items: current.items.map((entry) => entry.sessionId === item.sessionId ? { ...entry, saved: true } : entry) }); setNotice({ kind: "success", message: "Draft saved." }); }).catch((reason: unknown) => setNotice({ kind: "error", message: reason instanceof Error ? reason.message : "The draft could not be saved" })))}>{locks.busy(`save:${item.sessionId}`) ? "Saving…" : "Save draft"}</button>
+                  {draft ? <button type="button" className="h-11 rounded-full border border-line px-3 text-sm" onClick={() => void openReview(expanded ? "" : item.sessionId)}>{expanded ? "Hide" : "Review"}</button> : null}
+                  <button type="button" disabled={locks.busy(`save:${item.sessionId}`) || locks.busy(`keep:${item.sessionId}`)} className="h-11 rounded-full border border-line px-4 text-sm" onClick={() => void (draft && item.jobId ? act(item, { action: "save", jobId: item.jobId, channel: "draft", publish: false }, `save:${item.sessionId}`) : keepItem(item))}>{locks.busy(`save:${item.sessionId}`) || locks.busy(`keep:${item.sessionId}`) ? "Saving…" : "Save draft"}</button>
                   {draft ? (
                     <>
                       <details className="relative">
@@ -687,9 +1034,16 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                       }}>Preview</button>
                       <details className="relative">
                         <summary className="grid h-11 cursor-pointer list-none place-items-center rounded-full bg-ink px-4 text-sm text-[#07111f]">Publish</summary>
-                        <div className="absolute right-0 z-30 mt-1 w-44 rounded-lg border border-line bg-canvas p-1 text-sm shadow">
+                        <div className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-line bg-canvas p-1 text-sm shadow">
                           <button type="button" className="block w-full rounded px-2 py-2 text-left" onClick={() => void act(item, { action: "save", jobId: item.jobId, channel: "website", publish: true }, `publish:${item.sessionId}`)}>Shop</button>
-                          {instagramOn ? <button type="button" className="block w-full rounded px-2 py-2 text-left" onClick={() => void act(item, { action: "save", jobId: item.jobId, channel: "instagram", publish: true }, `publish:${item.sessionId}`)}>Instagram</button> : null}
+                          <button type="button" disabled={!channelConnected("instagram")} title={!channelConnected("instagram") ? "Connect Instagram in Settings" : undefined} className="block w-full rounded px-2 py-2 text-left disabled:opacity-50" onClick={() => { if (!channelConnected("instagram")) return; void act(item, { action: "save", jobId: item.jobId, channel: "instagram", publish: true }, `publish:${item.sessionId}`); }}>
+                            <span className="block">Instagram</span>
+                            {!channelConnected("instagram") ? <span className="block text-[11px] text-muted">Connect Instagram in Settings</span> : null}
+                          </button>
+                          <button type="button" disabled={!channelConnected("facebook")} title={!channelConnected("facebook") ? "Connect Facebook in Settings" : undefined} className="block w-full rounded px-2 py-2 text-left disabled:opacity-50" onClick={() => { if (!channelConnected("facebook")) return; void act(item, { action: "save", jobId: item.jobId, channel: "facebook", publish: true }, `publish:${item.sessionId}`); }}>
+                            <span className="block">Facebook</span>
+                            {!channelConnected("facebook") ? <span className="block text-[11px] text-muted">Connect Facebook in Settings</span> : null}
+                          </button>
                           <button type="button" className="block w-full rounded px-2 py-2 text-left" onClick={() => void act(item, { action: "save", jobId: item.jobId, channel: "all", publish: true }, `publish:${item.sessionId}`)}>All</button>
                         </div>
                       </details>
@@ -748,15 +1102,31 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
           </div>
         </div>
       ) : null}
+      {discardPrompt ? (
+        <div className="fixed inset-0 z-40 grid place-items-center bg-black/50 p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-canvas p-4">
+            <h2 className="text-base font-semibold">Discard {discardPrompt.count} {discardPrompt.noun}{discardPrompt.count === 1 ? "" : "s"}?</h2>
+            <p className="mt-2 text-sm">This removes the generated result from this batch. A linked catalogue product is deleted only when that product was saved from this batch.</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" className="h-11 rounded-full border border-line px-4 text-sm" onClick={() => { discardPrompt.resolve(false); setDiscardPrompt(null); }}>Cancel</button>
+              <button type="button" className="h-11 rounded-full bg-sale px-4 text-sm text-white" onClick={() => { discardPrompt.resolve(true); setDiscardPrompt(null); }}>Discard</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {leaveHref ? (
         <div className="fixed inset-0 z-40 grid place-items-center bg-black/50 p-4">
           <div className="w-full max-w-sm rounded-2xl bg-canvas p-4">
             <h2 className="text-base font-semibold">Leave Product Studio?</h2>
-            <p className="mt-2 text-sm">You have unsaved generated products. Leaving Product Studio may cause you to lose these products. Are you sure you want to leave?</p>
+            <p className="mt-2 text-sm">{leaveReady ? "Drafts are saved. Leave Product Studio?" : "You have unsaved generated products. Leaving Product Studio may cause you to lose these products. Are you sure you want to leave?"}</p>
             <div className="mt-4 flex flex-wrap justify-end gap-2">
-              <button type="button" className="h-11 rounded-full border border-line px-4 text-sm" onClick={() => setLeaveHref(null)}>Stay in Product Studio</button>
-              <button type="button" className="h-11 rounded-full border border-line px-4 text-sm" onClick={() => void saveAllDrafts()}>Save all as drafts</button>
-              <a className="inline-flex h-11 items-center rounded-full bg-ink px-4 text-sm text-[#07111f]" href={leaveHref}>Leave without saving</a>
+              <button type="button" className="h-11 rounded-full border border-line px-4 text-sm" onClick={() => { setLeaveHref(null); setLeaveReady(false); }}>Stay in Product Studio</button>
+              {leaveReady ? (
+                <button type="button" className="h-11 rounded-full bg-ink px-4 text-sm text-[#07111f]" onClick={() => { window.location.href = leaveHref; }}>Leave</button>
+              ) : (
+                <button type="button" disabled={bulkAction !== null} className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-50" onClick={() => void saveAllDrafts()}>{bulkAction === "save-all" ? "Saving…" : "Save all as drafts"}</button>
+              )}
+              {leaveReady ? null : <a className="inline-flex h-11 items-center rounded-full bg-ink px-4 text-sm text-[#07111f]" href={leaveHref}>Leave without saving</a>}
             </div>
           </div>
         </div>

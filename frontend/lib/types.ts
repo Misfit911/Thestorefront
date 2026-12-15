@@ -11,6 +11,7 @@ export type StoreSettings = {
   logo: string;
   description: string;
   socialUrl: string;
+  facebookPageLink: string;
   announcement: string;
   pickupAddress: string;
   deliveryFeeCents: number;

@@ -116,6 +116,16 @@ export function trialEndFrom(start = new Date()) {
   return new Date(start.getTime() + TRIAL_MS);
 }
 
+export function trialDaysLeft(trialEndsAt: Date | string | null, now = new Date()) {
+  if (!trialEndsAt) return 0;
+  const end = new Date(trialEndsAt);
+  if (Number.isNaN(end.getTime())) return 0;
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const finish = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()));
+  const diff = Math.ceil((finish.getTime() - start.getTime()) / (24 * 60 * 60 * 1000));
+  return Math.max(0, diff);
+}
+
 export function nextSubscriptionStatus(status: string, trialEndsAt: Date | string | null, now = Date.now()) {
   if (!trialEndsAt) return status;
   const end = new Date(trialEndsAt).getTime();

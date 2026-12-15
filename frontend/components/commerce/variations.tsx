@@ -35,7 +35,7 @@ export function VariationEditor({ sections, onChange, colourLabel = "Colour", si
                 <input inputMode="numeric" className="mt-1 h-11 w-full rounded-lg border border-line bg-transparent px-2" value={row.quantity ?? ""} onChange={(event) => update(index, { ...section, sizes: section.sizes.map((entry, entryIndex) => entryIndex === rowIndex ? { ...entry, quantity: event.target.value === "" ? null : Number(event.target.value) } : entry) })} />
               </label>
               <div className="flex">
-                <button type="button" className="grid h-11 w-11 place-items-center" aria-label="Add size" onClick={() => update(index, { ...section, sizes: [...section.sizes.slice(0, rowIndex + 1), { size: "", quantity: null }, ...section.sizes.slice(rowIndex + 1)] })}>
+                <button type="button" className="grid h-11 w-11 place-items-center" aria-label="Add size" onClick={() => update(index, { ...section, sizes: [...section.sizes.slice(0, rowIndex + 1), { size: "", quantity: 1 }, ...section.sizes.slice(rowIndex + 1)] })}>
                   <Plus className="h-4 w-4" />
                 </button>
                 <button type="button" className="grid h-11 w-11 place-items-center text-sale" aria-label={`Remove ${row.size || "size"}`} onClick={() => update(index, { ...section, sizes: section.sizes.filter((_, entryIndex) => entryIndex !== rowIndex) })}>
@@ -45,7 +45,7 @@ export function VariationEditor({ sections, onChange, colourLabel = "Colour", si
             </div>
           ))}
           {section.sizes.length === 0 ? (
-            <button type="button" className="inline-flex h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" onClick={() => update(index, { ...section, sizes: [{ size: "", quantity: null }] })}>
+            <button type="button" className="inline-flex h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" onClick={() => update(index, { ...section, sizes: [{ size: "", quantity: 1 }] })}>
               <Plus className="h-4 w-4" /> Add size
             </button>
           ) : null}

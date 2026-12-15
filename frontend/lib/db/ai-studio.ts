@@ -19,7 +19,7 @@ import {
 import { PLAN_LIMIT_PRESETS, planLimitId, type LimitNumbers } from "@/lib/plan-limits";
 import { hashPassword } from "@/lib/passwords";
 
-const SESSION_MS = 12 * 60 * 60 * 1000;
+const SESSION_MS = 24 * 60 * 60 * 1000;
 const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000;
 const RESET_MS = 60 * 60 * 1000;
 

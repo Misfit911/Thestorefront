@@ -1,7 +1,7 @@
 import { Check } from "lucide-react";
 import { redirect } from "next/navigation";
 import { requireCommerce } from "@/lib/commerce/access";
-import { HOMEPAGE_FEATURES, planOffer } from "@/lib/plans";
+import { HOMEPAGE_FEATURES, planOffer, trialDaysLeft } from "@/lib/plans";
 
 function getPlanFeatures(planId: keyof typeof HOMEPAGE_FEATURES): string[] {
   const skipped = new Set(["Everything in Link", "Everything in Growth", "AI assistant"]);
@@ -44,9 +44,11 @@ export default async function SubscriptionsPage({ params }: { params: Promise<{ 
   if (!access.ok) redirect("/studio");
   const offer = planOffer(access.store.plan);
   const features = getPlanFeatures(offer.id);
+  const trialDays = access.store.subscriptionStatus === "trial" ? trialDaysLeft(access.store.trialEndsAt) : null;
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold">Subscriptions</h1>
+      {trialDays !== null ? <p className="text-sm text-muted">free trial ends in &quot;{trialDays}&quot; days</p> : null}
       <p className="text-sm text-muted">Current plan</p>
       <h2 className="text-2xl font-semibold">{offer.name}</h2>
       <ul className="space-y-2">

@@ -193,6 +193,7 @@ const profileFields = {
   logo: z.string().trim().max(500).default(""),
   description: z.string().trim().max(500, "Description: use at most 500 characters"),
   socialUrl: z.string().trim().max(500),
+  facebookPageLink: z.string().trim().max(500).default(""),
   pickupAddress: z.string().trim().max(400, "Pickup address: use at most 400 characters").default(""),
   password: z.string().min(8, "Password: use at least 8 characters").max(200).optional().or(z.literal("")),
   phone: z.string().trim().max(30, "Phone: use at most 30 characters").default(""),
@@ -219,9 +220,23 @@ const paymentFields = {
   stripeSecretKey: z.string().trim().max(200).default(""),
 };
 
-function refineProfile(value: { socialUrl: string; locationUrl: string; email: string }, context: z.RefinementCtx) {
+function isFacebookUrl(value: string) {
+  const safe = safeWebUrl(value);
+  if (!safe) return false;
+  try {
+    const host = new URL(safe).hostname.toLowerCase();
+    return host === "facebook.com" || host.endsWith(".facebook.com") || host === "fb.com" || host.endsWith(".fb.com");
+  } catch {
+    return false;
+  }
+}
+
+function refineProfile(value: { socialUrl: string; facebookPageLink?: string; locationUrl: string; email: string }, context: z.RefinementCtx) {
   if (value.socialUrl && !safeWebUrl(value.socialUrl)) {
     context.addIssue({ code: "custom", path: ["socialUrl"], message: "Social page: enter a web address" });
+  }
+  if (value.facebookPageLink && !isFacebookUrl(value.facebookPageLink)) {
+    context.addIssue({ code: "custom", path: ["facebookPageLink"], message: "Facebook page link: enter a facebook.com link" });
   }
   if (value.locationUrl && !safeWebUrl(value.locationUrl)) {
     context.addIssue({ code: "custom", path: ["locationUrl"], message: "Google Maps link: enter a link" });
@@ -257,6 +272,7 @@ const storeFields = {
   logo: z.string().trim().min(1).max(500),
   description: z.string().trim().max(500),
   socialUrl: z.string().trim().max(500),
+  facebookPageLink: z.string().trim().max(500).default(""),
   announcement: z.string().trim().min(1).max(400),
   pickupAddress: z.string().trim().min(1).max(400),
   deliveryFeeKes: z.number().min(0).max(100_000),
@@ -273,7 +289,10 @@ const storeFields = {
   setupPaid: z.boolean().default(false),
   industry: z.string().trim().default("apparel"),
   country: z.string().trim().default("KE"),
-  instagramUserId: z.string().trim().max(80).default(""),
+  instagramUserId: z.string().trim().max(200).default(""),
+  instagramAccessToken: z.string().trim().max(500).default(""),
+  facebookPageId: z.string().trim().max(120).default(""),
+  facebookAccessToken: z.string().trim().max(500).default(""),
 };
 
 export const storeCreateSchema = z
@@ -287,6 +306,9 @@ export const storeCreateSchema = z
     }
     if (value.socialUrl && !safeWebUrl(value.socialUrl)) {
       context.addIssue({ code: "custom", path: ["socialUrl"], message: "Enter a web address" });
+    }
+    if (value.facebookPageLink && !isFacebookUrl(value.facebookPageLink)) {
+      context.addIssue({ code: "custom", path: ["facebookPageLink"], message: "Enter a facebook.com link" });
     }
   });
 
@@ -305,6 +327,9 @@ export const storeUpdateSchema = z
     }
     if (value.socialUrl && !safeWebUrl(value.socialUrl)) {
       context.addIssue({ code: "custom", path: ["socialUrl"], message: "Enter a web address" });
+    }
+    if (value.facebookPageLink && !isFacebookUrl(value.facebookPageLink)) {
+      context.addIssue({ code: "custom", path: ["facebookPageLink"], message: "Enter a facebook.com link" });
     }
   });
 

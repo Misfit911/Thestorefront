@@ -1,5 +1,5 @@
 import { requireCommerce } from "@/lib/commerce/access";
-import { connectInstagram, listChannels, recentPosts } from "@/lib/commerce/instagram";
+import { listChannels, recentPosts, requestChannelConnection } from "@/lib/commerce/instagram";
 
 export const runtime = "nodejs";
 
@@ -21,15 +21,13 @@ export async function GET(request: Request, context: { params: Promise<{ slug: s
   return Response.json({ channels, ...feed });
 }
 
-export async function POST(_request: Request, context: { params: Promise<{ slug: string }> }) {
+export async function POST(request: Request, context: { params: Promise<{ slug: string }> }) {
   const { slug } = await context.params;
   const access = await requireCommerce(slug);
   if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
-  if (access.gate.staff.role !== "owner" && access.gate.staff.role !== "administrator") {
-    return Response.json({ error: "An owner or administrator connects channels" }, { status: 403 });
-  }
-  const result = await connectInstagram(access.store.id);
-  if ("error" in result) return Response.json({ error: result.error }, { status: 400 });
-  if ("requested" in result) return Response.json({ notice: result.message, channels: await listChannels(access.store.id) });
-  return Response.json({ channels: await listChannels(access.store.id) });
+  const body = (await request.json().catch(() => ({}))) as { provider?: string };
+  const provider = body.provider === "facebook" ? "facebook" : "instagram";
+  const result = await requestChannelConnection(access.store.id, provider);
+  if ("error" in result) return Response.json({ error: result.error, missingLink: "missingLink" in result }, { status: 400 });
+  return Response.json(result);
 }

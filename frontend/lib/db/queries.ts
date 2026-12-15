@@ -34,6 +34,7 @@ export type ManagedStore = {
   logo: string;
   description: string;
   socialUrl: string;
+  facebookPageLink: string;
   announcement: string;
   pickupAddress: string;
   deliveryFeeCents: number;
@@ -71,6 +72,9 @@ export type ManagedStore = {
   deliveryProviders: unknown;
   pickupLocations: unknown;
   instagramUserId: string;
+  instagramAccessToken: string;
+  facebookPageId: string;
+  facebookAccessToken: string;
 };
 
 export type DirectoryStore = {
@@ -100,6 +104,7 @@ function settingsFromRow(row: typeof stores.$inferSelect, revealSecrets: boolean
     logo: row.logo,
     description: row.description,
     socialUrl: row.socialUrl,
+    facebookPageLink: row.fbPageLink,
     announcement: row.announcement,
     pickupAddress: row.pickupAddress,
     deliveryFeeCents: row.deliveryFeeCents,
@@ -134,6 +139,16 @@ function settingsFromRow(row: typeof stores.$inferSelect, revealSecrets: boolean
   };
 }
 
+function openSecret(row: { ciphertext: string; iv: string; authTag: string }) {
+  if (!row.ciphertext || !row.iv || !row.authTag) return "";
+  try {
+    const { decryptSecret } = require("@/lib/ai-studio/crypto") as typeof import("@/lib/ai-studio/crypto");
+    return decryptSecret({ ciphertext: row.ciphertext, iv: row.iv, authTag: row.authTag });
+  } catch {
+    return "";
+  }
+}
+
 function mapStore(row: typeof stores.$inferSelect): ManagedStore {
   return {
     id: row.id,
@@ -142,6 +157,7 @@ function mapStore(row: typeof stores.$inferSelect): ManagedStore {
     logo: row.logo,
     description: row.description,
     socialUrl: row.socialUrl,
+    facebookPageLink: row.fbPageLink,
     announcement: row.announcement,
     pickupAddress: row.pickupAddress,
     deliveryFeeCents: row.deliveryFeeCents,
@@ -179,6 +195,9 @@ function mapStore(row: typeof stores.$inferSelect): ManagedStore {
     deliveryProviders: row.deliveryProviders,
     pickupLocations: row.pickupLocations,
     instagramUserId: openInstagramUserId(row),
+    instagramAccessToken: openSecret({ ciphertext: row.igAccessCiphertext, iv: row.igAccessIv, authTag: row.igAccessAuthTag }),
+    facebookPageId: row.fbPageId,
+    facebookAccessToken: openSecret({ ciphertext: row.fbAccessCiphertext, iv: row.fbAccessIv, authTag: row.fbAccessAuthTag }),
   };
 }
 

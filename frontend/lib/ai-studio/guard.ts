@@ -58,7 +58,7 @@ export async function setStaffCookie(token: string, remember = false, scope: Exc
     sameSite: "strict",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    ...(remember ? { maxAge: 60 * 60 * 24 * 30 } : {}),
+    maxAge: 60 * 60 * 24 * (remember ? 30 : 1),
   });
 }
 

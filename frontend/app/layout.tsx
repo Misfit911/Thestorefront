@@ -5,6 +5,7 @@ import { InstallPrompt } from "@/components/install-prompt";
 import { resolveImageSrc } from "@/lib/images";
 import { loadPlatformSettings } from "@/lib/db/queries";
 import "./globals.css";
+import IntroSplash from "@/components/IntroSplash";
 
 const arimo = Arimo({
   subsets: ["latin"],
@@ -44,8 +45,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body>
-        <InstallPrompt />
-        {children}
+      <IntroSplash>
+          <InstallPrompt />
+          {children}
+        </IntroSplash>
       </body>
     </html>
   );

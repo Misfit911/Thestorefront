@@ -93,6 +93,11 @@ test("commerce drafts keep provided values and mark estimates for review", () =>
   );
   assert.deepEqual(one.stock, [{ colorName: "Black", sizeLabel: "M", quantity: 1 }]);
   assert.equal(one.fields.stock, "defaulted");
+  const namedFromBlank = draftFromModel(
+    { name: "Tee", subtitle: "Cotton tee", description: "A cotton tee.", colours: [{ name: "Black", hex: "#111111" }] },
+    { ...emptySeller(), variations: [{ colour: "", sizes: [{ size: "", quantity: 1 }] }], stockQuantity: 1 },
+  );
+  assert.deepEqual(namedFromBlank.stock, [{ colorName: "Black", sizeLabel: "", quantity: 1 }]);
   assert.equal(stockIsSellable(one), true);
   const zero = draftFromModel(
     { name: "Tee", subtitle: "Cotton tee", description: "A cotton tee.", colours: [{ name: "Black", hex: "#111111" }] },

@@ -45,7 +45,7 @@ export type CommerceDraft = {
   fields: Record<string, FieldSource>;
 };
 
-export const emptyVariation = (): ColourVariation => ({ colour: "", sizes: [{ size: "", quantity: null }] });
+export const emptyVariation = (): ColourVariation => ({ colour: "", sizes: [{ size: "", quantity: 1 }] });
 
 export const emptySeller = (): SellerInput => ({
   notes: "",
@@ -136,7 +136,7 @@ export function stockMatrix(colours: { name: string }[], sizes: string[], stock:
   return colorNames.flatMap((colorName) =>
     sizeLabels.map((sizeLabel) => {
       const row = stock.find((item) => item.colorName.toLowerCase() === colorName.toLowerCase() && item.sizeLabel.toLowerCase() === sizeLabel.toLowerCase());
-      return { colorName, sizeLabel, quantity: row?.quantity ?? 0 };
+      return { colorName, sizeLabel, quantity: row?.quantity ?? 1 };
     }),
   );
 }
@@ -233,11 +233,21 @@ function sourceFor(_key: string, filled: boolean, provided: boolean): FieldSourc
 
 /** When the seller supplies no stock, default every variant to one unit. */
 function defaultStock(colours: { name: string }[], sizes: string[]): CommerceDraft["stock"] {
+  return alignDefaultStock(colours, sizes, []);
+}
+
+function alignDefaultStock(colours: { name: string }[], sizes: string[], rows: CommerceDraft["stock"]): CommerceDraft["stock"] {
   const names = colours.map((colour) => colour.name.trim()).filter(Boolean);
   const labels = sizes.map((size) => size.trim()).filter(Boolean);
   const colorNames = names.length > 0 ? names : [""];
   const sizeLabels = labels.length > 0 ? labels : [""];
-  return colorNames.flatMap((colorName) => sizeLabels.map((sizeLabel) => ({ colorName, sizeLabel, quantity: 1 })));
+  const blank = rows.find((row) => !row.colorName.trim() && !row.sizeLabel.trim());
+  return colorNames.flatMap((colorName) => sizeLabels.map((sizeLabel) => {
+    const exact = rows.find((row) => row.colorName.trim().toLowerCase() === colorName.toLowerCase() && row.sizeLabel.trim().toLowerCase() === sizeLabel.toLowerCase());
+    if (exact) return { colorName, sizeLabel, quantity: exact.quantity };
+    if (blank && (colorName || sizeLabel)) return { colorName, sizeLabel, quantity: blank.quantity };
+    return { colorName, sizeLabel, quantity: 1 };
+  }));
 }
 
 function clip(value: unknown, limit: number) {
@@ -444,21 +454,21 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
       });
   const colours = colourSource.length > 0 ? colourSource : [];
   const providedStock = ownedVariations.some((section) => section.sizes.some((row) => row.quantity != null)) || seller.stockQuantity != null;
-  let stock: CommerceDraft["stock"] = [];
+  let providedRows: CommerceDraft["stock"] = [];
   if (providedStock && ownedVariations.length > 0) {
-    stock = ownedVariations.flatMap((section) =>
+    providedRows = ownedVariations.flatMap((section) =>
       section.sizes.filter((row) => row.size.trim() || row.quantity != null).map((row) => ({
         colorName: section.colour,
         sizeLabel: row.size,
-        quantity: row.quantity ?? 0,
+        quantity: row.quantity ?? 1,
       })),
     );
-  } else if (providedStock && sizes.length > 0) {
+  } else if (providedStock) {
     const names = colours.length > 0 ? colours.map((colour) => colour.name) : [""];
-    stock = names.flatMap((colorName) => sizes.map((sizeLabel) => ({ colorName, sizeLabel, quantity: seller.stockQuantity ?? 0 })));
-  } else if (!providedStock) {
-    stock = defaultStock(colours, sizes);
+    const labels = sizes.length > 0 ? sizes : [""];
+    providedRows = names.flatMap((colorName) => labels.map((sizeLabel) => ({ colorName, sizeLabel, quantity: seller.stockQuantity ?? 1 })));
   }
+  const stock = alignDefaultStock(colours, sizes, providedStock ? providedRows : defaultStock(colours, sizes));
   const departments = assignments.slice(0, 5);
   const providedSku = seller.sku.trim().length > 0;
   const fields: Record<string, FieldSource> = {

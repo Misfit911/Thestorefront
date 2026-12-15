@@ -120,17 +120,31 @@ export function ProductsView({ slug, initial }: { slug: string; initial?: { prod
     setLoading(true);
     void reload(1).finally(() => setLoading(false));
   }, [slug, query]);
+  const [channels, setChannels] = useState<{ provider: string; connected: boolean }[]>([]);
+  useEffect(() => { void fetch(`/api/studio/${slug}/channels`).then((r) => r.json()).then((j: { channels?: { provider: string; connected: boolean }[] }) => setChannels(j.channels ?? [])).catch(() => undefined); }, [slug]);
+  const channelConnected = (provider: string) => channels.some((c) => c.provider === provider && c.connected);
   async function mutate(action: string, body: Record<string, unknown>, lockName: string) {
     await locks.run(lockName, async () => {
       const key = locks.operationKey(lockName);
       const response = await fetch(`/api/studio/${slug}/products`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify({ ...body, action, idempotencyKey: key }) });
-      const json = (await response.json()) as { error?: string };
+      const json = (await response.json()) as { error?: string; results?: { channel: string; ok: boolean; detail: string }[] };
       if (!response.ok) {
         setNote({ kind: "error", message: json.error || "The product could not be updated" });
         return;
       }
       locks.clearKey(lockName);
-      setNote({ kind: "success", message: "Saved." });
+      if (action === "publish" && json.results) {
+        const ok = json.results.filter((r) => r.ok).map((r) => r.channel);
+        const skipped = json.results.filter((r) => !r.ok && /skipped|not connected/i.test(r.detail)).map((r) => r.channel);
+        const failed = json.results.filter((r) => !r.ok && !/skipped|not connected/i.test(r.detail)).map((r) => `${r.channel}: ${r.detail}`);
+        const parts = [] as string[];
+        if (ok.length) parts.push(`Published: ${ok.join(", ")}`);
+        if (skipped.length) parts.push(`Skipped (not connected): ${skipped.join(", ")}`);
+        if (failed.length) parts.push(`Failed: ${failed.join("; ")}`);
+        setNote({ kind: failed.length ? "error" : "success", message: parts.join(". ") || "Published." });
+      } else {
+        setNote({ kind: "success", message: "Saved." });
+      }
       forget(slug);
       await reload();
     });
@@ -199,14 +213,25 @@ export function ProductsView({ slug, initial }: { slug: string; initial?: { prod
               <button type="button" className="grid h-11 w-11 place-items-center rounded-full border border-line" title="Edit" aria-label={`Edit ${row.name}`} aria-expanded={edit?.id === row.id} onClick={() => { if (edit?.id === row.id) setEdit(null); else void openEdit(row.id); }}><Pencil className="h-4 w-4" /></button>
               <button type="button" className="grid h-11 w-11 place-items-center rounded-full border border-line text-sale" title="Delete" aria-label={`Delete ${row.name}`} onClick={() => { if (window.confirm(`Delete ${row.name}?`)) void mutate("delete", { id: row.id }, `delete:${row.id}`); }}><Trash2 className="h-4 w-4" /></button>
             </div>
-            {edit?.id === row.id ? (
-              <form className="mt-3 grid gap-2" onSubmit={(event) => { event.preventDefault(); if (!edit) return; void mutate("update", { product: { ...edit.payload, name: edit.name, subtitle: edit.subtitle, priceKes: Number(edit.priceKes) } }, `edit:${row.id}`); }}>
-                <input aria-invalid={note?.kind === "error"} className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Name" value={edit.name} onChange={(event) => setEdit({ ...edit, name: event.target.value })} />
-                <input aria-invalid={note?.kind === "error"} className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Subtitle" value={edit.subtitle} onChange={(event) => setEdit({ ...edit, subtitle: event.target.value })} />
-                <input aria-invalid={note?.kind === "error"} className="h-11 w-32 rounded-lg border border-line bg-transparent px-3" aria-label="Price" inputMode="decimal" value={edit.priceKes} onChange={(event) => setEdit({ ...edit, priceKes: event.target.value })} />
-                <button type="submit" className="h-11 w-fit rounded-full bg-ink px-4 text-[#07111f]">Save product</button>
-              </form>
-            ) : null}
+                          {edit?.id === row.id ? (
+                <form className="mt-3 grid gap-2" onSubmit={(event) => { event.preventDefault(); }}>
+                  <input aria-invalid={note?.kind === "error"} className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Name" value={edit.name} onChange={(event) => setEdit({ ...edit, name: event.target.value })} />
+                  <input aria-invalid={note?.kind === "error"} className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Subtitle" value={edit.subtitle} onChange={(event) => setEdit({ ...edit, subtitle: event.target.value })} />
+                  <input aria-invalid={note?.kind === "error"} className="h-11 w-32 rounded-lg border border-line bg-transparent px-3" aria-label="Price" inputMode="decimal" value={edit.priceKes} onChange={(event) => setEdit({ ...edit, priceKes: event.target.value })} />
+                  <div className="flex flex-wrap gap-2">
+                    {(["website","instagram","facebook","all"] as const).map((channel) => {
+                      const disabled = (channel === "instagram" && !channelConnected("instagram")) || (channel === "facebook" && !channelConnected("facebook"));
+                      const hint = channel === "instagram" && disabled ? "Connect Instagram in Settings" : channel === "facebook" && disabled ? "Connect Facebook in Settings" : undefined;
+                      return (
+                        <button key={channel} type="button" disabled={disabled} title={hint} className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" onClick={() => { if (!edit || disabled) return; void mutate("publish", { product: { ...edit.payload, name: edit.name, subtitle: edit.subtitle, priceKes: Number(edit.priceKes) }, channel }, `publish:${row.id}:${channel}`); }}>
+                          {channel === "all" ? "Publish all" : `Publish ${channel === "website" ? "shop" : channel}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {(!channelConnected("instagram") || !channelConnected("facebook")) ? <p className="text-xs text-muted">{!channelConnected("instagram") ? "Instagram: Connect Instagram in Settings. " : ""}{!channelConnected("facebook") ? "Facebook: Connect Facebook in Settings." : ""}</p> : null}
+                </form>
+              ) : null}
           </li>
         ))}
       </ul>
@@ -312,9 +337,11 @@ export function InventoryView({ slug }: { slug: string }) {
 
 export function ChannelsView({ slug, mode = "social" }: { slug: string; mode?: "social" | "publishing" }) {
   type Post = { id: string; provider: string; status: string; detail: string; productName: string; image: string; createdAt: string };
-  const [data, setData] = useState<{ channels: { provider: string; status: string; accountName: string; connectable: boolean; connected: boolean }[]; posts: Post[]; total: number } | null>(null);
+  const [data, setData] = useState<{ channels: { provider: string; status: string; accountName: string; connectable: boolean; connected: boolean; requested?: boolean }[]; posts: Post[]; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [sent, setSent] = useState<Record<string, boolean>>({});
+  const [sending, setSending] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [provider, setProvider] = useState("all");
   const [status, setStatus] = useState("all");
@@ -324,13 +351,19 @@ export function ChannelsView({ slug, mode = "social" }: { slug: string; mode?: "
     setData(await load(`/api/studio/${slug}/channels?${params}`));
   }
   useEffect(() => { void reload(1).catch(() => undefined); }, [slug, query, provider, status]);
-  async function connect() {
-    const response = await fetch(`/api/studio/${slug}/channels`, { method: "POST" });
-    const json = (await response.json()) as { error?: string; notice?: string };
-    if (!response.ok) setError(json.error || "Instagram could not be connected");
-    else {
-      setNotice(json.notice ?? "Instagram is connected");
-      await reload();
+  async function connect(target: "instagram" | "facebook") {
+    setError(null); setNotice(null); setSending(target);
+    try {
+      const response = await fetch(`/api/studio/${slug}/channels`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: target }) });
+      const json = (await response.json()) as { error?: string; message?: string; requested?: boolean; ok?: boolean };
+      if (!response.ok) setError(json.error || `Could not connect ${target}`);
+      else {
+        if (json.requested) setSent((current) => ({ ...current, [target]: true }));
+        setNotice(json.message ?? (json.requested ? "connection request sent" : `${target} is connected`));
+        await reload();
+      }
+    } finally {
+      setSending(null);
     }
   }
   if (!data) return <p className="text-sm text-muted">{mode === "publishing" ? "Loading publishing…" : "Loading channels…"}</p>;
@@ -343,14 +376,14 @@ export function ChannelsView({ slug, mode = "social" }: { slug: string; mode?: "
         <ul className="space-y-2">
           {data.channels.map((channel) => (
             <li key={channel.provider} className="rounded-xl border border-line p-3 text-sm">
-              <p className="font-medium capitalize">{channel.provider}</p>
-              <p className="text-xs text-muted">{channel.connected ? channel.accountName : "Not connected"} · {channel.status}</p>
-              {channel.connectable && !channel.connected ? <button type="button" className="mt-2 h-11 rounded-full border border-line px-3" onClick={() => void connect()}>Connect Instagram</button> : null}
+              <p className="font-medium">{channel.provider === "instagram" ? "Instagram account link" : channel.provider === "facebook" ? "Facebook page" : channel.provider}</p>
+              <p className="text-xs text-muted">{channel.connected ? `${channel.accountName || "Connected"} · ${channel.status}` : channel.requested || sent[channel.provider] ? "Request sent" : `Not connected · ${channel.status}`}</p>
+              {channel.connectable && !channel.connected ? <button type="button" disabled={Boolean(channel.requested || sent[channel.provider] || sending === channel.provider)} className="mt-2 h-11 rounded-full border border-line px-3 disabled:opacity-40" onClick={() => void connect(channel.provider as "instagram" | "facebook")}>Connect {channel.provider === "facebook" ? "Facebook" : "Instagram"}</button> : null}
               {!channel.connectable ? <p className="mt-2 text-xs text-muted">Connection slot reserved.</p> : null}
             </li>
           ))}
         </ul>
-      ) : <p className="text-sm text-muted">The website is always a destination. Instagram is included when this shop has connected an account.</p>}
+      ) : <p className="text-sm text-muted">The website is always a destination. Connected Instagram/Facebook channels are included when you publish to all.</p>}
       <div className="flex flex-wrap gap-2">
         <input className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-transparent px-3" placeholder="Search product or detail" value={query} onChange={(event) => { setPage(1); setQuery(event.target.value); }} />
         <select className="h-11 rounded-lg border border-line bg-transparent px-3" value={provider} onChange={(event) => { setPage(1); setProvider(event.target.value); }}>

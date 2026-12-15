@@ -21,7 +21,7 @@ import {
   subscribers,
   aiStorageLedger,
 } from "@/lib/db/schema";
-import { sealInstagramUserId } from "@/lib/commerce/instagram";
+import { sealInstagramUserId, sealSecret } from "@/lib/commerce/instagram";
 import { departmentCatalogue, departmentLimit, marketFor } from "@/lib/industries";
 import { planOffer, productCap, trialEndFrom } from "@/lib/plans";
 import { deleteObject } from "@/lib/storage";
@@ -69,6 +69,7 @@ export async function createStore(input: {
   logo: string;
   description: string;
   socialUrl: string;
+  facebookPageLink?: string;
   announcement: string;
   pickupAddress: string;
   deliveryFeeKes: number;
@@ -89,6 +90,9 @@ export async function createStore(input: {
   currency?: string;
   timezone?: string;
   instagramUserId?: string;
+  instagramAccessToken?: string;
+  facebookPageId?: string;
+  facebookAccessToken?: string;
 }) {
   if (!isValidStoreSlug(input.slug)) throw new StoreEditError("Use a path of letters, numbers, hyphens, or underscores");
   const [taken] = await db.select({ id: stores.id }).from(stores).where(eq(stores.slug, input.slug)).limit(1);
@@ -126,6 +130,10 @@ export async function createStore(input: {
     pickupEnabled: true,
     deliveryEnabled: true,
     ...(input.instagramUserId !== undefined ? sealInstagramUserId(input.instagramUserId) : {}),
+    ...(input.instagramAccessToken !== undefined ? (() => { const s = sealSecret(input.instagramAccessToken); return { igAccessCiphertext: s.ciphertext, igAccessIv: s.iv, igAccessAuthTag: s.authTag }; })() : {}),
+    ...(input.facebookAccessToken !== undefined ? (() => { const s = sealSecret(input.facebookAccessToken); return { fbAccessCiphertext: s.ciphertext, fbAccessIv: s.iv, fbAccessAuthTag: s.authTag }; })() : {}),
+    ...(input.facebookPageId !== undefined ? { fbPageId: input.facebookPageId.trim() } : {}),
+    ...(input.facebookPageLink !== undefined ? { fbPageLink: safeWebUrl(input.facebookPageLink) } : {}),
   });
   await writeThemeFile(input.slug);
   await seedStoreContent(id);
@@ -139,6 +147,7 @@ export async function updateStoreRegistry(input: {
   logo: string;
   description: string;
   socialUrl: string;
+  facebookPageLink?: string;
   announcement: string;
   pickupAddress: string;
   deliveryFeeKes: number;
@@ -157,6 +166,9 @@ export async function updateStoreRegistry(input: {
   industry?: string;
   country?: string;
   instagramUserId?: string;
+  instagramAccessToken?: string;
+  facebookPageId?: string;
+  facebookAccessToken?: string;
 }) {
   if (!isValidStoreSlug(input.slug)) throw new StoreEditError("Use a path of letters, numbers, hyphens, or underscores");
   const [current] = await db.select().from(stores).where(eq(stores.id, input.id)).limit(1);
@@ -173,6 +185,7 @@ export async function updateStoreRegistry(input: {
       logo: input.logo,
       description: input.description,
       socialUrl: safeWebUrl(input.socialUrl),
+      ...(input.facebookPageLink !== undefined ? { fbPageLink: safeWebUrl(input.facebookPageLink) } : {}),
       announcement: input.announcement,
       pickupAddress: input.pickupAddress,
       deliveryFeeCents: kesToCents(input.deliveryFeeKes),
@@ -191,6 +204,10 @@ export async function updateStoreRegistry(input: {
       ...(input.industry ? { industry: input.industry } : {}),
       ...(input.country ? { country: input.country, currency: marketFor(input.country).currency, timezone: marketFor(input.country).timezone } : {}),
       ...(input.instagramUserId !== undefined ? sealInstagramUserId(input.instagramUserId) : {}),
+      ...(input.instagramAccessToken !== undefined ? (() => { const s = sealSecret(input.instagramAccessToken); return { igAccessCiphertext: s.ciphertext, igAccessIv: s.iv, igAccessAuthTag: s.authTag }; })() : {}),
+      ...(input.facebookAccessToken !== undefined ? (() => { const s = sealSecret(input.facebookAccessToken); return { fbAccessCiphertext: s.ciphertext, fbAccessIv: s.iv, fbAccessAuthTag: s.authTag }; })() : {}),
+      ...(input.facebookPageId !== undefined ? { fbPageId: input.facebookPageId.trim() } : {}),
+      ...(input.facebookPageLink !== undefined ? { fbPageLink: safeWebUrl(input.facebookPageLink) } : {}),
     })
     .where(eq(stores.id, input.id));
   if (input.instagramUserId?.trim()) {
@@ -234,6 +251,7 @@ export async function saveSettings(
     logo: string;
     description: string;
     socialUrl: string;
+    facebookPageLink?: string;
     announcement: string;
     pickupAddress: string;
     deliveryFeeKes: number;
@@ -266,6 +284,7 @@ export async function saveSettings(
       logo: input.logo,
       description: input.description,
       socialUrl: safeWebUrl(input.socialUrl),
+      ...(input.facebookPageLink !== undefined ? { fbPageLink: safeWebUrl(input.facebookPageLink) } : {}),
       announcement: input.announcement,
       pickupAddress: input.pickupAddress,
       deliveryFeeCents: kesToCents(input.deliveryFeeKes),
@@ -302,6 +321,7 @@ export async function saveProfileSettings(
     logo: string;
     description: string;
     socialUrl: string;
+    facebookPageLink?: string;
     pickupAddress: string;
     password?: string;
     phone: string;
@@ -320,6 +340,7 @@ export async function saveProfileSettings(
       logo: input.logo,
       description: input.description,
       socialUrl: safeWebUrl(input.socialUrl),
+      ...(input.facebookPageLink !== undefined ? { fbPageLink: safeWebUrl(input.facebookPageLink) } : {}),
       pickupAddress: input.pickupAddress,
       ...(input.password ? { passwordHash: await hashPassword(input.password) } : {}),
       phone: input.phone,

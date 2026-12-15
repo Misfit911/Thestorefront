@@ -203,6 +203,7 @@ export function DashboardPanel({
 export function ApplicationsPanel({
   applications,
   instagramRequests = [],
+  onSeen,
 }: {
   applications: {
     id: string;
@@ -213,10 +214,12 @@ export function ApplicationsPanel({
     createdAt: Date | string;
   }[];
   instagramRequests?: { id: string; title: string; body: string }[];
+  onSeen?: () => void;
 }) {
   const router = useRouter();
   const [password, setPassword] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => { onSeen?.(); }, []); // mark seen when tab is viewed
   return (
     <div className="space-y-3">
       <h2 className="text-lg font-medium">Applications</h2>

@@ -51,6 +51,7 @@ test("stock rows stay unique when a colour or size is listed twice", () => {
     ["Black|UK 12.5", "Black|UK 13"],
   );
   assert.equal(rows[0]?.quantity, 4);
+  assert.equal(rows[1]?.quantity, 1);
 });
 
 test("stock is tracked per colour and size", () => {

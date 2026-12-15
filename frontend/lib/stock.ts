@@ -88,7 +88,7 @@ export function stockCombinations(
       return {
         colorName,
         sizeLabel,
-        quantity: existing?.hidden ? 0 : (existing?.quantity ?? 0),
+        quantity: existing ? (existing.hidden ? 0 : existing.quantity) : 1,
         hidden: existing?.hidden ?? false,
       };
     }),

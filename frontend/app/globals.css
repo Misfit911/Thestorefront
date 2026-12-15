@@ -35,6 +35,8 @@ html:has(.commerce-studio:not(.studio-auth)) body {
   overflow: hidden;
 }
 
+html, body { overflow-x: clip; }
+
 html.dark {
   color-scheme: dark;
   --color-ink: #e8eefc;

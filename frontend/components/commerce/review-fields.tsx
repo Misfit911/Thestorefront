@@ -87,6 +87,7 @@ export function ReviewFields({
   onUpload,
   onRemovePhoto,
   onBindFlush,
+  onSaveStateChange,
   imageSrc = studioPhotoUrl,
   memberPrices = true,
   currency = "KES",
@@ -101,7 +102,8 @@ export function ReviewFields({
   onApprove: () => void;
   onUpload: (colour: string, files: FileList | null) => Promise<void>;
   onRemovePhoto: (imageId: string) => Promise<void>;
-  onBindFlush: (flush: (() => Promise<CommerceDraft | void>) | null) => void;
+  onBindFlush: (flush: (() => Promise<CommerceDraft>) | null) => void;
+  onSaveStateChange?: (state: { dirty: boolean; saving: boolean; error: string | null }) => void;
   imageSrc?: (key: string) => string;
   memberPrices?: boolean;
   currency?: string;
@@ -111,43 +113,165 @@ export function ReviewFields({
   const [local, setLocal] = useState(draft);
   const localRef = useRef(draft);
   const committed = useRef(JSON.stringify(draft));
-  localRef.current = local;
+  const revisionRef = useRef(0);
+  const persistedRevisionRef = useRef(0);
+  const savePromiseRef = useRef<Promise<void> | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const saveErrorRef = useRef<string | null>(null);
+  const onChangeRef = useRef(onChange);
+  const onSaveStateChangeRef = useRef(onSaveStateChange);
+  const onBindFlushRef = useRef(onBindFlush);
+  const flushRef = useRef<() => Promise<CommerceDraft>>(async () => localRef.current);
+  onChangeRef.current = onChange;
+  onSaveStateChangeRef.current = onSaveStateChange;
+  onBindFlushRef.current = onBindFlush;
+  if (revisionRef.current === persistedRevisionRef.current) localRef.current = local;
+
+  function reportSaveState() {
+    onSaveStateChangeRef.current?.({
+      dirty: revisionRef.current !== persistedRevisionRef.current,
+      saving: savePromiseRef.current !== null,
+      error: saveErrorRef.current,
+    });
+  }
+
+  function clearScheduledSave() {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+  }
+
+  function latestIsPersisted() {
+    return revisionRef.current === persistedRevisionRef.current && JSON.stringify(localRef.current) === committed.current;
+  }
+
+  async function drainSaves(): Promise<void> {
+    for (;;) {
+      const revision = revisionRef.current;
+      const snapshot = localRef.current;
+      const snapshotJson = JSON.stringify(snapshot);
+      if (snapshotJson !== committed.current) {
+        try {
+          await onChangeRef.current(snapshot);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "The changes could not be saved";
+          saveErrorRef.current = message;
+          reportSaveState();
+          throw error instanceof Error ? error : new Error(message);
+        }
+        if (revisionRef.current === revision) {
+          committed.current = snapshotJson;
+          persistedRevisionRef.current = revision;
+          saveErrorRef.current = null;
+        } else {
+          committed.current = snapshotJson;
+        }
+        reportSaveState();
+      } else if (revisionRef.current === revision) {
+        persistedRevisionRef.current = revision;
+        saveErrorRef.current = null;
+        reportSaveState();
+      }
+      await Promise.resolve();
+      if (latestIsPersisted()) return;
+    }
+  }
+
+  function persistLatest(): Promise<void> {
+    if (savePromiseRef.current) return savePromiseRef.current;
+    let resolveRun!: () => void;
+    let rejectRun!: (error: unknown) => void;
+    const tracked = new Promise<void>((resolve, reject) => {
+      resolveRun = resolve;
+      rejectRun = reject;
+    }).finally(() => {
+      if (savePromiseRef.current === tracked) savePromiseRef.current = null;
+      reportSaveState();
+    });
+    savePromiseRef.current = tracked;
+    reportSaveState();
+    void drainSaves().then(resolveRun, rejectRun);
+    return tracked;
+  }
+
+  async function flushDraft(): Promise<CommerceDraft> {
+    clearScheduledSave();
+    await persistLatest();
+    if (!latestIsPersisted()) await persistLatest();
+    if (!latestIsPersisted()) throw new Error(saveErrorRef.current || "The changes could not be saved");
+    return localRef.current;
+  }
+  flushRef.current = flushDraft;
+
+  function scheduleSave() {
+    clearScheduledSave();
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      void persistLatest().catch(() => undefined);
+    }, 800);
+  }
+
   useEffect(() => {
     const incoming = JSON.stringify(draft);
-    if (incoming === JSON.stringify(localRef.current)) {
-      committed.current = incoming;
+    if (incoming === JSON.stringify(localRef.current)) return;
+    if (revisionRef.current !== persistedRevisionRef.current || savePromiseRef.current) return;
+    committed.current = incoming;
+    localRef.current = draft;
+    setLocal(draft);
+    saveErrorRef.current = null;
+    reportSaveState();
+  }, [draft]);
+
+  useEffect(() => {
+    onBindFlushRef.current(() => flushRef.current());
+    return () => {
+      clearScheduledSave();
+      onBindFlushRef.current(null);
+    };
+  }, []);
+
+  async function flushThenUpload(colourName: string, files: FileList | null) {
+    if (!files?.length) return;
+    try {
+      await flushDraft();
+    } catch {
       return;
     }
-    if (JSON.stringify(localRef.current) !== committed.current) return;
-    committed.current = incoming;
-    setLocal(draft);
-  }, [draft]);
-  useEffect(() => {
-    onBindFlush(async () => {
-      const next = localRef.current;
-      await onChange(next);
-      return next;
-    });
-    return () => onBindFlush(null);
-  }, [onBindFlush, onChange]);
+    await onUpload(colourName, files);
+  }
 
   function remember(next: CommerceDraft) {
     localRef.current = next;
-    committed.current = JSON.stringify(next);
     setLocal(next);
     return next;
   }
-  function stage(patch: Partial<CommerceDraft>, key: string) {
+  function stage(patch: Partial<CommerceDraft>, key: string, options?: { autosave?: boolean }) {
     const fields = { ...localRef.current.fields, ...(patch.fields ?? {}), [key]: patch.fields?.[key] ?? "edited" as const };
     const next = { ...localRef.current, ...patch, imageLinks: patch.imageLinks ?? localRef.current.imageLinks ?? [], fields };
     localRef.current = next;
     setLocal(next);
+    revisionRef.current += 1;
+    saveErrorRef.current = null;
+    reportSaveState();
+    if (options?.autosave !== false) scheduleSave();
     return next;
   }
-  function commit(patch?: Partial<CommerceDraft>, key?: string) {
+  async function commit(patch?: Partial<CommerceDraft>, key?: string) {
     const next = patch && key ? stage(patch, key) : localRef.current;
+    if (!patch || !key) {
+      if (JSON.stringify(next) !== committed.current) {
+        revisionRef.current += 1;
+        reportSaveState();
+      }
+    }
+    clearScheduledSave();
     remember(next);
-    void onChange(next);
+    try {
+      await persistLatest();
+    } catch {
+      // saveErrorRef/reportSaveState already set by persistLatest().
+    }
   }
   const colours = local.colours.length > 0 ? local.colours : [{ name: "", hex: "#111111" }];
   const sizes = local.sizes.length > 0 ? local.sizes : [""];
@@ -298,7 +422,7 @@ export function ReviewFields({
         {stock.map((row) => (
           <div key={`${row.colorName}|${row.sizeLabel}`} className="mt-2 grid grid-cols-1 items-center gap-2 text-sm sm:grid-cols-[minmax(0,1fr)_6rem]">
             <span>{[row.colorName, row.sizeLabel].filter(Boolean).join(" / ") || "Add a colour and size"}</span>
-            <input type="number" min={0} aria-invalid={publishInvalid.has("stock") && row.quantity <= 0} className="h-11 rounded-lg border border-line bg-transparent px-2" value={local.stock.some((item) => item.colorName.toLowerCase() === row.colorName.toLowerCase() && item.sizeLabel.toLowerCase() === row.sizeLabel.toLowerCase()) ? row.quantity : ""} onChange={(event) => {
+            <input type="number" min={0} aria-invalid={publishInvalid.has("stock") && row.quantity <= 0} className="h-11 rounded-lg border border-line bg-transparent px-2" value={row.quantity} onChange={(event) => {
               const quantity = Math.max(0, Math.floor(Number(event.target.value) || 0));
               stage({ stock: stock.map((entry) => entry.colorName === row.colorName && entry.sizeLabel === row.sizeLabel ? { ...entry, quantity } : entry) }, "stock");
             }} onBlur={() => commit()} />
@@ -347,8 +471,7 @@ export function ReviewFields({
                   <input className="sr-only" type="file" accept="image/*,.heic,.heif" multiple disabled={full || busy} onChange={(event) => {
                     const files = event.target.files;
                     event.target.value = "";
-                    const next = remember(localRef.current);
-                    void Promise.resolve(onChange(next)).then(() => onUpload(name, files));
+                    void flushThenUpload(name, files);
                   }} />
                 </label>
                 <label className={`inline-flex h-11 items-center gap-2 rounded-lg border border-line px-3 text-sm ${full || busy ? "pointer-events-none opacity-40" : ""}`}>
@@ -356,8 +479,7 @@ export function ReviewFields({
                   <input className="sr-only" type="file" accept="image/*" capture="environment" disabled={full || busy} onChange={(event) => {
                     const files = event.target.files;
                     event.target.value = "";
-                    const next = remember(localRef.current);
-                    void Promise.resolve(onChange(next)).then(() => onUpload(name, files));
+                    void flushThenUpload(name, files);
                   }} />
                 </label>
                 <button type="button" className="text-sm underline disabled:opacity-40" disabled={full} onClick={() => {

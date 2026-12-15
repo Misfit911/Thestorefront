@@ -40,6 +40,14 @@ export const stores = pgTable("stores", {
   igUserCiphertext: text("ig_user_ciphertext").notNull().default(""),
   igUserIv: text("ig_user_iv").notNull().default(""),
   igUserAuthTag: text("ig_user_auth_tag").notNull().default(""),
+  igAccessCiphertext: text("ig_access_ciphertext").notNull().default(""),
+  igAccessIv: text("ig_access_iv").notNull().default(""),
+  igAccessAuthTag: text("ig_access_auth_tag").notNull().default(""),
+  fbPageId: text("fb_page_id").notNull().default(""),
+  fbPageLink: text("fb_page_link").notNull().default(""),
+  fbAccessCiphertext: text("fb_access_ciphertext").notNull().default(""),
+  fbAccessIv: text("fb_access_iv").notNull().default(""),
+  fbAccessAuthTag: text("fb_access_auth_tag").notNull().default(""),
   trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }),
   setupPaid: boolean("setup_paid").notNull().default(false),
   registrationNumber: text("registration_number").notNull().default(""),
@@ -544,6 +552,33 @@ export const platformNotices = pgTable("platform_notices", {
   createdBy: text("created_by"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const storeConnectionRequests = pgTable("store_connection_requests", {
+  id: text("id").primaryKey(),
+  storeId: text("store_id")
+    .notNull()
+    .references(() => stores.id, { onDelete: "cascade" }),
+  provider: text("provider").notNull(), // instagram | facebook
+  instagramLink: text("instagram_link").notNull().default(""),
+  facebookPageLink: text("facebook_page_link").notNull().default(""),
+  status: text("status").notNull().default("pending"),
+  seenAt: timestamp("seen_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const storeNoticeReads = pgTable(
+  "store_notice_reads",
+  {
+    storeId: text("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    noticeId: text("notice_id")
+      .notNull()
+      .references(() => platformNotices.id, { onDelete: "cascade" }),
+    seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.storeId, table.noticeId] })],
+);
 
 export const aiStorageLedger = pgTable("ai_storage_ledger", {
   id: text("id").primaryKey(),

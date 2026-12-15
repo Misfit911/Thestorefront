@@ -1,5 +1,6 @@
 import { requireCommerce } from "@/lib/commerce/access";
 import { removeBatchItem } from "@/lib/commerce/batches";
+import { withIdempotency } from "@/lib/commerce/idempotency";
 import { approveDraftField, editDraft, publishDraft, readCommerceDraft, regenerateDraft, retryFailedDraft } from "@/lib/commerce/publish";
 import { saveUnfinishedSession } from "@/lib/ai-studio/save-generation";
 import type { CommerceDraft } from "@/lib/commerce/draft";
@@ -22,7 +23,7 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     keys?: string[];
     publish?: boolean;
     instagram?: boolean;
-    channel?: "draft" | "website" | "instagram" | "all";
+    channel?: "draft" | "website" | "instagram" | "facebook" | "all";
     idempotencyKey?: string;
   } | null;
   try {
@@ -45,18 +46,50 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
       return Response.json({ draft: result.draft, result });
     }
     if (body?.action === "discard" && body.batchId && body.sessionId) {
-      return Response.json({ batch: await removeBatchItem(access.gate, body.batchId, body.sessionId) });
+      const key = body.idempotencyKey?.trim() || request.headers.get("idempotency-key")?.trim() || "";
+      if (!key) return Response.json({ error: "This action needs an idempotency key." }, { status: 400 });
+      const result = await withIdempotency({
+        key,
+        storeId: access.store.id,
+        userId: access.gate.staff.userId,
+        operation: "studio.discard",
+        payload: { action: "discard", batchId: body.batchId, sessionId: body.sessionId },
+        run: async () => ({ status: 200, body: { batch: await removeBatchItem(access.gate, body.batchId!, body.sessionId!) } }),
+      });
+      return Response.json(result.body, { status: result.status });
     }
     if (body?.action === "keep" && body.sessionId) {
-      if (body.jobId) {
-        const current = await readCommerceDraft(body.jobId);
-        if (current?.draft) return Response.json(await publishDraft(access.gate, body.jobId, "draft"));
-      }
-      return Response.json(await saveUnfinishedSession(access.gate, body.sessionId));
+      const key = body.idempotencyKey?.trim() || request.headers.get("idempotency-key")?.trim() || "";
+      if (!key) return Response.json({ error: "This action needs an idempotency key." }, { status: 400 });
+      const result = await withIdempotency<Record<string, unknown>>({
+        key,
+        storeId: access.store.id,
+        userId: access.gate.staff.userId,
+        operation: "studio.keep",
+        payload: { action: "keep", sessionId: body.sessionId, jobId: body.jobId ?? null },
+        run: async () => {
+          if (body.jobId) {
+            const current = await readCommerceDraft(body.jobId);
+            if (current?.draft) return { status: 200, body: { ...(await publishDraft(access.gate, body.jobId, "draft")) } };
+          }
+          return { status: 200, body: { ...(await saveUnfinishedSession(access.gate, body.sessionId!)) } };
+        },
+      });
+      return Response.json(result.body, { status: result.status });
     }
     if (body?.action === "save" && body.jobId) {
       const channel = body.channel ?? (body.publish ? (body.instagram === false ? "website" : "all") : "draft");
-      return Response.json(await publishDraft(access.gate, body.jobId, channel));
+      const key = body.idempotencyKey?.trim() || request.headers.get("idempotency-key")?.trim() || "";
+      if (!key) return Response.json({ error: "This action needs an idempotency key." }, { status: 400 });
+      const result = await withIdempotency({
+        key,
+        storeId: access.store.id,
+        userId: access.gate.staff.userId,
+        operation: "studio.save",
+        payload: { action: "save", jobId: body.jobId, channel },
+        run: async () => ({ status: 200, body: await publishDraft(access.gate, body.jobId!, channel) }),
+      });
+      return Response.json(result.body, { status: result.status });
     }
     return Response.json({ error: "Choose an action" }, { status: 400 });
   } catch (error) {

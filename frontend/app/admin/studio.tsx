@@ -16,6 +16,7 @@ import {
   deleteHighlightAction,
   deleteProductAction,
   logoutAction,
+  markConnectionRequestsSeenAction,
   moveCategoryAction,
   moveDepartmentAction,
   moveHighlightAction,
@@ -256,7 +257,7 @@ export function Studio({
           {tab === "platform" ? <PlatformForm platform={platform} /> : null}
           {tab === "notices" && mode === "platform" ? <NoticesPanel stores={stores} /> : null}
           {tab === "stores" ? <StoresPanel stores={stores} /> : null}
-          {tab === "notifications" && mode === "platform" ? <ApplicationsPanel applications={applications} instagramRequests={instagramRequests} /> : null}
+          {tab === "notifications" && mode === "platform" ? <ApplicationsPanel applications={applications} instagramRequests={instagramRequests} onSeen={() => { void markConnectionRequestsSeenAction().then(() => setApplicationCount(applications.length)); }} /> : null}
           {(tab === "notifications" && mode === "store") || tab === "alerts" ? (
             <section className="rounded-2xl bg-white p-4">
               <h2 className="text-lg font-medium">Alerts</h2>
@@ -460,6 +461,7 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
     logo: store?.logo ?? "",
     description: store?.description ?? "",
     socialUrl: store?.socialUrl ?? "",
+    facebookPageLink: store?.facebookPageLink ?? "",
     announcement: store?.announcement ?? "Delivery fees are calculated at checkout.",
     pickupAddress: store?.pickupAddress ?? "",
     deliveryFeeKes: String((store?.deliveryFeeCents ?? 0) / 100),
@@ -470,6 +472,9 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
     industry: store?.industry ?? "apparel",
     country: store?.country ?? "KE",
     instagramUserId: store?.instagramUserId ?? "",
+    instagramAccessToken: store?.instagramAccessToken ?? "",
+    facebookPageId: store?.facebookPageId ?? "",
+    facebookAccessToken: store?.facebookAccessToken ?? "",
     phone: store?.phone ?? "",
     email: store?.email ?? "",
     location: store?.location ?? "",
@@ -517,8 +522,12 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
       </div>
       <ImageField label="Logo" value={form.logo} onChange={(logo) => setForm({ ...form, logo })} />
       <label className="block text-sm">Description<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
-      <label className="block text-sm">Social page<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.socialUrl} onChange={(event) => setForm({ ...form, socialUrl: event.target.value })} placeholder="https://instagram.com/yourshop" /></label>
+      <label className="block text-sm">Instagram account link<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.socialUrl} onChange={(event) => setForm({ ...form, socialUrl: event.target.value })} placeholder="https://instagram.com/yourshop" /></label>
+      <label className="block text-sm">Facebook page link<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.facebookPageLink} onChange={(event) => setForm({ ...form, facebookPageLink: event.target.value })} placeholder="https://facebook.com/yourpage" /></label>
       <label className="block text-sm">Instagram user id<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.instagramUserId} onChange={(event) => setForm({ ...form, instagramUserId: event.target.value })} placeholder="The numeric Instagram user id for this shop" /></label>
+      <label className="block text-sm">Instagram access token<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.instagramAccessToken} onChange={(event) => setForm({ ...form, instagramAccessToken: event.target.value })} placeholder="Instagram access token" /></label>
+      <label className="block text-sm">Facebook page id<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.facebookPageId} onChange={(event) => setForm({ ...form, facebookPageId: event.target.value })} placeholder="Facebook page id" /></label>
+      <label className="block text-sm">Facebook page access token<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.facebookAccessToken} onChange={(event) => setForm({ ...form, facebookAccessToken: event.target.value })} placeholder="Facebook page access token" /></label>
       <label className="block text-sm">Announcement<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={form.announcement} onChange={(event) => setForm({ ...form, announcement: event.target.value })} /></label>
       <label className="block text-sm">Pickup address<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={2} value={form.pickupAddress} onChange={(event) => setForm({ ...form, pickupAddress: event.target.value })} /></label>
       <label className="block text-sm">Delivery fee ({form.country === "GB" ? "GBP" : "KES"})<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.deliveryFeeKes} onChange={(event) => setForm({ ...form, deliveryFeeKes: event.target.value })} /></label>
@@ -577,6 +586,7 @@ export function StoreForm({ data, allowPassword, credentials }: { data: Storefro
     logo: data.settings.logo,
     description: data.settings.description,
     socialUrl: data.settings.socialUrl,
+    facebookPageLink: data.settings.facebookPageLink ?? "",
     pickupAddress: data.settings.pickupAddress,
     deliveryFeeKes: String(data.settings.deliveryFeeCents / 100),
     freeDeliveryThresholdKes: String(data.settings.freeDeliveryThresholdCents / 100),
@@ -618,6 +628,7 @@ export function StoreForm({ data, allowPassword, credentials }: { data: Storefro
             logo: form.logo,
             description: form.description,
             socialUrl: form.socialUrl,
+            facebookPageLink: form.facebookPageLink,
             pickupAddress: form.pickupAddress,
             password: allowPassword ? form.password : "",
             phone: form.phone,
@@ -646,7 +657,8 @@ export function StoreForm({ data, allowPassword, credentials }: { data: Storefro
               <label className="block text-sm">Closes<input type="time" className={inputClass(profile.invalid("hoursClose"))} value={form.hoursClose} onChange={(event) => change("hoursClose", event.target.value)} /></label>
             </div>
             <label className="block text-sm">Description<textarea className={inputClass(profile.invalid("description"))} rows={3} value={form.description} onChange={(event) => change("description", event.target.value)} /></label>
-            <label className="block text-sm">Social page<span className="mt-1 block text-md font-normal text-muted">The shop name in the copyright links here.</span><input className={inputClass(profile.invalid("socialUrl"))} value={form.socialUrl} onChange={(event) => change("socialUrl", event.target.value)} placeholder="https://instagram.com/yourshop" /></label>
+            <label className="block text-sm">Instagram account link<span className="mt-1 block text-md font-normal text-muted">The shop name in the copyright links here.</span><input className={inputClass(profile.invalid("socialUrl"))} value={form.socialUrl} onChange={(event) => change("socialUrl", event.target.value)} placeholder="https://instagram.com/yourshop" /></label>
+            <label className="block text-sm">Facebook page link<input className={inputClass(profile.invalid("facebookPageLink"))} value={form.facebookPageLink} onChange={(event) => change("facebookPageLink", event.target.value)} placeholder="https://facebook.com/yourpage" /></label>
             {credentials ? <label className="block text-sm">Pickup address<textarea className={inputClass(profile.invalid("pickupAddress") || payment.invalid("pickupAddress"))} rows={2} value={form.pickupAddress} onChange={(event) => change("pickupAddress", event.target.value)} /></label> : null}
             {allowPassword ? <label className="block text-sm">Set new password<input type="password" className={inputClass(profile.invalid("password"))} value={form.password} onChange={(event) => change("password", event.target.value)} /></label> : null}
             <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save changes</button>
@@ -1149,7 +1161,7 @@ function blankProduct(data: StorefrontPayload): ProductDraft {
     departments: [{ department, category }],
     colors: [{ name: "Black", hex: "#111111" }],
     sizes: [{ label: "M" }],
-    stock: [{ colorName: "Black", sizeLabel: "M", quantity: 4 }],
+    stock: [{ colorName: "Black", sizeLabel: "M", quantity: 1 }],
     images: [{ image: "", alt: "", colorName: "Black" }],
     tags: [],
     sourceShop: null,
@@ -1327,8 +1339,8 @@ export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; 
         <h1 className="text-lg font-medium">Products</h1>
         {data.settings.slug === CUSTOMS_SLUG ? null : (
           <div className="flex gap-2">
-            <button type="button" className="rounded-full border border-line px-4 py-2 text-sm" onClick={electronics ? () => setAddingService(true) : onStudio}>{electronics ? "Add a service" : "Use AI Product Studio"}</button>
-            <button type="button" className="rounded-full bg-ink px-4 py-2 text-sm text-canvas" onClick={() => setEditing(blankProduct(data))}>
+            <button type="button" className="rounded-full border border-line px-4 py-2 text-xs" onClick={electronics ? () => setAddingService(true) : onStudio}>{electronics ? "Add a service" : "Use AI Product Studio"}</button>
+            <button type="button" className="rounded-full bg-ink px-4 py-2 text-xs text-canvas" onClick={() => setEditing(blankProduct(data))}>
               Add product
             </button>
           </div>
@@ -1447,6 +1459,11 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
     toImageGroups(initial.images).map((group) => ({ ...group, alt: group.alt.trim() || initial.name })),
   );
   const [message, setMessage] = useState<string | null>(null);
+  const [channels, setChannels] = useState<{ provider: string; connected: boolean; connectable: boolean }[]>([]);
+  const [publishing, setPublishing] = useState<string | null>(null);
+  useEffect(() => {
+    void fetch(`/api/studio/${data.settings.slug}/channels`).then((r) => r.json()).then((j: { channels?: { provider: string; connected: boolean; connectable: boolean }[] }) => setChannels(j.channels ?? [])).catch(() => undefined);
+  }, [data.settings.slug]);
 
   function patchList<T>(key: "departments" | "colors" | "sizes" | "images", index: number, patch: Partial<T>) {
     setForm((current) => {
@@ -1456,15 +1473,18 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
     });
   }
 
-  return (
-    <form
-      className="space-y-3 min-w-0 overflow-hidden rounded-2xl bg-white p-4 sm:p-5"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        const images = imagesFromGroups(imageGroups);
-        const stock = stockCombinations(form.colors, form.sizes, form.stock);
-        const result = await saveProductAction(data.storeId, {
-          id: form.id,
+  async function publish(channel: "website" | "instagram" | "facebook" | "all") {
+    const images = imagesFromGroups(imageGroups);
+    const stock = stockCombinations(form.colors, form.sizes, form.stock);
+    setPublishing(channel);
+    setMessage(null);
+    try {
+      const id = form.id || crypto.randomUUID();
+      const response = await fetch(`/api/studio/${data.settings.slug}/products`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
+        body: JSON.stringify({
+          id,
           name: form.name,
           subtitle: form.subtitle,
           description: form.description,
@@ -1483,36 +1503,52 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
           tags: form.tags,
           details: form.details,
           membersOnly: data.settings.plan === "link" ? false : form.membersOnly,
+          action: "publish",
+          channel,
+        }),
+      });
+      const json = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string; id?: string; publish?: { results?: { channel: string; ok: boolean; detail: string }[] } };
+      if (!response.ok || !json.ok) {
+        setMessage(json.error || "The product could not be published");
+      } else {
+        const results = json.publish?.results ?? [];
+        const skipped = results.filter((r) => !r.ok && /skipped|not connected/i.test(r.detail)).map((r) => r.channel);
+        const failed = results.filter((r) => !r.ok && !/skipped|not connected/i.test(r.detail)).map((r) => `${r.channel}: ${r.detail}`);
+        const ok = results.filter((r) => r.ok).map((r) => r.channel);
+        const parts = [] as string[];
+        if (ok.length) parts.push(`Published: ${ok.join(", ")}`);
+        if (skipped.length) parts.push(`Skipped (not connected): ${skipped.join(", ")}`);
+        if (failed.length) parts.push(`Failed: ${failed.join("; ")}`);
+        setMessage(parts.join(". ") || "Published.");
+        const savedId = json.id || id;
+        setForm((current) => ({ ...current, id: savedId }));
+        router.refresh();
+        onDone({
+          id: savedId, name: form.name, subtitle: form.subtitle, description: form.description, deliveryReturns: form.deliveryReturns,
+          priceCents: Math.round(Number(form.priceKes) * 100), compareAtPriceCents: form.compareAtKes.trim() ? Math.round(Number(form.compareAtKes) * 100) : null,
+          badge: form.badge.trim() ? form.badge.trim() : null, gender: form.gender, kids: form.kids, active: form.active,
+          membersOnly: data.settings.plan === "link" ? false : form.membersOnly, departments: form.departments,
+          colors: form.colors.map((color, index) => ({ id: `color-${index}`, name: color.name, hex: color.hex, sort: index })),
+          sizes: form.sizes.map((size, index) => ({ id: `size-${index}`, label: size.label, sort: index, inStock: stock.some((row) => row.sizeLabel === size.label && row.quantity > 0 && !row.hidden) })),
+          stock,
+          images: images.map((image, index) => ({ id: `image-${index}`, image: image.image, alt: image.alt, colorId: null, sort: index })),
+          tags: form.tags,
+          sourceShop: form.sourceShop ?? { id: data.storeId, slug: data.settings.slug, name: data.settings.companyName, location: data.settings.location, locationUrl: data.settings.locationUrl, pickupAddress: data.settings.pickupAddress },
+          details: form.details, listingKind: "product",
         });
-        setMessage(savedNote(result));
-        if ("ok" in result) {
-          const id = "id" in result && typeof result.id === "string" ? result.id : form.id ?? crypto.randomUUID();
-          router.refresh();
-          onDone({
-            id,
-            name: form.name,
-            subtitle: form.subtitle,
-            description: form.description,
-            deliveryReturns: form.deliveryReturns,
-            priceCents: Math.round(Number(form.priceKes) * 100),
-            compareAtPriceCents: form.compareAtKes.trim() ? Math.round(Number(form.compareAtKes) * 100) : null,
-            badge: form.badge.trim() ? form.badge.trim() : null,
-            gender: form.gender,
-            kids: form.kids,
-            active: form.active,
-            membersOnly: data.settings.plan === "link" ? false : form.membersOnly,
-            departments: form.departments,
-            colors: form.colors.map((color, index) => ({ id: `color-${index}`, name: color.name, hex: color.hex, sort: index })),
-            sizes: form.sizes.map((size, index) => ({ id: `size-${index}`, label: size.label, sort: index, inStock: stock.some((row) => row.sizeLabel === size.label && row.quantity > 0 && !row.hidden) })),
-            stock,
-            images: images.map((image, index) => ({ id: `image-${index}`, image: image.image, alt: image.alt, colorId: null, sort: index })),
-            tags: form.tags,
-            sourceShop: form.sourceShop ?? { id: data.storeId, slug: data.settings.slug, name: data.settings.companyName, location: data.settings.location, locationUrl: data.settings.locationUrl, pickupAddress: data.settings.pickupAddress },
-            details: form.details,
-            listingKind: "product",
-          });
-        }
-      }}
+      }
+    } finally {
+      setPublishing(null);
+    }
+  }
+
+  const channelConnected = (provider: string) => channels.find((c) => c.provider === provider)?.connected ?? false;
+  const canPublish = (provider: "instagram" | "facebook") => channelConnected(provider);
+
+  return (
+    <form
+      className="space-y-3 min-w-0 overflow-hidden rounded-2xl bg-white p-4 sm:p-5"
+      onSubmit={(event) => { event.preventDefault(); void publish("website"); }}
     >
       <button type="button" className="text-sm underline" onClick={() => onDone()}>Back to products</button>
       <div className="flex items-center justify-between gap-3">
@@ -1792,8 +1828,17 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
         </button>
       </div>
 
-      <div className="flex gap-3">
-        <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save product</button>
+      <div className="space-y-2">
+        <p className="text-sm font-medium">Publish</p>
+        <div className="flex flex-wrap gap-2">
+          <button className="h-11 rounded-full bg-ink px-4 text-sm text-canvas disabled:opacity-40" type="button" disabled={publishing !== null} onClick={() => void publish("website")}>{publishing === "website" ? "Publishing…" : "Shop"}</button>
+          <button className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" type="button" disabled={publishing !== null || !canPublish("instagram")} title={!canPublish("instagram") ? "Connect Instagram in Settings" : undefined} onClick={() => void publish("instagram")}>{publishing === "instagram" ? "Publishing…" : "Instagram"}</button>
+          <button className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" type="button" disabled={publishing !== null || !canPublish("facebook")} title={!canPublish("facebook") ? "Connect Facebook in Settings" : undefined} onClick={() => void publish("facebook")}>{publishing === "facebook" ? "Publishing…" : "Facebook"}</button>
+          <button className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" type="button" disabled={publishing !== null} onClick={() => void publish("all")}>{publishing === "all" ? "Publishing…" : "All"}</button>
+        </div>
+        <p className="text-xs text-muted">Instagram/Facebook publish when connected. “All” publishes to connected channels and skips the rest.</p>
+        {!canPublish("instagram") ? <p className="text-xs text-muted">Instagram: Connect Instagram in Settings</p> : null}
+        {!canPublish("facebook") ? <p className="text-xs text-muted">Facebook: Connect Facebook in Settings</p> : null}
         {form.id ? (
           <button
             type="button"

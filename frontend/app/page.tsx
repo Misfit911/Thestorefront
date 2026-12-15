@@ -20,20 +20,25 @@ export default async function HomePage() {
     <main className="min-h-screen  bg-[#071422] text-canvas">
       <section className="relative left-1/2 right-1/2 -mx-[50vw] w-screen max-w-none items-center justify-items-center px-6 py-16">
         {logo ? <MediaImage src={logo} alt={name} className="mb-6 h-20 w-auto" /> : null}
-        <p className="text-sm text-white font-black uppercase tracking-[0.18em] text-transparent">
+        <p className="text-[14px] text-white font-black uppercase tracking-[0.18em] text-transparent">
           {name}
         </p>
         <AnimatedHeadline />
-        <p className="mt-5 max-w-2xl text-lg text-[#d5e4ee] text-justify">
+        <p className="mt-5 max-w-2xl text-[17px] text-[#d5e4ee] text-justify">
           Customs Kenya gives social media sellers a live catalogue and a checkout their customers can use without asking “Is this available?”.
         </p>
-        <p className="mt-4 text-justify max-w-2xl text-[#d5e4ee]">
+        <p className="mt-4 text-justify max-w-2xl text-[17px] text-[#d5e4ee]">
           Pick a package and use it FREE for 30 days. Link and Growth setup are optional. Custom Brand includes setup because we load the catalogue with you.
         </p>
-        <div className="mt-10">
-          <PackageCarousel />
-        </div>
-        <p className="mt-10 text-sm text-[#9fd7e2]">
+      </section>
+
+      {/* Carousel: its own section, full viewport width, side cards clipped at the screen edge */}
+      <section aria-label="Packages" className="w-full overflow-x-clip">
+        <PackageCarousel />
+      </section>
+
+      <section className="relative left-1/2 right-1/2 -mx-[50vw] w-screen max-w-none items-center justify-items-center px-6 py-16">
+        <p className="text-sm text-[#9fd7e2]">
           Have any questions? Contact us at our{" "}
           <a className="underline" href="mailto:customsnairobi@gmail.com">email</a>
           {" "}or{" "}
