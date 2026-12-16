@@ -24,8 +24,8 @@ export default async function HomePage() {
           {name}
         </p>
         <AnimatedHeadline />
-        <p className="mt-5 max-w-2xl text-[17px] text-[#d5e4ee] text-justify">
-          Customs Kenya gives social media sellers a live catalogue and a checkout their customers can use without asking “Is this available?”.
+        <p className="mt-5 max-w-2xl text-[17px] text-[#d5e4ee] ">
+        Whether you sell through social media or run a physical shop, Customs Kenya gives you an AI-powered online storefront to showcase products, attract customers and manage orders, inventory, payments and deliveries.
         </p>
         <p className="mt-4 text-justify max-w-2xl text-[17px] text-[#d5e4ee]">
           Pick a package and use it FREE for 30 days. Link and Growth setup are optional. Custom Brand includes setup because we load the catalogue with you.

@@ -1004,54 +1004,143 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                   </div>
                 ) : null}
                 <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-                  <button type="button" className="grid h-11 w-11 place-items-center rounded-full border border-line text-sale" aria-label="Delete product" onClick={() => setConfirmDelete(item)}><Trash2 className="h-4 w-4" /></button>
-                  {draft ? <button type="button" className="h-11 rounded-full border border-line px-3 text-sm" onClick={() => void openReview(expanded ? "" : item.sessionId)}>{expanded ? "Hide" : "Review"}</button> : null}
-                  <button type="button" disabled={locks.busy(`save:${item.sessionId}`) || locks.busy(`keep:${item.sessionId}`)} className="h-11 rounded-full border border-line px-4 text-sm" onClick={() => void (draft && item.jobId ? act(item, { action: "save", jobId: item.jobId, channel: "draft", publish: false }, `save:${item.sessionId}`) : keepItem(item))}>{locks.busy(`save:${item.sessionId}`) || locks.busy(`keep:${item.sessionId}`) ? "Saving…" : "Save draft"}</button>
-                  {draft ? (
-                    <>
-                      <details className="relative">
-                        <summary className="grid h-11 cursor-pointer list-none place-items-center rounded-full border border-line px-3 text-sm"><RefreshCw className={`h-4 w-4 ${locks.pending?.startsWith(`regen:${item.sessionId}`) ? "animate-spin" : ""}`} /> <span className="sr-only">Regenerate</span></summary>
-                        <div className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-line bg-canvas p-1 text-sm shadow">
-                          {[
-                            ["all", "Regenerate everything", []],
-                            ["name", "Regenerate product title", []],
-                            ["subtitle", "Regenerate short description", []],
-                            ["description", "Regenerate full description", []],
-                            ["selected", "Regenerate selected fields", ["name", "subtitle", "description"]],
-                          ].map(([scope, label, keys]) => {
-                            const lockName = `regen:${item.sessionId}:${scope}`;
-                            return (
-                              <button key={String(scope)} type="button" disabled={locks.busy(lockName)} className="block w-full rounded px-2 py-2 text-left disabled:opacity-50" onClick={() => void act(item, { action: "regenerate", sessionId: item.sessionId, scope, keys }, lockName)}>
-                                {locks.busy(lockName) ? "Working…" : label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </details>
-                      <button type="button" className="h-11 rounded-full border border-line px-3 text-sm" onClick={() => {
-                        const primary = item.images.find((image) => image.isBaseline) ?? item.images[0];
-                        setPreview({ draft, image: primary ? photoUrl(primary.thumbKey) : null });
-                      }}>Preview</button>
-                      <details className="relative">
-                        <summary className="grid h-11 cursor-pointer list-none place-items-center rounded-full bg-ink px-4 text-sm text-[#07111f]">Publish</summary>
-                        <div className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-line bg-canvas p-1 text-sm shadow">
-                          <button type="button" className="block w-full rounded px-2 py-2 text-left" onClick={() => void act(item, { action: "save", jobId: item.jobId, channel: "website", publish: true }, `publish:${item.sessionId}`)}>Shop</button>
-                          <button type="button" disabled={!channelConnected("instagram")} title={!channelConnected("instagram") ? "Connect Instagram in Settings" : undefined} className="block w-full rounded px-2 py-2 text-left disabled:opacity-50" onClick={() => { if (!channelConnected("instagram")) return; void act(item, { action: "save", jobId: item.jobId, channel: "instagram", publish: true }, `publish:${item.sessionId}`); }}>
-                            <span className="block">Instagram</span>
-                            {!channelConnected("instagram") ? <span className="block text-[11px] text-muted">Connect Instagram in Settings</span> : null}
-                          </button>
-                          <button type="button" disabled={!channelConnected("facebook")} title={!channelConnected("facebook") ? "Connect Facebook in Settings" : undefined} className="block w-full rounded px-2 py-2 text-left disabled:opacity-50" onClick={() => { if (!channelConnected("facebook")) return; void act(item, { action: "save", jobId: item.jobId, channel: "facebook", publish: true }, `publish:${item.sessionId}`); }}>
-                            <span className="block">Facebook</span>
-                            {!channelConnected("facebook") ? <span className="block text-[11px] text-muted">Connect Facebook in Settings</span> : null}
-                          </button>
-                          <button type="button" className="block w-full rounded px-2 py-2 text-left" onClick={() => void act(item, { action: "save", jobId: item.jobId, channel: "all", publish: true }, `publish:${item.sessionId}`)}>All</button>
-                        </div>
-                      </details>
-                    </>
-                  ) : (
-                    <button type="button" className="grid h-11 w-11 place-items-center rounded-full border border-line" aria-label="Regenerate" disabled={locks.busy(`retry:${item.sessionId}`)} onClick={() => void act(item, { action: "retry", sessionId: item.sessionId }, `retry:${item.sessionId}`)}><RefreshCw className={`h-4 w-4 ${locks.busy(`retry:${item.sessionId}`) ? "animate-spin" : ""}`} /></button>
-                  )}
-                </div>
+  {draft ? (
+    <button
+      type="button"
+      className="h-11 rounded-full border border-line px-3 text-sm"
+      onClick={() => void openReview(expanded ? "" : item.sessionId)}
+    >
+      {expanded ? "Hide" : "Review"}
+    </button>
+  ) : null}
+  <button
+    type="button"
+    disabled={locks.busy(`save:${item.sessionId}`) || locks.busy(`keep:${item.sessionId}`)}
+    className="h-11 rounded-full border border-line px-4 text-sm"
+    onClick={() =>
+      void (draft && item.jobId
+        ? act(item, { action: "save", jobId: item.jobId, channel: "draft", publish: false }, `save:${item.sessionId}`)
+        : keepItem(item))
+    }
+  >
+    {locks.busy(`save:${item.sessionId}`) || locks.busy(`keep:${item.sessionId}`) ? "Saving…" : "Save draft"}
+  </button>
+  {draft ? (
+    <button
+      type="button"
+      className="h-11 rounded-full border border-line px-3 text-sm"
+      onClick={() => {
+        const primary = item.images.find((image) => image.isBaseline) ?? item.images[0];
+        setPreview({ draft, image: primary ? photoUrl(primary.thumbKey) : null });
+      }}
+    >
+      Preview
+    </button>
+  ) : null}
+  {draft ? (
+    <details className="relative">
+      <summary className="grid h-11 cursor-pointer list-none place-items-center rounded-full border border-line px-3 text-sm">
+        <RefreshCw className={`h-4 w-4 ${locks.pending?.startsWith(`regen:${item.sessionId}`) ? "animate-spin" : ""}`} />
+        <span className="sr-only">Regenerate</span>
+      </summary>
+      <div className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-line bg-canvas p-1 text-sm shadow">
+        {[
+          ["all", "Regenerate everything", []],
+          ["name", "Regenerate product title", []],
+          ["subtitle", "Regenerate short description", []],
+          ["description", "Regenerate full description", []],
+          ["selected", "Regenerate selected fields", ["name", "subtitle", "description"]],
+        ].map(([scope, label, keys]) => {
+          const lockName = `regen:${item.sessionId}:${scope}`;
+          return (
+            <button
+              key={String(scope)}
+              type="button"
+              disabled={locks.busy(lockName)}
+              className="block w-full rounded px-2 py-2 text-left disabled:opacity-50"
+              onClick={() =>
+                void act(item, { action: "regenerate", sessionId: item.sessionId, scope, keys }, lockName)
+              }
+            >
+              {locks.busy(lockName) ? "Working…" : label}
+            </button>
+          );
+        })}
+      </div>
+    </details>
+  ) : (
+    <button
+      type="button"
+      className="grid h-11 w-11 place-items-center rounded-full border border-line"
+      aria-label="Regenerate"
+      disabled={locks.busy(`retry:${item.sessionId}`)}
+      onClick={() => void act(item, { action: "retry", sessionId: item.sessionId }, `retry:${item.sessionId}`)}
+    >
+      <RefreshCw className={`h-4 w-4 ${locks.busy(`retry:${item.sessionId}`) ? "animate-spin" : ""}`} />
+    </button>
+  )}
+  <button
+    type="button"
+    className="grid h-11 w-11 place-items-center rounded-full border border-line text-sale"
+    aria-label="Delete product"
+    onClick={() => setConfirmDelete(item)}
+  >
+    <Trash2 className="h-4 w-4" />
+  </button>
+  {draft ? (
+    <details className="relative">
+      <summary className="grid h-11 cursor-pointer list-none place-items-center rounded-full bg-ink px-4 text-sm text-[#07111f]">
+        Publish
+      </summary>
+      <div className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-line bg-canvas p-1 text-sm shadow">
+        <button
+          type="button"
+          className="block w-full rounded px-2 py-2 text-left"
+          onClick={() =>
+            void act(item, { action: "save", jobId: item.jobId, channel: "website", publish: true }, `publish:${item.sessionId}`)
+          }
+        >
+          Shop
+        </button>
+        <button
+          type="button"
+          disabled={!channelConnected("instagram")}
+          title={!channelConnected("instagram") ? "Connect Instagram in Settings" : undefined}
+          className="block w-full rounded px-2 py-2 text-left disabled:opacity-50"
+          onClick={() => {
+            if (!channelConnected("instagram")) return;
+            void act(item, { action: "save", jobId: item.jobId, channel: "instagram", publish: true }, `publish:${item.sessionId}`);
+          }}
+        >
+          <span className="block">Instagram</span>
+          {!channelConnected("instagram") ? <span className="block text-[11px] text-muted">Connect Instagram in Settings</span> : null}
+        </button>
+        <button
+          type="button"
+          disabled={!channelConnected("facebook")}
+          title={!channelConnected("facebook") ? "Connect Facebook in Settings" : undefined}
+          className="block w-full rounded px-2 py-2 text-left disabled:opacity-50"
+          onClick={() => {
+            if (!channelConnected("facebook")) return;
+            void act(item, { action: "save", jobId: item.jobId, channel: "facebook", publish: true }, `publish:${item.sessionId}`);
+          }}
+        >
+          <span className="block">Facebook</span>
+          {!channelConnected("facebook") ? <span className="block text-[11px] text-muted">Connect Facebook in Settings</span> : null}
+        </button>
+        <button
+          type="button"
+          className="block w-full rounded px-2 py-2 text-left"
+          onClick={() =>
+            void act(item, { action: "save", jobId: item.jobId, channel: "all", publish: true }, `publish:${item.sessionId}`)
+          }
+        >
+          All
+        </button>
+      </div>
+    </details>
+  ) : null}
+</div>
               </article>
             );
           })}

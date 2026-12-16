@@ -19,12 +19,13 @@ export async function GET(_request: Request, context: { params: Promise<{ slug: 
   start.setHours(0, 0, 0, 0);
   const [summary, batch, placedOrders, unseenAlerts, unreadNotices] = await Promise.all([
     unstable_cache(async () => {
-      const [rows, stock, capacity, activity, posts] = await Promise.all([
+      const [rows, stock, capacity, activity, instagramPosts, facebookPosts] = await Promise.all([
         db.select({ active: products.active, priceCents: products.priceCents, createdAt: products.createdAt, id: products.id }).from(products).where(eq(products.storeId, access.store.id)),
         inventorySnapshot(access.store.id),
         shopCapacity(access.store.id, access.store.plan),
         listActivity(access.store.id, { page: 1, pageSize: 8 }),
         db.select({ value: count() }).from(channelPosts).where(and(eq(channelPosts.storeId, access.store.id), eq(channelPosts.provider, "instagram"), eq(channelPosts.status, "published"))),
+        db.select({ value: count() }).from(channelPosts).where(and(eq(channelPosts.storeId, access.store.id), eq(channelPosts.provider, "facebook"), eq(channelPosts.status, "published"))),
       ]);
       const price = new Map(rows.map((row) => [row.id, row.priceCents]));
       const active = rows.filter((row) => row.active).length;
@@ -36,7 +37,8 @@ export async function GET(_request: Request, context: { params: Promise<{ slug: 
           low: stock.low,
           publishedThisMonth: rows.filter((row) => row.active && row.createdAt >= start).length,
           inventoryValue: stock.rows.reduce((sum, row) => sum + row.available * (price.get(row.productId) ?? 0), 0),
-          instagramPosts: Number(posts[0]?.value ?? 0),
+          instagramPosts: Number(instagramPosts[0]?.value ?? 0),
+          facebookPosts: Number(facebookPosts[0]?.value ?? 0),
         },
         capacity,
         activity: activity.rows,

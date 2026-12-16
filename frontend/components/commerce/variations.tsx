@@ -28,7 +28,7 @@ export function VariationEditor({ sections, onChange, colourLabel = "Colour", si
               ) : <span />}
               <label className="text-xs">
                 {sizeLabel}
-                <input placeholder="optional" className="mt-1 h-11 w-full rounded-lg border border-line bg-transparent px-2" value={row.size} onChange={(event) => update(index, { ...section, sizes: section.sizes.map((entry, entryIndex) => entryIndex === rowIndex ? { ...entry, size: event.target.value } : entry) })} />
+                <input className="mt-1 h-11 w-full rounded-lg border border-line bg-transparent px-2" value={row.size} onChange={(event) => update(index, { ...section, sizes: section.sizes.map((entry, entryIndex) => entryIndex === rowIndex ? { ...entry, size: event.target.value } : entry) })} />
               </label>
               <label className="text-xs">
                 Stock

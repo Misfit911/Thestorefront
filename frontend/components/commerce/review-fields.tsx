@@ -400,7 +400,7 @@ export function ReviewFields({
         <p className="text-sm font-medium">{labels.size === "Size" ? "Sizes" : labels.size} <Mark field="sizes" source={local.fields.sizes} empty={sizeEmpty} rules={rules} /></p>
         {sizes.map((size, index) => (
           <div key={`size-${index}`} className="mt-2 flex flex-wrap items-center gap-2">
-            <input aria-invalid={publishInvalid.has("sizes") && !size.trim()} className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-transparent px-2 text-sm" placeholder={rules.size ? "Required" : "Optional"} value={size} onChange={(event) => {
+            <input aria-invalid={publishInvalid.has("sizes") && !size.trim()} className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-transparent px-2 text-sm" placeholder={rules.size ? "Required" : ""} value={size} onChange={(event) => {
               const current = localRef.current;
               const list = current.sizes.length > 0 ? current.sizes : [""];
               const previous = list[index] ?? "";

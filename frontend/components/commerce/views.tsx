@@ -40,7 +40,7 @@ function Pager({ page, pageSize, total, onPage }: { page: number; pageSize: numb
 }
 
 export function OverviewView({ slug }: { slug: string }) {
-  const [data, setData] = useState<{ capacity: { message: string }; counts: { total: number; active: number; drafts: number; low: number; publishedThisMonth: number; inventoryValue: number; instagramPosts: number }; shop: { name: string; currency?: string; timezone?: string }; activity: { id: string; productName: string; type: string; status: string; detail: string; createdAt: string }[] } | null>(null);
+  const [data, setData] = useState<{ capacity: { message: string }; counts: { total: number; active: number; drafts: number; low: number; publishedThisMonth: number; inventoryValue: number; instagramPosts: number; facebookPosts: number }; shop: { name: string; currency?: string; timezone?: string }; activity: { id: string; productName: string; type: string; status: string; detail: string; createdAt: string }[] } | null>(null);
   const [page, setPage] = useState(1);
   useEffect(() => { void load<NonNullable<typeof data>>(`/api/studio/${slug}`).then(setData).catch(() => undefined); }, [slug]);
   if (!data) return <p className="text-sm text-muted">Loading…</p>;
@@ -53,6 +53,7 @@ export function OverviewView({ slug }: { slug: string }) {
     ["Inventory value", money],
     ["Published this month", data.counts.publishedThisMonth],
     ["Instagram posts", data.counts.instagramPosts ?? 0],
+    ["Facebook posts", data.counts.facebookPosts ?? 0],
   ];
   const activity = data.activity ?? [];
   const shown = activity.slice((page - 1) * 4, page * 4);
