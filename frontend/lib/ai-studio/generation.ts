@@ -140,9 +140,13 @@ export function buildCommerceGenerationRequest(input: {
   currency?: string;
   brandAllowed?: boolean;
   seller?: { sku?: string; variations?: { colour: string; sizes: { size: string; quantity: number | null }[] }[] };
+  colourGroups?: { id: string; name: string; imageIds: string[] }[];
+  photos?: { id: string; groupId: string; primary: boolean }[];
 }) {
   const notes = (input.additionalPrompt ?? "").trim();
   const colours = input.colours ?? [];
+  const groups = input.colourGroups ?? [];
+  const photos = input.photos ?? [];
   const departments = input.departments ?? [];
   const categories = (input.categories ?? []).filter((entry) => entry.names.length > 0);
   const industry = input.industry ?? "apparel";
@@ -151,10 +155,17 @@ export function buildCommerceGenerationRequest(input: {
   const rules = variantRules(industry);
   const detailKeys = detailFields(industry).map((field) => field.key);
   const existing = {
-    colours,
+    colours: groups.length > 0 ? groups.map((group) => ({ id: group.id, name: group.name })) : colours,
     priceKes: input.priceKes ?? null,
     sku: input.seller?.sku?.trim() || null,
   };
+  const groupRule = groups.length === 0 ? "" : [
+    "Colour groups were chosen by the seller. Each group is one product colour. Match photographs to a group by the group id and image id. Do not infer groups from image order.",
+    ...groups.map((group) => `Group ${group.id}: photographs ${group.imageIds.join(", ") || "(none)"}.${group.name ? ` Copy this colour name exactly: ${group.name}.` : " The seller did not name this colour. Name it from these photographs."}`),
+    photos.length > 0 ? ["Photographs are attached in this order. Use the image id, not the position, to tell them apart:", ...photos.map((photo, index) => `${index + 1}. image ${photo.id}, colour group ${photo.groupId || "(none)"}${photo.primary ? ", primary product photograph" : ""}`)].join("\n") : "",
+    "Return colours as an array with one object for each group. Each object has id, name, and hex. Copy each id exactly.",
+    "Each hex is a # followed by six hex digits, sampled from the product in that group's photographs, never from the background, backdrop, or surrounding scene.",
+  ].filter(Boolean).join("\n");
   const user = [
     `Seller notes: ${notes || "(none)"}`,
     "",
@@ -165,7 +176,9 @@ export function buildCommerceGenerationRequest(input: {
     departments.length > 0 ? departments.join(", ") : "None",
     "Enquiry services. Do not assign a checkout product to these. Leave them unused unless the notes describe that service:",
     (input.serviceDepartments ?? []).length > 0 ? (input.serviceDepartments ?? []).join(", ") : "None",
-    rules.colour
+    groups.length > 0
+      ? groupRule
+      : rules.colour
       ? colours.length > 1
         ? "The seller already added several colours. Keep those colours."
         : "Return exactly one colour. Suggest it from the photograph when the seller did not name one. Do not return a second colour."
@@ -178,7 +191,9 @@ export function buildCommerceGenerationRequest(input: {
       : "Return one JSON object with keys: name, subtitle, description, category, membersOnly, departments, tags, colours, priceKes, compareAtKes, badge, details. Do not include gender or kids.",
     `details uses only these keys: ${detailKeys.join(", ")}.`,
     "Do not include sizes or stock.",
-    "colours is an array of objects with name and hex. Each hex must be sampled from the product itself — fabric, paint, finish, or shade — never from the background, backdrop, or surrounding scene.",
+    groups.length > 0
+      ? "colours is an array of objects with id, name, and hex. Copy each group id. Each hex must be sampled from the product in that group's photographs — fabric, paint, finish, or shade — never from the background, backdrop, or surrounding scene."
+      : "colours is an array of objects with name and hex. Each hex must be sampled from the product itself — fabric, paint, finish, or shade — never from the background, backdrop, or surrounding scene.",
     "departments is an array of objects with department and category. category repeats the category from the first departments object.",
     brandRule(brandAllowed),
     UNIVERSAL_RULE,

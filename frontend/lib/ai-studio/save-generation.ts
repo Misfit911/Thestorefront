@@ -189,7 +189,7 @@ async function copyCatalogueImages(
     ? [{ name: "", images: [...session.images].sort((a, b) => a.sort - b.sort) }]
     : session.colours.map((colour) => ({
         name: colour.name,
-        images: session.images.filter((image) => image.colourName === colour.name).sort((a, b) => a.sort - b.sort),
+        images: session.images.filter((image) => image.colourName === colour.name || image.colourName === colour.id).sort((a, b) => a.sort - b.sort),
       }));
   if (!detachColours && groups.every((group) => group.images.length === 0) && session.images.length > 0) {
     groups.push({ name: "", images: [...session.images].sort((a, b) => a.sort - b.sort) });

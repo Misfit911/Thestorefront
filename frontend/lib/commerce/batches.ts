@@ -6,7 +6,8 @@ import { createUploadSession, readUploadSession, saveSellerInput } from "@/lib/d
 import { storeCatalogue } from "@/lib/db/ai-generations";
 import { db } from "@/lib/db";
 import { deleteProduct } from "@/lib/db/mutations";
-import { aiGenerationJobs, aiGenerationResults, aiProductLinks, aiStudioBatches, aiUploadImages, aiUploadSessions } from "@/lib/db/schema";
+import { aiGenerationJobs, aiGenerationResults, aiProductLinks, aiStudioBatches, aiUploadColours, aiUploadImages, aiUploadSessions } from "@/lib/db/schema";
+import { imageColourId } from "@/lib/commerce/colour-groups";
 import { sendPush } from "@/lib/alerts";
 import { readSellerInput, type SellerInput } from "@/lib/commerce/draft";
 
@@ -33,7 +34,7 @@ export async function createBatch(gate: Gate, count: number) {
         additionalPrompt: "",
         batchId: id,
         sort: index,
-        colours: [{ name: "Default", hex: "#111111" }],
+        colours: [],
         sizes: [],
         stock: [],
         sellerInput: {},
@@ -58,7 +59,7 @@ export async function addBatchProduct(gate: Gate, batchId: string) {
     additionalPrompt: "",
     batchId,
     sort: state.items.length,
-    colours: [{ name: "Default", hex: "#111111" }],
+    colours: [],
     sizes: [],
     stock: [],
     sellerInput: {},
@@ -93,10 +94,11 @@ export async function batchState(gate: Gate, batchId: string) {
   const jobIds = [...latest.values()].map((job) => job.id);
   const completedIds = [...latest.values()].filter((job) => job.status === "completed").map((job) => job.id);
   const sessionIds = sessions.map((session) => session.id);
-  const [links, results, images, catalogue] = await Promise.all([
+  const [links, results, images, colourRows, catalogue] = await Promise.all([
     jobIds.length ? db.select({ jobId: aiProductLinks.jobId }).from(aiProductLinks).where(inArray(aiProductLinks.jobId, jobIds)) : [],
     completedIds.length ? db.select().from(aiGenerationResults).where(inArray(aiGenerationResults.jobId, completedIds)) : [],
     sessionIds.length ? db.select().from(aiUploadImages).where(inArray(aiUploadImages.sessionId, sessionIds)).orderBy(asc(aiUploadImages.sort)) : [],
+    sessionIds.length ? db.select().from(aiUploadColours).where(inArray(aiUploadColours.sessionId, sessionIds)).orderBy(asc(aiUploadColours.sort)) : [],
     storeCatalogue(batch.storeId),
   ]);
   const savedIds = new Set(links.map((link) => link.jobId));
@@ -105,13 +107,15 @@ export async function batchState(gate: Gate, batchId: string) {
     const job = latest.get(session.id) ?? null;
     const output = job ? outputFor.get(job.id) : null;
     const commerce = output && typeof output === "object" && "commerce" in output ? (output as { commerce?: unknown }).commerce ?? null : null;
+    const colours = colourRows.filter((colour) => colour.sessionId === session.id).map((colour) => ({ id: colour.id, name: colour.name, hex: colour.hex, sort: colour.sort }));
     return {
       sessionId: session.id,
       sort: session.sort,
       status: job?.status ?? "waiting",
       error: job?.errorMessage ?? "",
       seller: readSellerInput(session.sellerInput),
-      images: images.filter((image) => image.sessionId === session.id).map((image) => ({ id: image.id, thumbKey: image.thumbKey, colourName: image.colourName, isBaseline: image.isBaseline })),
+      colours,
+      images: images.filter((image) => image.sessionId === session.id).map((image) => ({ id: image.id, thumbKey: image.thumbKey, colourName: image.colourName, isBaseline: image.isBaseline, colourId: imageColourId(image, colours), sort: image.sort })),
       commerce,
       jobId: job?.id ?? null,
       saved: job ? savedIds.has(job.id) : false,

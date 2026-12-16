@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { normalizeHex } from "@/lib/ai-studio/generation";
+import { resolveCommerceColours } from "@/lib/commerce/colour-groups";
 import { DEMO_DELIVERY_RETURNS } from "@/lib/policy";
 import { planOffer, productCap } from "@/lib/plans";
 
 export type FieldSource = "provided" | "generated" | "verify" | "missing" | "approved" | "edited" | "defaulted";
 
 export type SizeStock = { size: string; quantity: number | null };
-export type ColourVariation = { colour: string; sizes: SizeStock[] };
+export type ColourVariation = { id?: string; colour: string; sizes: SizeStock[] };
 
 export type SellerInput = {
   notes: string;
@@ -31,7 +32,7 @@ export type CommerceDraft = {
   kids: boolean;
   tags: string[];
   departments: { department: string; category: string }[];
-  colours: { name: string; hex: string }[];
+  colours: { id?: string; name: string; hex: string }[];
   sizes: string[];
   stock: { colorName: string; sizeLabel: string; quantity: number }[];
   sku: string;
@@ -63,6 +64,7 @@ function cleanVariations(value: unknown): ColourVariation[] {
     if (!entry || typeof entry !== "object") return [];
     const record = entry as Record<string, unknown>;
     const colour = typeof record.colour === "string" ? record.colour.trim().slice(0, 40) : "";
+    const id = typeof record.id === "string" ? record.id.trim().slice(0, 80) : "";
     const sizes = Array.isArray(record.sizes) ? record.sizes.slice(0, 20).flatMap((row) => {
       if (!row || typeof row !== "object") return [];
       const sizeRow = row as Record<string, unknown>;
@@ -70,7 +72,7 @@ function cleanVariations(value: unknown): ColourVariation[] {
       const quantity = typeof sizeRow.quantity === "number" && sizeRow.quantity >= 0 ? Math.floor(sizeRow.quantity) : null;
       return [{ size, quantity }];
     }) : [];
-    return [{ colour, sizes: sizes.length > 0 ? sizes : [{ size: "", quantity: null }] }];
+    return [{ ...(id ? { id } : {}), colour, sizes: sizes.length > 0 ? sizes : [{ size: "", quantity: null }] }];
   });
 }
 
@@ -117,15 +119,15 @@ export function sellerFromVariations(seller: SellerInput, variations: ColourVari
 }
 
 export function sectionsFromDraft(draft: Pick<CommerceDraft, "colours" | "stock">): ColourVariation[] {
-  const grouped = new Map<string, SizeStock[]>();
-  for (const colour of draft.colours) grouped.set(colour.name, []);
+  const grouped = new Map<string, { id?: string; sizes: SizeStock[] }>();
+  for (const colour of draft.colours) grouped.set(colour.name, { id: colour.id, sizes: [] });
   for (const row of draft.stock) {
-    const list = grouped.get(row.colorName) ?? [];
-    list.push({ size: row.sizeLabel, quantity: row.quantity });
-    grouped.set(row.colorName, list);
+    const current = grouped.get(row.colorName) ?? { sizes: [] };
+    current.sizes.push({ size: row.sizeLabel, quantity: row.quantity });
+    grouped.set(row.colorName, current);
   }
   if (grouped.size === 0) return [emptyVariation()];
-  return [...grouped.entries()].map(([colour, sizes]) => ({ colour, sizes: sizes.length > 0 ? sizes : [{ size: "", quantity: null }] }));
+  return [...grouped.entries()].map(([colour, entry]) => ({ ...(entry.id ? { id: entry.id } : {}), colour, sizes: entry.sizes.length > 0 ? entry.sizes : [{ size: "", quantity: null }] }));
 }
 
 export function stockMatrix(colours: { name: string }[], sizes: string[], stock: CommerceDraft["stock"]) {
@@ -143,8 +145,8 @@ export function stockMatrix(colours: { name: string }[], sizes: string[], stock:
 
 export function applySections(draft: CommerceDraft, sections: ColourVariation[], source: FieldSource): CommerceDraft {
   const colours = sections.filter((section) => section.colour.trim()).map((section) => {
-    const previous = draft.colours.find((colour) => colour.name.toLowerCase() === section.colour.trim().toLowerCase());
-    return { name: section.colour.trim(), hex: previous?.hex || "#111111" };
+    const previous = draft.colours.find((colour) => (section.id && colour.id === section.id) || colour.name.toLowerCase() === section.colour.trim().toLowerCase());
+    return { ...(section.id || previous?.id ? { id: section.id || previous?.id } : {}), name: section.colour.trim(), hex: previous?.hex || "#111111" };
   });
   const stock = sections.flatMap((section) =>
     section.sizes.filter((row) => row.size.trim() || row.quantity != null).map((row) => ({
@@ -191,8 +193,8 @@ const modelSchema = z.object({
   kids: z.boolean().optional().default(false),
   departments: z.array(z.string().trim().min(1).max(40)).max(5).optional().default([]),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).optional().default([]),
-  colours: z
-    .array(z.object({ name: z.string().trim().min(1).max(40), hex: z.string().optional().default("") }))
+    colours: z
+    .array(z.object({ id: z.string().trim().max(80).optional().default(""), name: z.string().trim().min(1).max(40), hex: z.string().optional().default("") }))
     .max(5)
     .optional()
     .default([]),
@@ -373,10 +375,11 @@ function coerceModel(raw: unknown) {
   record.colours = (record.colours as unknown[]).slice(0, 5).flatMap((colour) => {
     if (typeof colour === "string" && colour.trim()) return [{ name: colour.trim(), hex: "" }];
     if (!colour || typeof colour !== "object") return [];
-    const named = colour as { name?: unknown; colour?: unknown; color?: unknown; hex?: unknown };
+    const named = colour as { id?: unknown; name?: unknown; colour?: unknown; color?: unknown; hex?: unknown };
     const name = String(named.name ?? named.colour ?? named.color ?? "").trim();
     if (!name) return [];
-    return [{ name, hex: String((colour as { hex?: unknown }).hex ?? "") }];
+    const id = typeof named.id === "string" ? named.id.trim().slice(0, 80) : "";
+    return [{ id, name, hex: String((colour as { hex?: unknown }).hex ?? "") }];
   });
   if (!Array.isArray(record.stock)) record.stock = [];
   record.stock = (record.stock as unknown[]).slice(0, 100).flatMap((row) => {
@@ -433,7 +436,7 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
         sku: "",
       };
   const rawRecord = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const ownedVariations = seller.variations.filter((section) => section.colour.trim() || section.sizes.some((row) => row.size.trim() || row.quantity != null));
+  const ownedVariations = seller.variations.filter((section) => section.id || section.colour.trim() || section.sizes.some((row) => row.size.trim() || row.quantity != null));
   const providedPrice = seller.priceKes != null;
   const modelPrice = typeof model.priceKes === "number" && model.priceKes > 0 ? model.priceKes : null;
   const priceKes = providedPrice ? seller.priceKes : modelPrice;
@@ -442,7 +445,11 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
   const sizes = providedSizes
     ? (ownedVariations.length > 0 ? [...new Set(ownedVariations.flatMap((section) => section.sizes.map((row) => row.size).filter(Boolean)))] : seller.sizes)
     : [];
-  const colourSource = providedColours
+  const groupedColours = resolveCommerceColours(ownedVariations, model.colours);
+  const hasColourGroups = ownedVariations.some((section) => section.id);
+  const colourSource = hasColourGroups
+    ? groupedColours
+    : providedColours
     ? (ownedVariations.length > 0 ? ownedVariations.filter((section) => section.colour.trim()) : seller.colours.map((name) => ({ colour: name }))).map((section) => {
         const name = "colour" in section ? section.colour : "";
         const match = model.colours.find((colour) => colour.name.toLowerCase() === name.toLowerCase());
@@ -453,12 +460,13 @@ export function draftFromModel(raw: unknown, seller: SellerInput): CommerceDraft
         return colour.name ? [{ name: colour.name, hex: hex ?? "#111111" }] : [];
       });
   const colours = colourSource.length > 0 ? colourSource : [];
+  const colourNameById = new Map(colours.flatMap((colour) => (colour.id ? [[colour.id, colour.name] as const] : [])));
   const providedStock = ownedVariations.some((section) => section.sizes.some((row) => row.quantity != null)) || seller.stockQuantity != null;
   let providedRows: CommerceDraft["stock"] = [];
   if (providedStock && ownedVariations.length > 0) {
     providedRows = ownedVariations.flatMap((section) =>
       section.sizes.filter((row) => row.size.trim() || row.quantity != null).map((row) => ({
-        colorName: section.colour,
+        colorName: (section.id && colourNameById.get(section.id)) || section.colour,
         sizeLabel: row.size,
         quantity: row.quantity ?? 1,
       })),

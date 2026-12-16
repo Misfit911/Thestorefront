@@ -1,7 +1,7 @@
 ﻿"use client";
 
 import imageCompression from "browser-image-compression";
-import { Camera, ImagePlus, RefreshCw, Trash2, X } from "lucide-react";
+import { Camera, Check, ImagePlus, RefreshCw, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { publishValidationFields, publishValidationMessage, ReviewFields } from "@/components/commerce/review-fields";
 import { Toast } from "@/components/commerce/toast";
@@ -9,21 +9,31 @@ import { VariationEditor } from "@/components/commerce/variations";
 import { useActionLocks } from "@/lib/commerce/lock";
 import { isTerminalUploadSessionError, navigationConfirms, reconcileItemActions, shouldApplyEdit, studioExitRisk, type ItemActionState, type ReviewSaveState } from "@/lib/commerce/studio-sync";
 import { duplicateSizeMessage, emptyVariation, sellerFromVariations, type CommerceDraft, type ColourVariation, type SellerInput } from "@/lib/commerce/draft";
+import { imageColourId, imagesForGroup, merchantGroups, mergeGroupSections, photoStepIssue, storedColourKey, type PhotoLimits, type PhotoStepIssue } from "@/lib/commerce/colour-groups";
 import { variantLabels } from "@/lib/industries";
 import { formatMoney } from "@/lib/money";
-import { MAX_PRODUCT_IMAGES } from "@/lib/stores";
 
-type ImageRow = { id: string; thumbKey: string; colourName: string; isBaseline: boolean };
+type ImageRow = { id: string; thumbKey: string; colourName: string; isBaseline: boolean; colourId?: string; sort?: number };
+type ColourGroup = { id: string; name: string; hex: string; sort: number };
 type Item = {
   sessionId: string;
   status: string;
   error: string;
   seller: SellerInput;
   images: ImageRow[];
+  colours?: ColourGroup[];
   commerce: CommerceDraft | null;
   jobId: string | null;
   saved?: boolean;
 };
+
+const GROUP_STYLES = [
+  { border: "border-emerald-500", badge: "bg-emerald-500", chip: "border-emerald-600 bg-emerald-500/15" },
+  { border: "border-sky-500", badge: "bg-sky-500", chip: "border-sky-600 bg-sky-500/15" },
+  { border: "border-amber-500", badge: "bg-amber-500", chip: "border-amber-600 bg-amber-500/15" },
+  { border: "border-violet-500", badge: "bg-violet-500", chip: "border-violet-600 bg-violet-500/15" },
+  { border: "border-rose-500", badge: "bg-rose-500", chip: "border-rose-600 bg-rose-500/15" },
+] as const;
 type Catalogue = { slug: string; name: string; categories: string[] };
 type Batch = { id: string; status: string; total: number; done: number; items: Item[]; catalogue?: Catalogue[] };
 
@@ -46,7 +56,7 @@ function photoUrl(key: string) {
   return `/api/admin/ai-studio/uploads/file?key=${encodeURIComponent(key)}`;
 }
 
-export function ProductWizard({ slug, initialBatch, memberPrices = true, storePrompt = "", currency = "KES", industry = "apparel" }: { slug: string; initialBatch?: string; memberPrices?: boolean; storePrompt?: string; currency?: string; industry?: string }) {
+export function ProductWizard({ slug, initialBatch, memberPrices = true, storePrompt = "", currency = "KES", industry = "apparel", photoLimits }: { slug: string; initialBatch?: string; memberPrices?: boolean; storePrompt?: string; currency?: string; industry?: string; photoLimits: PhotoLimits }) {
   const [batch, setBatch] = useState<Batch | null>(null);
   const [step, setStep] = useState<"products" | "describe" | "generating" | "review">("products");
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +81,9 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [leaveReady, setLeaveReady] = useState(false);
   const [discardPrompt, setDiscardPrompt] = useState<{ count: number; noun: string; resolve: (value: boolean) => void } | null>(null);
+  const [picking, setPicking] = useState<{ sessionId: string; colourId: string } | null>(null);
+  const [photoIssue, setPhotoIssue] = useState<{ sessionId: string; field: PhotoStepIssue["field"]; message: string } | null>(null);
+  const [gallery, setGallery] = useState<{ title: string; images: string[] } | null>(null);
   const channelConnected = (provider: string) => channels.some((channel) => channel.provider === provider && channel.connected);
   const cards = useRef<Record<string, HTMLElement | null>>({});
   const flushReview = useRef<(() => Promise<CommerceDraft>) | null>(null);
@@ -253,8 +266,6 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
         items: current.items.map((item) => {
           if (item.sessionId !== sessionId) return item;
           const images = item.images.filter((image) => image.id !== imageId);
-          const removed = item.images.find((image) => image.id === imageId);
-          if (removed?.isBaseline && images[0] && !images.some((image) => image.isBaseline)) images[0] = { ...images[0], isBaseline: true };
           return { ...item, images };
         }),
       };
@@ -323,7 +334,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
 
   async function upload(sessionId: string, list: FileList | null, colourName = "Default") {
     if (!list?.length || !batch) return;
-    uploadQueue.current.push({ sessionId, files: [...list], colour: colourName.trim() || "Default" });
+    uploadQueue.current.push({ sessionId, files: [...list], colour: colourName.trim() });
     setWaiting((current) => ({ ...current, [sessionId]: true }));
     void drainUploads();
   }
@@ -344,8 +355,13 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       const colour = job.colour;
       try {
       const current = batch.items.find((item) => item.sessionId === job.sessionId);
-      const used = current?.images.filter((image) => image.colourName.toLowerCase() === colour.toLowerCase()).length ?? 0;
-      for (const file of job.files.slice(0, Math.max(0, MAX_PRODUCT_IMAGES - used))) {
+      const productRoom = Math.max(0, photoLimits.maxPhotosPerProduct - (current?.images.length ?? 0));
+      const colourRoom = colour ? Math.max(0, photoLimits.maxPhotosPerColour - (current?.images.filter((image) => image.colourName.toLowerCase() === colour.toLowerCase()).length ?? 0)) : productRoom;
+      const allowed = Math.min(productRoom, colourRoom);
+      if (job.files.length > allowed) {
+        setPhotoIssue({ sessionId: job.sessionId, field: colour ? "colours" : "photos", message: colour ? `A colour can have at most ${photoLimits.maxPhotosPerColour} photographs.` : `A product can have at most ${photoLimits.maxPhotosPerProduct} photographs.` });
+      }
+      for (const file of job.files.slice(0, allowed)) {
         const compressed = await imageCompression(file, { maxSizeMB: 1, maxWidthOrHeight: 1500, useWebWorker: true, fileType: "image/webp" });
         try {
           const signed = await send<{ uploadUrl: string; key: string }>(`/api/studio/${slug}/photos`, {
@@ -409,7 +425,24 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   function updateVariations(sessionId: string, seller: SellerInput, variations: ColourVariation[]) {
     const duplicate = duplicateSizeMessage(variations);
     if (duplicate) setNotice({ kind: "warning", message: duplicate });
-    updateSeller(sessionId, sellerFromVariations(seller, variations));
+    const currentItem = batch?.items.find((entry) => entry.sessionId === sessionId);
+    const previous = mergeGroupSections(currentItem?.colours ?? [], seller.variations, [{ size: "", quantity: 1 }]);
+    const removed = previous.filter((entry) => entry.id && !variations.some((next) => next.id === entry.id));
+    setBatch((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        items: current.items.map((entry) => entry.sessionId === sessionId ? {
+          ...entry,
+          seller: sellerFromVariations(seller, variations),
+          colours: (entry.colours ?? []).filter((colour) => !removed.some((section) => section.id === colour.id)),
+        } : entry),
+      };
+    });
+    for (const section of removed) {
+      if (!section.id) continue;
+      void send(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId, action: "remove-colour", colourId: section.id }) }).catch(() => undefined);
+    }
   }
 
   async function saveNotes(item: Item, seller: SellerInput) {
@@ -432,7 +465,10 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     await locks.run("generate", async () => {
       setError(null);
       try {
-        const prepared = batch.items.map((item) => ({ item, seller: defaultStockIfEmpty(item.seller) }));
+        const prepared = batch.items.map((item) => {
+          const variations = mergeGroupSections(item.colours ?? [], item.seller.variations, [{ size: "", quantity: 1 }]);
+          return { item, seller: defaultStockIfEmpty(sellerFromVariations(item.seller, variations.length > 0 ? variations : item.seller.variations)) };
+        });
         setBatch((current) => current && { ...current, items: current.items.map((entry) => {
           const next = prepared.find((p) => p.item.sessionId === entry.sessionId);
           return next ? { ...entry, seller: next.seller } : entry;
@@ -757,6 +793,94 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     if (sessionId) window.setTimeout(() => cards.current[sessionId]?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
   }
 
+  async function assignPhoto(item: Item, image: ImageRow, colourId: string) {
+    const group = (item.colours ?? []).find((colour) => colour.id === colourId);
+    if (!group || !batch) return;
+    const already = imageColourId(image, item.colours ?? []) === colourId;
+    if (!already && imagesForGroup(item.images, group).length >= photoLimits.maxPhotosPerColour) {
+      setPhotoIssue({ sessionId: item.sessionId, field: "colours", message: `A colour can have at most ${photoLimits.maxPhotosPerColour} photographs.` });
+      cards.current[item.sessionId]?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    const nextName = already ? "" : storedColourKey(group);
+    setPhotoIssue((current) => (current?.sessionId === item.sessionId ? null : current));
+    setBatch((current) => current && ({
+      ...current,
+      items: current.items.map((entry) => entry.sessionId === item.sessionId ? {
+        ...entry,
+        images: entry.images.map((photo) => photo.id === image.id ? { ...photo, colourName: nextName, colourId: already ? "" : colourId } : photo),
+      } : entry),
+    }));
+    try {
+      await send(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "assign", sessionId: item.sessionId, imageId: image.id, colourId: already ? "" : colourId }) });
+      await refresh(batch.id);
+    } catch (reason) {
+      await refresh(batch.id).catch(() => undefined);
+      setPhotoIssue({ sessionId: item.sessionId, field: "colours", message: reason instanceof Error ? reason.message : "The photograph could not be assigned" });
+    }
+  }
+
+  async function chooseColour(item: Item) {
+    if (!batch) return;
+    const groups = merchantGroups(item.colours ?? []);
+    const colourLabel = variantLabels(industry).colour;
+    if (groups.length >= photoLimits.maxColours) {
+      setPhotoIssue({ sessionId: item.sessionId, field: "colours", message: `A product can have at most ${photoLimits.maxColours} colours.` });
+      return;
+    }
+    const last = groups[groups.length - 1];
+    if (last && imagesForGroup(item.images, last).length === 0) {
+      setPicking({ sessionId: item.sessionId, colourId: last.id });
+      setPhotoIssue({ sessionId: item.sessionId, field: "colours", message: `Assign a photograph to ${colourLabel} ${groups.length}.` });
+      return;
+    }
+    try {
+      const created = await send<{ colourId: string }>(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "colour", sessionId: item.sessionId }) });
+      await refresh(batch.id);
+      setPicking({ sessionId: item.sessionId, colourId: created.colourId });
+      setPhotoIssue((current) => (current?.sessionId === item.sessionId ? null : current));
+    } catch (reason) {
+      setPhotoIssue({ sessionId: item.sessionId, field: "colours", message: reason instanceof Error ? reason.message : "The colour could not be added" });
+    }
+  }
+
+  async function removeColour(item: Item, colourId: string) {
+    if (!batch) return;
+    setPicking((current) => (current?.colourId === colourId ? null : current));
+    setBatch((current) => current && ({
+      ...current,
+      items: current.items.map((entry) => entry.sessionId === item.sessionId ? {
+        ...entry,
+        colours: (entry.colours ?? []).filter((colour) => colour.id !== colourId),
+        images: entry.images.map((image) => imageColourId(image, entry.colours ?? []) === colourId ? { ...image, colourName: "", colourId: "" } : image),
+        seller: { ...entry.seller, variations: entry.seller.variations.filter((section) => section.id !== colourId) },
+      } : entry),
+    }));
+    try {
+      await send(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "remove-colour", sessionId: item.sessionId, colourId }) });
+      await refresh(batch.id);
+    } catch (reason) {
+      await refresh(batch.id).catch(() => undefined);
+      setPhotoIssue({ sessionId: item.sessionId, field: "colours", message: reason instanceof Error ? reason.message : "The colour could not be removed" });
+    }
+  }
+
+  function continuePhotos() {
+    if (!batch) return;
+    const colourLabel = variantLabels(industry).colour;
+    for (const item of batch.items) {
+      const issue = photoStepIssue({ images: item.images, colours: item.colours ?? [], colourLabel });
+      if (issue) {
+        setPhotoIssue({ sessionId: item.sessionId, ...issue });
+        window.setTimeout(() => cards.current[item.sessionId]?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
+        return;
+      }
+    }
+    setPhotoIssue(null);
+    setPicking(null);
+    setStep("describe");
+  }
+
   function actionStatusText(state: ItemActionState | undefined) {
     if (!state) return null;
     if (state.kind === "running") {
@@ -768,7 +892,6 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   }
 
   if (!batch) return <p className="text-sm text-muted">{error || "Opening Product Studio…"}</p>;
-  const ready = batch.items.every((item) => item.images.length > 0);
   const reviewItems = batch.items.filter((item) => !item.saved);
   const exampleNotes = exampleNotesFor(industry);
   const labels = variantLabels(industry);
@@ -871,8 +994,15 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       ) : null}
       {step === "products" ? (
         <div className="space-y-4">
-          {batch.items.map((item, index) => (
-            <article key={item.sessionId} className="relative space-y-3 rounded-2xl border border-line p-3">
+          {batch.items.map((item, index) => {
+            const groups = merchantGroups(item.colours ?? []);
+            const activeId = picking?.sessionId === item.sessionId ? picking.colourId : "";
+            const issue = photoIssue?.sessionId === item.sessionId ? photoIssue : null;
+            const mark = (field: PhotoStepIssue["field"]) => issue?.field === field ? "ring-2 ring-sale ring-offset-2" : "";
+            const last = groups[groups.length - 1];
+            const canAddColour = groups.length < photoLimits.maxColours && (!last || imagesForGroup(item.images, last).length > 0);
+            return (
+            <article key={item.sessionId} ref={(node) => { cards.current[item.sessionId] = node; }} className={`relative scroll-mt-24 space-y-3 rounded-2xl border p-3 ${issue ? "border-sale" : "border-line"}`}>
               <div className={`flex items-start justify-between gap-2 ${index > 0 ? "pr-10" : ""}`}>
                 <p className="text-sm font-medium">Product {index + 1}</p>
                 {index > 0 ? (
@@ -881,33 +1011,65 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                   </button>
                 ) : null}
               </div>
-              {item.images.length === 0 ? <div className="grid h-24 place-items-center rounded-xl border border-dashed border-line text-sm text-muted">Add upto 5 photographs</div> : null}
-              <div className="flex gap-2 overflow-x-auto p-2">
-                {item.images.map((image) => (
-                  <div key={image.id} className="relative shrink-0 p-1.5">
-                    <button type="button" className={`block h-20 w-20 overflow-hidden rounded-lg ${image.isBaseline ? "outline outline-2 outline-offset-2 outline-emerald-500" : ""}`} aria-label={image.isBaseline ? "Primary photograph" : "Make this the primary photograph"} onClick={() => void makePrimary(item.sessionId, image.id)}>
+              {item.images.length === 0 ? <div className={`grid h-24 place-items-center rounded-xl border border-dashed border-line text-sm text-muted ${mark("photos")}`}>Add up to {photoLimits.maxPhotosPerProduct} photographs</div> : null}
+              <div className={`flex gap-2 overflow-x-auto p-2 ${mark("primary")} ${mark("assignment")}`}>
+                {item.images.map((image) => {
+                  const colourId = imageColourId(image, item.colours ?? []);
+                  const groupIndex = groups.findIndex((group) => group.id === colourId);
+                  const style = groupIndex >= 0 ? GROUP_STYLES[groupIndex % GROUP_STYLES.length] : null;
+                  return (
+                  <div key={image.id} className="relative w-20 shrink-0">
+                    <button type="button" className={`relative block h-20 w-20 overflow-hidden rounded-lg border-2 ${style ? style.border : "border-transparent"}`} aria-pressed={Boolean(style)} aria-label={style ? `${labels.colour} ${groupIndex + 1} photograph` : "Photograph"} onClick={() => { if (activeId) void assignPhoto(item, image, activeId); }}>
                       <img alt="" src={photoUrl(image.thumbKey)} className="h-20 w-20 object-cover" />
+                      {style ? <span className={`absolute left-1 top-1 grid h-5 w-5 place-items-center rounded-full text-white ${style.badge}`}><Check className="h-3 w-3" /></span> : null}
                     </button>
                     <button type="button" className="absolute right-0 top-0 grid h-11 w-11 place-items-center" aria-label="Remove photo" onClick={(event) => { event.stopPropagation(); void removePhoto(item.sessionId, image.id); }}>
                       <span className="grid h-6 w-6 place-items-center rounded-full bg-black/75 text-white"><X className="h-3.5 w-3.5" /></span>
                     </button>
+                    <button type="button" aria-pressed={image.isBaseline} className={`mt-1 h-11 w-full rounded-lg border text-[10px] ${image.isBaseline ? "border-ink bg-ink text-canvas" : "border-line"}`} onClick={() => void makePrimary(item.sessionId, image.id)}>{image.isBaseline ? "Primary" : "Set primary"}</button>
                   </div>
-                ))}
+                  );
+                })}
               </div>
               {waiting[item.sessionId] && busy !== item.sessionId ? <p className="text-xs text-muted">Waiting for queue</p> : null}
               {busy === item.sessionId ? <p className="text-xs text-muted">Preparing photo…</p> : null}
-              <div className="flex flex-wrap gap-2">
+              <div className={`flex flex-wrap gap-2 ${mark("photos")}`}>
                 <label className="inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-full border border-line px-3 text-sm">
                   <Camera className="h-4 w-4" aria-hidden /> Camera
-                  <input className="sr-only" type="file" accept="image/*" capture="environment" disabled={item.images.filter((image) => image.colourName.toLowerCase() === "default").length >= MAX_PRODUCT_IMAGES} onChange={(event) => { void upload(item.sessionId, event.target.files); event.target.value = ""; }} />
+                  <input className="sr-only" type="file" accept="image/*" capture="environment" disabled={item.images.length >= photoLimits.maxPhotosPerProduct} onChange={(event) => { void upload(item.sessionId, event.target.files, ""); event.target.value = ""; }} />
                 </label>
                 <label className="inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-full border border-line px-3 text-sm">
                   <ImagePlus className="h-4 w-4" aria-hidden /> Library
-                  <input className="sr-only" type="file" accept="image/*" multiple disabled={item.images.filter((image) => image.colourName.toLowerCase() === "default").length >= MAX_PRODUCT_IMAGES} onChange={(event) => { void upload(item.sessionId, event.target.files); event.target.value = ""; }} />
+                  <input className="sr-only" type="file" accept="image/*" multiple disabled={item.images.length >= photoLimits.maxPhotosPerProduct} onChange={(event) => { void upload(item.sessionId, event.target.files, ""); event.target.value = ""; }} />
                 </label>
               </div>
+              {item.images.length > 0 ? (
+                <div className={`space-y-2 ${mark("colours")}`}>
+                  {activeId ? <p className="text-xs text-muted">Select photographs for {labels.colour} {groups.findIndex((group) => group.id === activeId) + 1}. Select one again to remove it.</p> : null}
+                  <div className="flex flex-wrap gap-2">
+                    {groups.map((group, groupIndex) => {
+                      const style = GROUP_STYLES[groupIndex % GROUP_STYLES.length];
+                      const count = imagesForGroup(item.images, group).length;
+                      const active = activeId === group.id;
+                      return (
+                        <div key={group.id} className="flex items-center gap-1">
+                          <button type="button" aria-pressed={active} className={`inline-flex h-11 items-center rounded-full border px-3 text-sm ${style?.chip ?? ""} ${active ? "ring-2 ring-offset-2 ring-ink" : ""}`} onClick={() => setPicking({ sessionId: item.sessionId, colourId: group.id })}>
+                            {labels.colour} {groupIndex + 1} · {count}
+                          </button>
+                          <button type="button" className="grid h-11 w-11 place-items-center" aria-label={`Remove ${labels.colour} ${groupIndex + 1}`} onClick={() => void removeColour(item, group.id)}><X className="h-4 w-4" /></button>
+                        </div>
+                      );
+                    })}
+                    {canAddColour ? (
+                      <button type="button" className="inline-flex h-11 items-center rounded-full border border-line px-3 text-sm" onClick={() => void chooseColour(item)}>Choose {labels.colour} {groups.length + 1}</button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+              {issue ? <p className="text-sm text-sale" role="alert">{issue.message}</p> : null}
             </article>
-          ))}
+            );
+          })}
           {batch.items.length < 20 ? (
             <button type="button" className="inline-flex h-11 w-full items-center justify-center rounded-full border border-line px-4 text-sm" disabled={locks.busy("add-product")} onClick={() => void addProduct()}>Add product</button>
           ) : null}
@@ -917,12 +1079,21 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
         <div className="space-y-4">
           {batch.items.map((item, index) => {
             const primary = item.images.find((image) => image.isBaseline) ?? item.images[0];
-            const sections = item.seller.variations.length > 0 ? item.seller.variations : [emptyVariation()];
+            const merged = mergeGroupSections(item.colours ?? [], item.seller.variations, [{ size: "", quantity: 1 }]);
+            const sections = merged.length > 0 ? merged : [emptyVariation()];
+            const media = sections.map((section) => {
+              const group = (item.colours ?? []).find((colour) => colour.id === section.id);
+              const photos = group ? imagesForGroup(item.images, group) : [];
+              return { thumbUrl: photos[0] ? photoUrl(photos[0].thumbKey) : undefined, count: photos.length, images: photos.map((image) => photoUrl(image.thumbKey)) };
+            });
             return (
               <article key={item.sessionId} className="space-y-3 rounded-2xl border border-line p-3">
                 <div className="flex gap-3">
                   {primary ? <img alt="" src={photoUrl(primary.thumbKey)} className="h-16 w-16 rounded-lg object-cover" /> : null}
-                  <p className="text-sm font-medium">Product {index + 1}</p>
+                  <div>
+                    <p className="text-sm font-medium">Product {index + 1}</p>
+                    {primary?.isBaseline ? <p className="text-xs text-muted">Primary photograph</p> : null}
+                  </div>
                 </div>
                 <label className="block text-sm">
                   Notes for this product
@@ -936,7 +1107,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                   Price
                   <input inputMode="decimal" className="mt-1 h-11 w-full rounded-lg border border-line bg-transparent px-3" value={priceText[item.sessionId] ?? (item.seller.priceKes ?? "")} onChange={(event) => { const text = event.target.value; setPriceText((current) => ({ ...current, [item.sessionId]: text })); const number = Number(text); updateSeller(item.sessionId, { priceKes: text.trim() === "" || !Number.isFinite(number) ? null : number }); }} />
                 </label>
-                <VariationEditor sections={sections} colourLabel={labels.colour} sizeLabel={labels.size} onChange={(variations) => updateVariations(item.sessionId, item.seller, variations)} />
+                <VariationEditor sections={sections} colourLabel={labels.colour} sizeLabel={labels.size} media={media} maxSections={photoLimits.maxColours} onPreview={(sectionIndex) => { const entry = media[sectionIndex]; if (entry && entry.images.length > 0) setGallery({ title: `${labels.colour} ${sectionIndex + 1}`, images: entry.images }); }} onChange={(variations) => updateVariations(item.sessionId, item.seller, variations)} />
               </article>
             );
           })}
@@ -1151,15 +1322,27 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
           {step === "products" ? (
             <button
             type="button"
-            disabled={!ready}
-            className="h-12 w-full rounded-full bg-ink text-[var(--studio-active-text)] text-sm font-medium transition-opacity disabled:opacity-40"
-            onClick={() => setStep("describe")}
+            className="h-12 w-full rounded-full bg-ink text-[var(--studio-active-text)] text-sm font-medium transition-opacity"
+            onClick={() => continuePhotos()}
           >
             Continue
           </button>
           ) : (
             <button type="button" disabled={locks.busy("generate")} className="h-12 w-full rounded-full bg-ink text-sm text-canvas disabled:opacity-40" onClick={() => void generate()}>{locks.busy("generate") ? "Starting…" : "Generate"}</button>
           )}
+        </div>
+      ) : null}
+      {gallery ? (
+        <div className="fixed inset-0 z-40 grid place-items-end bg-black/50 sm:place-items-center" onClick={() => setGallery(null)}>
+          <div className="max-h-[80dvh] w-full max-w-md overflow-auto rounded-t-2xl bg-canvas p-4 sm:rounded-2xl" onClick={(event) => event.stopPropagation()}>
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="text-base font-semibold">{gallery.title}</h2>
+              <button type="button" className="grid h-11 w-11 place-items-center" onClick={() => setGallery(null)} aria-label="Close"><X className="h-4 w-4" /></button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {gallery.images.map((src) => <img key={src} alt="" src={src} className="aspect-[4/5] w-full rounded-xl object-cover" />)}
+            </div>
+          </div>
         </div>
       ) : null}
       {preview ? (

@@ -25,6 +25,9 @@ export type GenerationInput = {
   currency?: string;
   brandAllowed?: boolean;
   seller?: SellerInput;
+  colourGroups?: { id: string; name: string; imageIds: string[] }[];
+  photos?: { id: string; groupId: string; primary: boolean }[];
+  supportingImages?: Buffer[];
 };
 
 export type ProviderConfig = {
@@ -90,6 +93,7 @@ async function geminiComplete(config: ProviderConfig, input: GenerationInput, re
       model: config.model,
       contents: [
         { inlineData: { data: input.image.toString("base64"), mimeType: input.mimeType } },
+        ...(input.supportingImages ?? []).map((image) => ({ inlineData: { data: image.toString("base64"), mimeType: input.mimeType } })),
         { text: request.user },
       ],
       config: {
@@ -134,6 +138,7 @@ async function openAiComplete(config: ProviderConfig, input: GenerationInput, re
             content: [
               { type: "input_text", text: `${request.system}\n\n${request.user}` },
               { type: "input_image", image_url: `data:${input.mimeType};base64,${input.image.toString("base64")}`, detail: "low" },
+              ...(input.supportingImages ?? []).map((image) => ({ type: "input_image" as const, image_url: `data:${input.mimeType};base64,${image.toString("base64")}`, detail: "low" as const })),
             ],
           },
         ],
@@ -152,7 +157,8 @@ async function openAiComplete(config: ProviderConfig, input: GenerationInput, re
           role: "user",
           content: [
             { type: "text", text: request.user },
-            { type: "image_url", image_url: { url: `data:${input.mimeType};base64,${input.image.toString("base64")}`, detail: "low" } },
+            { type: "image_url", image_url: { url: `data:${input.mimeType};base64,${input.image.toString("base64")}`, detail: "low" as const } },
+            ...(input.supportingImages ?? []).map((image) => ({ type: "image_url" as const, image_url: { url: `data:${input.mimeType};base64,${image.toString("base64")}`, detail: "low" as const } })),
           ],
         },
       ],
@@ -199,7 +205,7 @@ const commerceResponseSchema = {
       items: {
         type: "object",
         required: ["name", "hex"],
-        properties: { name: { type: "string" }, hex: { type: "string" } },
+        properties: { id: { type: "string" }, name: { type: "string" }, hex: { type: "string" } },
       },
     },
     priceKes: { anyOf: [{ type: "number" }, { type: "null" }] },

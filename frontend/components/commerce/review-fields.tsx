@@ -10,7 +10,17 @@ const COLOUR_NAMES = ["Black", "White", "Navy", "Blue", "Grey", "Beige", "Brown"
 const MAX_ASSIGNMENTS = 10;
 
 export type ReviewCatalogue = { slug: string; name: string; categories: string[] };
-export type ReviewImage = { id: string; thumbKey: string; colourName: string; isBaseline: boolean };
+export type ReviewImage = { id: string; thumbKey: string; colourName: string; isBaseline: boolean; colourId?: string };
+
+function photosForColour(images: ReviewImage[], colour: { id?: string; name: string }) {
+  if (colour.id) {
+    const matched = images.filter((image) => image.colourId === colour.id);
+    if (matched.length > 0) return matched;
+  }
+  const name = colour.name.trim().toLowerCase();
+  if (!name) return [];
+  return images.filter((image) => image.colourName.toLowerCase() === name);
+}
 
 function studioPhotoUrl(key: string) {
   return `/api/admin/ai-studio/uploads/file?key=${encodeURIComponent(key)}`;
@@ -434,7 +444,8 @@ export function ReviewFields({
         <p className="text-xs text-muted">Each colour can have up to {MAX_PRODUCT_IMAGES} photos.</p>
         {colours.map((colour, index) => {
           const name = colour.name.trim();
-          const photos = images.filter((image) => image.colourName.toLowerCase() === name.toLowerCase());
+          const photos = photosForColour(images, colour);
+          const storedName = photos[0]?.colourName || name;
           const links = name ? ((local.imageLinks ?? []).find((group) => group.colorName.toLowerCase() === name.toLowerCase())?.links ?? [""]) : [""];
           const used = photos.length + links.filter((link) => link.trim()).length;
           const full = !name || used >= MAX_PRODUCT_IMAGES;
@@ -471,7 +482,7 @@ export function ReviewFields({
                   <input className="sr-only" type="file" accept="image/*,.heic,.heif" multiple disabled={full || busy} onChange={(event) => {
                     const files = event.target.files;
                     event.target.value = "";
-                    void flushThenUpload(name, files);
+                    void flushThenUpload(storedName, files);
                   }} />
                 </label>
                 <label className={`inline-flex h-11 items-center gap-2 rounded-lg border border-line px-3 text-sm ${full || busy ? "pointer-events-none opacity-40" : ""}`}>
@@ -479,7 +490,7 @@ export function ReviewFields({
                   <input className="sr-only" type="file" accept="image/*" capture="environment" disabled={full || busy} onChange={(event) => {
                     const files = event.target.files;
                     event.target.value = "";
-                    void flushThenUpload(name, files);
+                    void flushThenUpload(storedName, files);
                   }} />
                 </label>
                 <button type="button" className="text-sm underline disabled:opacity-40" disabled={full} onClick={() => {

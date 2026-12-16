@@ -26,7 +26,8 @@ import {
   storeCatalogue,
   storeDepartmentNames,
 } from "@/lib/db/ai-generations";
-import { applyColourHex, readUploadSession } from "@/lib/db/ai-uploads";
+import { applyColourHex, applyNamedColourGroups, readUploadSession } from "@/lib/db/ai-uploads";
+import { generationGroups, imageColourId } from "@/lib/commerce/colour-groups";
 import { readSellerInput, type CommerceDraft } from "@/lib/commerce/draft";
 import { getStoreById } from "@/lib/db/queries";
 import { getObject } from "@/lib/storage";
@@ -186,6 +187,19 @@ export async function processGeneration(jobId: string, mode: "catalogue" | "comm
     const knownDepartments = checkoutCatalogue.map((department) => department.name);
     const serviceDepartments = catalogue.filter((department) => department.sourceKind === "service" || department.sourceKind === "service-category").map((department) => department.name);
     const seller = readSellerInput(session.sellerInput);
+    const groups = mode === "commerce" ? generationGroups(session.colours, session.images, seller.variations) : [];
+    const supporting: { id: string; groupId: string; bytes: Buffer }[] = [];
+    if (mode === "commerce") {
+      for (const extra of session.images) {
+        if (extra.id === baseline.id) continue;
+        const bytes = await modelImage(extra);
+        if (bytes) supporting.push({ id: extra.id, groupId: imageColourId(extra, session.colours), bytes });
+      }
+    }
+    const photos = [
+      { id: baseline.id, groupId: imageColourId(baseline, session.colours), primary: true },
+      ...supporting.map((extra) => ({ id: extra.id, groupId: extra.groupId, primary: false })),
+    ];
     const brandAllowed = brandMentionAllowed(seller.notes, session.additionalPrompt, shop?.storePrompt);
     let usedFallback = false;
     for (const [index, provider] of sequence.entries()) {
@@ -196,7 +210,10 @@ export async function processGeneration(jobId: string, mode: "catalogue" | "comm
           systemPrompt: mode === "commerce" ? shop?.storePrompt || "" : prompt?.body || DEFAULT_SYSTEM_PROMPT,
           additionalPrompt: seller.notes || session.additionalPrompt,
           sizes: mode === "commerce" && seller.sizes.length > 0 ? seller.sizes : session.sizes.map((size) => size.label),
-          colours: mode === "commerce" && seller.colours.length > 0 ? seller.colours : session.colours.map((colour) => colour.name),
+          colours: groups.length > 0 ? groups.map((group) => group.name).filter(Boolean) : mode === "commerce" && seller.colours.length > 0 ? seller.colours : session.colours.map((colour) => colour.name).filter((name) => name.toLowerCase() !== "default"),
+          colourGroups: groups,
+          photos,
+          supportingImages: supporting.map((extra) => extra.bytes),
           departments: knownDepartments,
           serviceDepartments,
           categories: checkoutCatalogue.map((department) => ({ department: department.name, names: department.categories })),
@@ -265,6 +282,7 @@ async function finishCopy(input: {
   outputTokens?: number;
   startedAt: Date | null;
 }) {
+  if (input.commerce?.colours.some((colour) => colour.id)) await applyNamedColourGroups(input.sessionId, input.commerce.colours);
   await completeGenerationJob({
     id: input.id,
     providerId: input.providerId,
@@ -314,6 +332,9 @@ async function generateWith(
     currency?: string;
     brandAllowed?: boolean;
     seller?: ReturnType<typeof readSellerInput>;
+    colourGroups?: { id: string; name: string; imageIds: string[] }[];
+    photos?: { id: string; groupId: string; primary: boolean }[];
+    supportingImages?: Buffer[];
   },
 ) {
   const secret = await providerSecret(provider.id);
@@ -342,6 +363,9 @@ async function generateWith(
     currency: input.currency,
     brandAllowed: input.brandAllowed,
     seller: input.seller,
+    colourGroups: input.colourGroups,
+    photos: input.photos,
+    supportingImages: input.supportingImages,
   });
 }
 

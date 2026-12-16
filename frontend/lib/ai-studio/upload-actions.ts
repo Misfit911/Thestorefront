@@ -141,10 +141,11 @@ export async function assertSession(gate: Gate, sessionId: string) {
   return session;
 }
 
-export async function acceptUpload(gate: Gate, sessionId: string, colourName: string, file: File) {
+export async function acceptUpload(gate: Gate, sessionId: string, colourName: string, file: File, options?: { baseline?: boolean }) {
   const session = await assertSession(gate, sessionId);
-  const colour = session.colours.find((item) => item.name.toLowerCase() === colourName.trim().toLowerCase());
-  if (!colour) throw new UploadActionError("Choose a colour for this photograph", 400);
+  const named = colourName.trim();
+  const colour = named ? session.colours.find((item) => item.name.toLowerCase() === named.toLowerCase()) : null;
+  if (named && !colour) throw new UploadActionError("Choose a colour for this photograph", 400);
   const activeLimits = await limits(session.storeId);
   if (!storageConfigured()) throw new UploadActionError("Image storage is not configured", 503);
   if (file.size > activeLimits.maxImageBytes) throw new UploadActionError("Each original photograph must be 3 MB or smaller.", 400);
@@ -161,8 +162,8 @@ export async function acceptUpload(gate: Gate, sessionId: string, colourName: st
       if (buffer.length > activeLimits.maxImageBytes) throw new UploadActionError("Each original photograph must be 3 MB or smaller.", 400);
       const sniffed = sniffImage(buffer);
       if (!sniffed || sniffed.mimeType !== declared) throw new UploadActionError("That file is not a readable JPEG, PNG, or WebP image.", 400);
-      const photos = current.images.filter((image) => image.colourName.toLowerCase() === colour.name.toLowerCase()).length;
-      if (photos + 1 > activeLimits.maxPhotosPerColour) {
+      const photos = colour ? current.images.filter((image) => image.colourName.toLowerCase() === colour.name.toLowerCase()).length : 0;
+      if (colour && photos + 1 > activeLimits.maxPhotosPerColour) {
         throw new UploadActionError(`A colour can have at most ${activeLimits.maxPhotosPerColour} photographs.`, 400);
       }
       if (current.images.length + 1 > activeLimits.maxPhotosPerProduct) {
@@ -190,7 +191,7 @@ export async function acceptUpload(gate: Gate, sessionId: string, colourName: st
         sessionId: current.id,
         storeId: current.storeId,
         staffUserId: gate.staff.userId,
-        colourName: colour.name,
+        colourName: colour?.name ?? "",
         catalogueKey,
         thumbKey,
         modelKey,
@@ -198,6 +199,7 @@ export async function acceptUpload(gate: Gate, sessionId: string, colourName: st
         catalogueBytes: processed.catalogue.length,
         thumbBytes: processed.thumb.length,
         modelBytes: processed.model.length,
+        baseline: options?.baseline,
       });
     });
   } catch (error) {

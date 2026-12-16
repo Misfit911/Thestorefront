@@ -12,7 +12,7 @@ import { activeGeneration, failGenerationJob, readGeneration, saveGenerationEdit
 import { listProviders, providerSecret } from "@/lib/db/ai-studio";
 import { db } from "@/lib/db";
 import { aiGenerationJobs, productImages } from "@/lib/db/schema";
-import { readUploadSession, replaceUploadDetails, retagOrphanPhotos } from "@/lib/db/ai-uploads";
+import { applyNamedColourGroups, readUploadSession, replaceUploadDetails, retagOrphanPhotos } from "@/lib/db/ai-uploads";
 import { approveField, draftNeedsAttention, mergeGeneratedDraft, stockIsSellable, type CommerceDraft } from "@/lib/commerce/draft";
 import { canPublish } from "@/lib/commerce/access";
 import { publishFacebook, publishInstagram, recordWebsitePost } from "@/lib/commerce/instagram";
@@ -138,8 +138,11 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
       throw new GenerationActionError("Enter a stock quantity above 0 before publishing.", 400);
     }
   }
-  const session = await readUploadSession(current.generation.sessionId);
+  let session = await readUploadSession(current.generation.sessionId);
   if (!session) throw new GenerationActionError("Draft was not found", 404);
+  if (draft.colours.some((colour) => colour.id)) {
+    session = (await applyNamedColourGroups(session.id, draft.colours)) ?? session;
+  }
   await retagOrphanPhotos(session.id, colours.map((colour) => colour.name));
   const colourRows = colours.length > 0 ? colours : [];
   const sizeRows = sizes.length > 0 ? sizes : [];
