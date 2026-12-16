@@ -393,7 +393,7 @@ function NoticesPanel({ stores }: { stores: ManagedStore[] }) {
       }}
     >
       <h2 className="text-lg font-medium">System notices</h2>
-      <p className="text-sm text-muted">Search for a shop and send a notice. It appears in that shop’s Commerce Studio.</p>
+      <p className="text-sm text-muted">Search for a shop and send a notice. It appears in that shop’s NXTgen Studio.</p>
       <input className="w-full rounded-lg border border-line px-3 py-2" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search shops" />
       <ul className="overflow-hidden rounded-lg border border-line">
         {matches.map((store) => (
@@ -942,198 +942,31 @@ function moveIds(ids: string[], index: number, direction: -1 | 1) {
 
 export function Categories({ data }: { data: StorefrontPayload }) {
   const router = useRouter();
-  const [departments, setDepartments] = useState(data.departments);
-  const [categories, setCategories] = useState(data.categories);
-  const [department, setDepartment] = useState<Department>(data.departments.find((entry) => !entry.shared)?.slug ?? "");
-  const [name, setName] = useState("");
-  const [mainName, setMainName] = useState("");
-  const [customListing, setCustomListing] = useState<"product" | "service">("product");
-  const [editId, setEditId] = useState<string | null>(null);
-  const [editName, setEditName] = useState("");
   const save = useSaveNote();
-  const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
-  const customs = data.settings.slug === CUSTOMS_SLUG;
-  useEffect(() => {
-    setDepartments(data.departments);
-    setCategories(data.categories);
-  }, [data.departments, data.categories]);
-  const ownDepartments = departments.filter((entry) => !entry.shared);
-  const presets = departmentPresets(data.settings.industry).filter((preset) => !ownDepartments.some((entry) => entry.name.toLowerCase() === preset.toLowerCase()));
-  const departmentMax = departmentLimit(data.settings.plan);
-  const atCap = !customs && ownDepartments.length >= departmentMax;
-  const departmentIds = ownDepartments.map((entry) => entry.id);
-  async function shift(ids: string[] | null, move: (storeId: string, next: string[]) => Promise<unknown>) {
-    if (!ids || busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
-    await move(data.storeId, ids);
-    router.refresh();
-    busyRef.current = false;
-    setBusy(false);
-  }
+  const owned = data.departments.filter((entry) => !entry.shared);
+  const shared = data.departments.filter((entry) => entry.shared);
+  const presets = departmentPresets(data.settings.industry).filter((preset) => !owned.some((entry) => entry.name.toLowerCase() === preset.toLowerCase()));
+
   return (
-    <div className={`min-w-0 ${busy ? "opacity-70" : ""}`}>
-      <p className="mt-1 text-sm text-muted">{customs ? `${ownDepartments.length} main categories. The desktop header and the phone catalogue row show the first ones. The rest stay in the menu.` : `${ownDepartments.length} of ${departmentMax}. Drag a row up or down to set the order on the shop. Subcategories stay under their main category. The shop only shows a category that has products.`}</p>
-      <DepartmentCatalogue data={{ ...data, departments, categories }} onDone={(note) => { save.report(note === "Saved" || !note ? { ok: true } : { error: note, field: "name" }); router.refresh(); }} />
-      {ownDepartments.map((entry, index) => {
-        const subs = categories.filter((category) => category.department === entry.slug).sort((left, right) => left.sort - right.sort);
-        const subIds = subs.map((category) => category.id);
-        return (
-        <div key={entry.id} className="mt-4">
-          <div className="flex items-center gap-2">
-            <DragHandle label={entry.name} onShift={(direction) => void shift(moveIds(departmentIds, index, direction), moveDepartmentAction)} />
-            {editId === entry.id ? (
-              <input className={`min-w-0 flex-1 rounded-lg border px-2 py-1 ${save.invalid("name") ? "border-sale" : "border-line"}`} value={editName} onChange={(event) => { setEditName(event.target.value); save.edit("name"); }} />
-            ) : (
-              <h3 className="min-w-0 flex-1 font-medium">{entry.name}</h3>
-            )}
-            <button
-              type="button"
-              className={`shrink-0 ${editId === entry.id ? "text-sm underline" : "inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-canvas"}`}
-              aria-label={editId === entry.id ? undefined : `Edit ${entry.name}`}
-              title={editId === entry.id ? undefined : `Edit ${entry.name}`}
-              onClick={async () => {
-                if (editId === entry.id) {
-                  const result = await renameDepartmentAction(data.storeId, entry.id, editName);
-                  save.report("error" in result ? { ...result, field: "name" } : { ok: true });
-                  if ("ok" in result) {
-                    setDepartments((current) => current.map((row) => row.id === entry.id ? { ...row, name: editName.trim() } : row));
-                    setEditId(null);
-                    router.refresh();
-                  }
-                  return;
-                }
-                setEditId(entry.id);
-                setEditName(entry.name);
-              }}
-            >
-              {editId === entry.id ? "Save" : <Pencil aria-hidden="true" className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sale hover:bg-canvas"
-              aria-label={`Delete ${entry.name}`}
-              title={`Delete ${entry.name}`}
-              onClick={async () => {
-                const result = await deleteDepartmentAction(data.storeId, entry.id);
-                save.report("error" in result ? result : { ok: true });
-                if ("ok" in result) {
-                  setDepartments((current) => current.filter((row) => row.id !== entry.id));
-                  setCategories((current) => current.filter((row) => row.department !== entry.slug));
-                  router.refresh();
-                }
-              }}
-            >
-              <Trash2 aria-hidden="true" className="h-4 w-4" />
-            </button>
-          </div>
-          <ul className="mt-1 space-y-1 border-l border-line pl-6 text-sm">
-            {subs.map((category, subIndex) => (
-                <li key={category.id} className="flex items-center gap-2 border-b border-line py-2">
-                  <DragHandle label={category.name} onShift={(direction) => void shift(moveIds(subIds, subIndex, direction), moveCategoryAction)} />
-                  <span className="min-w-0 flex-1">{category.name}</span>
-                  <button
-                    type="button"
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sale hover:bg-canvas"
-                    aria-label={`Delete ${category.name}`}
-                    title={`Delete ${category.name}`}
-                    onClick={async () => {
-                      await deleteCategoryAction(data.storeId, category.id);
-                      setCategories((current) => current.filter((row) => row.id !== category.id));
-                      router.refresh();
-                    }}
-                  >
-                    <Trash2 aria-hidden="true" className="h-4 w-4" />
-                  </button>
-                </li>
-              ))}
-          </ul>
-        </div>
-        );
-      })}
-      {departments.some((entry) => entry.shared) ? (
-        <div className="mt-6">
+    <div className="min-w-0">
+      <DepartmentCatalogue
+        data={data}
+        presets={presets}
+        onDone={(note) => {
+          save.report(note === "Saved" || note === "Order saved" || !note ? { ok: true } : { error: note, field: "name" });
+          router.refresh();
+        }}
+      />
+      {shared.length > 0 ? (
+        <div className="mx-auto mt-10 max-w-2xl">
           <h3 className="text-sm font-medium">Departments from other shops</h3>
           <ul className="mt-2 space-y-1 text-sm text-muted">
-            {departments.filter((entry) => entry.shared).map((entry) => (
+            {shared.map((entry) => (
               <li key={entry.id}>{entry.name}</li>
             ))}
           </ul>
         </div>
       ) : null}
-      {presets.length > 0 ? (
-        <div className="mt-4 flex flex-wrap gap-2">
-          {presets.map((presetName) => (
-            <button
-              key={presetName}
-              type="button"
-              disabled={atCap}
-              className="rounded-full border border-line px-3 py-1 text-sm disabled:opacity-40"
-              onClick={async () => {
-                const result = await addDepartmentAction({ storeId: data.storeId, name: presetName });
-                save.report("error" in result ? result : { ok: true });
-                if ("ok" in result && "department" in result && result.department) {
-                  setDepartments((current) => [...current, result.department]);
-                  router.refresh();
-                }
-              }}
-            >
-              {presetName}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      <div className="mt-4 flex gap-2">
-        {data.settings.industry === "electronics-gadgets" ? (
-          <select className="rounded-lg border border-line px-3 py-2" value={customListing} onChange={(event) => setCustomListing(event.target.value === "service" ? "service" : "product")}>
-            <option value="product">Product</option>
-            <option value="service">Service</option>
-          </select>
-        ) : null}
-        <input className={`min-w-0 flex-1 rounded-lg border px-3 py-2 ${save.invalid("name") ? "border-sale" : "border-line"}`} value={mainName} onChange={(event) => { setMainName(event.target.value); save.edit("name"); }} placeholder="Main category name" disabled={atCap} />
-        <button
-          type="button"
-          disabled={atCap}
-          className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2 text-sm text-canvas disabled:opacity-40"
-          onClick={async () => {
-            const result = await addDepartmentAction({ storeId: data.storeId, name: mainName, listing: data.settings.industry === "electronics-gadgets" ? customListing : "product" });
-            save.report("error" in result ? result : { ok: true });
-            if ("ok" in result && "department" in result && result.department) {
-              setDepartments((current) => [...current, result.department]);
-              setMainName("");
-              router.refresh();
-            }
-          }}
-        >
-          <IconPlus className="h-4 w-4" />
-          {/* <span>Add main category</span> */}
-        </button>
-      </div>
-      <h2 className="mt-8 text-lg font-medium">Subcategories</h2>
-      <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-        <select className="rounded-lg border border-line px-3 py-2" value={department} onChange={(event) => setDepartment(event.target.value)}>
-          {ownDepartments.map((entry) => (
-            <option key={entry.id} value={entry.slug}>{entry.name}</option>
-          ))}
-        </select>
-        <input className={`rounded-lg border px-3 py-2 ${save.invalid("name") && name !== undefined ? "border-sale" : "border-line"}`} value={name} onChange={(event) => { setName(event.target.value); save.edit("name"); }} placeholder="Category name" />
-        <button
-          type="button"
-          className="inline-flex w-fit shrink-0 items-center justify-center rounded-full bg-ink px-4 py-2 text-sm text-canvas"
-          onClick={async () => {
-            const result = await addCategoryAction({ storeId: data.storeId, name, department });
-            save.report("error" in result ? result : { ok: true });
-            if ("ok" in result && "category" in result && result.category) {
-              setCategories((current) => [...current, result.category]);
-              setName("");
-              router.refresh();
-            }
-          }}
-        >
-          <IconPlus className="h-4 w-4" />
-        </button>
-      </div>
       <SaveNote note={save.note} />
     </div>
   );

@@ -11,7 +11,7 @@ export default function PrivacyPage() {
       <p>Customs Kenya, Nairobi, Kenya, is the controller for personal data collected on this site. Write to customsnairobi@gmail.com or call 254704416016. This notice follows the Data Protection Act, 2019.</p>
       <section className="space-y-2">
         <h2 className="text-lg font-medium">Data we collect</h2>
-        <p>We collect the name, email, phone number, and delivery or pickup address you enter, the orders you place, the status of M-Pesa or card payments, and, if you allow them, notification subscriptions for a shop. We do not store card numbers. A shop owner also gives a name, shop name, email, and password, or a Google profile, when opening Commerce Studio.</p>
+        <p>We collect the name, email, phone number, and delivery or pickup address you enter, the orders you place, the status of M-Pesa or card payments, and, if you allow them, notification subscriptions for a shop. We do not store card numbers.</p>
       </section>
       <section className="space-y-2">
         <h2 className="text-lg font-medium">Why we use it</h2>

@@ -135,7 +135,7 @@ export function AuthScreen() {
         <form onSubmit={(event) => void verify(event)} className="w-full max-w-md space-y-4 rounded-2xl border border-line bg-canvas p-5">
           <div>
             <img src="/NXTgen_logo.png" alt="NXTgen" className="h-10 w-auto max-w-[180px] object-contain" />
-            <p className="mt-2 text-sm text-muted">Check your inbox and your spam folder for the verification code.</p>
+            <p className="mt-2 text-sm text-muted">Check your inbox or spam folder for the verification code.</p>
           </div>
           <label className="block text-sm">
             Verification code

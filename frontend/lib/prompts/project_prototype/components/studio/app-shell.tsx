@@ -53,7 +53,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         <div className={cn('flex h-14 items-center gap-2 border-b px-4', collapsed && 'justify-center px-0')}>
           <BrandMark />
-          {!collapsed && <span className="truncate text-sm font-semibold">Commerce Studio</span>}
+          {!collapsed && <span className="truncate text-sm font-semibold">NXTgen Studio</span>}
         </div>
         <NavList pathname={pathname} collapsed={collapsed} className="flex-1" />
         <div className={cn('border-t p-2', collapsed && 'flex justify-center')}>
@@ -86,7 +86,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Drawer
         open={mobileOpen}
         onOpenChange={setMobileOpen}
-        title="Commerce Studio"
+        title="NXTgen Studio"
         side="left"
       >
         <NavList pathname={pathname} onNavigate={() => setMobileOpen(false)} />
@@ -101,7 +101,7 @@ function BrandMark() {
       aria-hidden="true"
       className="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground"
     >
-      CS
+      NXTgen
     </span>
   )
 }

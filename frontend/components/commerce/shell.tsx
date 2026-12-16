@@ -354,9 +354,9 @@ export function CommerceShell({
       >
         {children}
         <p className="mt-8 border-t border-line pt-4 text-xs text-muted">
-          If you encounter any issue, screenshot the issue and send it to{" "}
+          Spot an issue? Send a screenshot / recording and a quick note to our {" "}
           <a className="underline underline-offset-4" href="https://wa.me/254704416016" target="_blank" rel="noopener noreferrer">WhatsApp</a>{" "}
-          stating the issue.
+           support.
         </p>
       </main>
     </div>

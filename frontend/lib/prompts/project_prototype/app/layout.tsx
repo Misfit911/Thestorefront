@@ -7,7 +7,7 @@ const geistSans = Geist({ subsets: ['latin'], variable: '--font-geist-sans' })
 const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' })
 
 export const metadata: Metadata = {
-  title: 'Commerce Studio',
+  title: 'NXTgen Studio',
   description:
     'AI-assisted product content, inventory and publishing for multi-category retailers.',
   generator: 'v0.app',
