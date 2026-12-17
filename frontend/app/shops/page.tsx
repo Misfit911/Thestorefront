@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export default async function ShopsPage() {
   try {
     const [platform, stores] = await Promise.all([loadPlatformSettings(), listDirectoryStores()]);
-    const name = platform?.companyName || "Customs Kenya";
+    const name = platform?.companyName || "Customs KE";
     return (
       <main className="mx-auto min-h-screen max-w-5xl px-6 py-16">
         <div className="flex items-center gap-4">
@@ -39,7 +39,7 @@ export default async function ShopsPage() {
     console.error(error);
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-6 text-center">
-        <h1 className="text-2xl font-bold">Customs Kenya</h1>
+        <h1 className="text-2xl font-bold">Customs KE</h1>
         <p className="mt-3 text-sm text-muted">The directory is not available yet. Finish database setup, then refresh.</p>
       </main>
     );

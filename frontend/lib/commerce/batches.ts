@@ -97,7 +97,7 @@ export async function batchState(gate: Gate, batchId: string) {
   const [links, results, images, colourRows, catalogue] = await Promise.all([
     jobIds.length ? db.select({ jobId: aiProductLinks.jobId }).from(aiProductLinks).where(inArray(aiProductLinks.jobId, jobIds)) : [],
     completedIds.length ? db.select().from(aiGenerationResults).where(inArray(aiGenerationResults.jobId, completedIds)) : [],
-    sessionIds.length ? db.select().from(aiUploadImages).where(inArray(aiUploadImages.sessionId, sessionIds)).orderBy(asc(aiUploadImages.sort)) : [],
+    sessionIds.length ? db.select().from(aiUploadImages).where(inArray(aiUploadImages.sessionId, sessionIds)).orderBy(asc(aiUploadImages.sort), asc(aiUploadImages.id)) : [],
     sessionIds.length ? db.select().from(aiUploadColours).where(inArray(aiUploadColours.sessionId, sessionIds)).orderBy(asc(aiUploadColours.sort)) : [],
     storeCatalogue(batch.storeId),
   ]);

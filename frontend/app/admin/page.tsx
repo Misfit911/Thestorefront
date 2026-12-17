@@ -40,7 +40,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
     return (
       <Studio
         mode="platform"
-        platform={platform ?? { companyName: "Customs Kenya", logo: "" }}
+        platform={platform ?? { companyName: "Customs KE", logo: "" }}
         stores={stores}
         data={data}
         applications={applications}

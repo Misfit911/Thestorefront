@@ -80,7 +80,7 @@ export async function stkPush(input: { phone: string; amountShillings: number; a
       PhoneNumber: input.phone,
       CallBackURL: account.callbackUrl,
       AccountReference: input.accountReference.slice(0, 12),
-      TransactionDesc: "Customs Kenya",
+      TransactionDesc: "Customs KE",
     }),
     cache: "no-store",
   });

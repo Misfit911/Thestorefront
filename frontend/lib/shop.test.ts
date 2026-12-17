@@ -202,7 +202,7 @@ test("product share text keeps the price and location visible", async () => {
         pickupAddress: "Pickup counter",
       },
     },
-    { companyName: "Customs Kenya", location: "Nairobi", pickupAddress: "Nairobi" },
+    { companyName: "Customs KE", location: "Nairobi", pickupAddress: "Nairobi" },
   );
   assert.ok(copy.title.length <= 65);
   assert.match(copy.title, /KES1,500 • Westlands, Nairobi$/);
@@ -225,7 +225,7 @@ test("product share text keeps the price and location visible", async () => {
         pickupAddress: "Nike Store, Sarit Center",
       },
     },
-    { companyName: "Customs Kenya", location: "Nairobi, Kenya", pickupAddress: "Collect from the shop" },
+    { companyName: "Customs KE", location: "Nairobi, Kenya", pickupAddress: "Collect from the shop" },
   );
   assert.match(pickup.title, /Nike Store, Sarit Center$/);
   assert.match(pickup.description, /^📍 Location: Nike Store, Sarit Center \| Price: KES10,000 /);

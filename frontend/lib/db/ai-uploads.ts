@@ -132,7 +132,7 @@ export async function readUploadSession(id: string) {
     db.select().from(aiUploadColours).where(eq(aiUploadColours.sessionId, id)).orderBy(asc(aiUploadColours.sort)),
     db.select().from(aiUploadSizes).where(eq(aiUploadSizes.sessionId, id)).orderBy(asc(aiUploadSizes.sort)),
     db.select().from(aiUploadStock).where(eq(aiUploadStock.sessionId, id)),
-    db.select().from(aiUploadImages).where(eq(aiUploadImages.sessionId, id)).orderBy(asc(aiUploadImages.sort)),
+    db.select().from(aiUploadImages).where(eq(aiUploadImages.sessionId, id)).orderBy(asc(aiUploadImages.sort), asc(aiUploadImages.id)),
   ]);
   return {
     id: session.id,
@@ -297,7 +297,7 @@ export async function addUploadImage(input: {
   baseline?: boolean;
 }) {
   const images = await db.select().from(aiUploadImages).where(eq(aiUploadImages.sessionId, input.sessionId));
-  const sort = images.filter((image) => image.colourName.toLowerCase() === input.colourName.toLowerCase()).length;
+  const sort = images.length;
   const id = crypto.randomUUID();
   await db.transaction(async (tx) => {
     await tx.insert(aiUploadImages).values({
@@ -363,7 +363,7 @@ async function detachGenerationImages(tx: PhotoTx, sessionId: string, imageIds: 
     .select({ id: aiUploadImages.id })
     .from(aiUploadImages)
     .where(and(eq(aiUploadImages.sessionId, sessionId), notInArray(aiUploadImages.id, imageIds)))
-    .orderBy(asc(aiUploadImages.sort))
+    .orderBy(asc(aiUploadImages.sort), asc(aiUploadImages.id))
     .limit(1);
   if (replacement) {
     await tx.update(aiGenerationJobs).set({ baselineImageId: replacement.id }).where(inArray(aiGenerationJobs.baselineImageId, imageIds));
@@ -513,15 +513,12 @@ export async function assignUploadImage(sessionId: string, imageId: string, colo
   const image = session.images.find((item) => item.id === imageId);
   if (!image) return null;
   let colourName = "";
-  let sort = image.sort;
   if (colourId) {
     const colour = session.colours.find((item) => item.id === colourId);
     if (!colour) return null;
     colourName = storedColourKey(colour);
-    const siblings = session.images.filter((item) => item.id !== image.id && (item.colourName === colour.id || item.colourName.toLowerCase() === colour.name.toLowerCase()));
-    if (image.colourName !== colour.id && image.colourName.toLowerCase() !== colour.name.toLowerCase()) sort = siblings.length;
   }
-  await db.update(aiUploadImages).set({ colourName, sort }).where(and(eq(aiUploadImages.id, imageId), eq(aiUploadImages.sessionId, sessionId)));
+  await db.update(aiUploadImages).set({ colourName }).where(and(eq(aiUploadImages.id, imageId), eq(aiUploadImages.sessionId, sessionId)));
   return readUploadSession(sessionId);
 }
 

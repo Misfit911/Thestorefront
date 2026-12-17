@@ -57,7 +57,7 @@ export async function GET(request: Request) {
   const safe = /^\/admin$|^\/[a-z0-9]+(?:[_-][a-z0-9]+)*\/admin$/.test(start) ? start : "/admin";
   return Response.json(
     {
-      name: "Customs Kenya Studio",
+      name: "Customs KE Studio",
       short_name: "Studio",
       start_url: safe,
       scope: "/",

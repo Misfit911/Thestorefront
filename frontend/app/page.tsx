@@ -8,7 +8,7 @@ export const revalidate = 60;
 
 export default async function HomePage() {
   let logo = "";
-  let name = "Customs Kenya - Your Online Patreon";
+  let name = "Customs KE - Your Online Patreon";
   try {
     const platform = await loadPlatformSettings();
     logo = platform?.logo || "";
@@ -25,7 +25,7 @@ export default async function HomePage() {
         </p>
         <AnimatedHeadline />
         <p className="mt-5 max-w-2xl text-[17px] text-[#d5e4ee] ">
-        Whether you sell through social media or run a physical shop, Customs Kenya gives you an AI-powered online storefront to showcase products, attract customers and manage orders, inventory, payments and deliveries.
+        Whether you sell through social media or run a physical shop, Customs KE gives you an AI-powered online storefront to showcase products, attract customers and manage orders, inventory, payments and deliveries.
         </p>
         <p className="mt-4 text-justify max-w-2xl text-[17px] text-[#d5e4ee]">
           Pick a package and use it FREE for 30 days. Link and Growth setup are optional. Custom Brand includes setup because we load the catalogue with you.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildCommerceGenerationRequest } from "../ai-studio/generation";
-import { draftFromModel, emptySeller } from "./draft";
+import { draftFromModel, emptySeller, mergeGeneratedDraft } from "./draft";
 import { generationGroups, imageColourId, imagesForGroup, mergeGroupSections, photoStepIssue, resolveCommerceColours, storedColourKey } from "./colour-groups";
 
 const blue = { id: "group-blue", name: "group-blue" };
@@ -24,6 +24,7 @@ test("uploads stay unassigned until a colour group is chosen", () => {
   assert.equal(imagesForGroup(images, blue).length, 2);
   assert.equal(storedColourKey(blue), blue.id);
   assert.equal(storedColourKey({ id: blue.id, name: "Pale blue" }), "Pale blue");
+  assert.equal(photoStepIssue({ images: [{ ...images[0], isBaseline: true, colourName: "" }], colours: [] })?.field, "colours");
 });
 
 test("colour groups keep their photographs when names are generated", () => {
@@ -67,4 +68,14 @@ test("describe sections follow colour groups and keep typed sizes", () => {
   assert.equal(sections[1]?.colour, "");
   const named = resolveCommerceColours(sections, [{ id: blue.id, name: "Blue", hex: "#224488" }, { id: red.id, name: "Blue", hex: "#224488" }]);
   assert.deepEqual(named.map((colour) => colour.name), ["Blue", "Blue 2"]);
+});
+
+test("regenerated colours keep their group ids", () => {
+  const previous = draftFromModel(
+    { colours: [{ id: blue.id, name: "Sky", hex: "#a7c7e7" }] },
+    { ...emptySeller(), variations: [{ id: blue.id, colour: "Sky", sizes: [{ size: "M", quantity: 2 }] }] },
+  );
+  const next = draftFromModel({ colours: [{ name: "Sky", hex: "#a7c7e7" }] }, emptySeller());
+  const merged = mergeGeneratedDraft(previous, next, "all", []);
+  assert.deepEqual(merged.colours.map((colour) => ({ id: colour.id, name: colour.name })), [{ id: blue.id, name: "Sky" }]);
 });

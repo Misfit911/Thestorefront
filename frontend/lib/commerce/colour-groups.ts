@@ -32,7 +32,10 @@ export function imagesForGroup<T extends GroupImageRef>(images: T[], colour: Col
 }
 
 export function imageColourId(image: { colourName: string }, colours: ColourGroupRef[]) {
-  return merchantGroups(colours).find((colour) => imagesForGroup([image], colour).length > 0)?.id ?? "";
+  const name = image.colourName.trim();
+  return merchantGroups(colours).find((colour) =>
+    name === colour.id || (isHumanColourName(colour.name, colour.id) && name.toLowerCase() === colour.name.trim().toLowerCase()),
+  )?.id ?? "";
 }
 
 export function representativeImage<T extends GroupImageRef>(images: T[], colour: ColourGroupRef) {
@@ -67,6 +70,7 @@ export function photoStepIssue(input: { images: GroupImageRef[]; colours: Colour
   const primary = input.images.filter((image) => image.isBaseline).length;
   if (primary !== 1) return { field: "primary", message: "Choose one primary photograph." };
   const groups = merchantGroups(input.colours);
+  if (groups.length === 0) return { field: "colours", message: `Choose ${label} 1 and assign a photograph to it.` };
   for (const [index, group] of groups.entries()) {
     if (imagesForGroup(input.images, group).length === 0) return { field: "colours", message: `Assign a photograph to ${label} ${index + 1}.` };
   }

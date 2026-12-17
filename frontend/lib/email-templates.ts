@@ -36,7 +36,7 @@ function wrapEmail(title: string, inner: string, footer?: string) {
           <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="width:560px;max-width:100%;background:#ffffff;">
             <tr>
               <td style="padding:28px 32px 20px;border-bottom:1px solid #e5e5e5;">
-                <p style="margin:0;font-size:16px;font-weight:600;letter-spacing:0.04em;">Customs Kenya</p>
+                <p style="margin:0;font-size:16px;font-weight:600;letter-spacing:0.04em;">Customs KE</p>
               </td>
             </tr>
             <tr>
@@ -45,7 +45,7 @@ function wrapEmail(title: string, inner: string, footer?: string) {
             <tr>
               <td style="padding:0 32px 32px;color:#707072;font-size:12px;line-height:1.6;">
                 ${note}<br /><br />
-                Customs Kenya
+                Customs KE
               </td>
             </tr>
           </table>
@@ -72,7 +72,7 @@ function button(href: string, label: string) {
 
 export function welcomeEmail(input: { fullName: string; to: string }) {
   const url = siteUrl();
-  const subject = "Welcome to the Community of Customs Kenya Members";
+  const subject = "Welcome to the Community of Customs KE Members";
   const first = input.fullName.trim().split(/\s+/)[0] || "there";
   const html = wrapEmail(
     subject,
@@ -95,7 +95,7 @@ export function welcomeEmail(input: { fullName: string; to: string }) {
     "You're now a Member. Your account is ready.",
     `Sign in with ${input.to} at ${url} to buy member prices and keep your orders in one place.`,
     "",
-    "Customs Kenya",
+    "Customs KE",
   ].join("\n");
   return { subject, html, text };
 }
@@ -167,7 +167,7 @@ export function orderReceiptEmail(receipt: OrderReceipt) {
     "",
     `Look this order up any time at ${siteUrl()} with the order number and this email.`,
     "",
-    "Customs Kenya",
+    "Customs KE",
   ].join("\n");
   return { subject, html, text };
 }
@@ -206,7 +206,7 @@ function statusCopy(input: {
   if (input.status === "completed") {
     return {
       title: input.fulfillment === "pickup" ? "Pickup complete" : "Delivered",
-      body: "Your order is complete. Thanks for shopping with Customs Kenya.",
+      body: "Your order is complete. Thanks for shopping with Customs KE.",
     };
   }
   if (input.status === "cancelled") {
@@ -263,7 +263,7 @@ export function orderStatusEmail(input: {
     "",
     `Look it up at ${siteUrl()} with this order number and your email.`,
     "",
-    "Customs Kenya",
+    "Customs KE",
   ]
     .filter((line, index, lines) => line !== "" || lines[index - 1] !== "")
     .join("\n");

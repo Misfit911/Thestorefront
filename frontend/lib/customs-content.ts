@@ -1,28 +1,28 @@
 export const CUSTOMS_EMAIL = "customsnairobi@gmail.com";
 
-export const WHO_WE_ARE = `At Customs Kenya, we connect Kenyans with carefully curated thrift fashion, elegant pieces, and rare, artistic finds that allow you to express your true style with confidence. Our founder and brand owner, Bradley Ouko, has a sharp eye for hidden gems, bringing together unique pieces that strike a natural balance between timeless elegance and everyday sophistication. His vision is to celebrate individuality and help Kenyans showcase their personal beauty through distinctive, valuable products.
+export const WHO_WE_ARE = `At Customs KE, we connect Kenyans with carefully curated thrift fashion, elegant pieces, and rare, artistic finds that allow you to express your true style with confidence. Our founder and brand owner, Bradley Ouko, has a sharp eye for hidden gems, bringing together unique pieces that strike a natural balance between timeless elegance and everyday sophistication. His vision is to celebrate individuality and help Kenyans showcase their personal beauty through distinctive, valuable products.
 
-Joined by Kelvin Sagini, the two close friends with deep backgrounds in marketing and international trade, built Customs Kenya on a solid foundation of shared passion. Together, these two Kenyans foster a warm, welcoming culture rooted in mutual respect and discipline.
+Joined by Kelvin Sagini, the two close friends with deep backgrounds in marketing and international trade, built Customs KE on a solid foundation of shared passion. Together, these two Kenyans foster a warm, welcoming culture rooted in mutual respect and discipline.
 
 Beyond offering great finds for shoppers, our ultimate goal is to empower local vendors by providing a trusted platform where sellers can showcase their treasures and grow. Whether you are hunting for a standout thrifted outfit, collecting artistic pieces, or listing your own unique items, we are here to make sure every single member of our community feels valued, stylish, and distinct.
 
-Customs Kenya is not endorsed by, affiliated with, or sponsored by the brands whose names appear on products in the shops. Those names are used only to describe pre-owned and independently sourced items.`;
+Customs KE is not endorsed by, affiliated with, or sponsored by the brands whose names appear on products in the shops. Those names are used only to describe pre-owned and independently sourced items.`;
 
 export const DISTANCE_SALES = `DISTANCE SALES AGREEMENT
 
-This agreement is between Customs Kenya ("the seller") and the person who places an order on this shop ("the buyer"). Contact: ${CUSTOMS_EMAIL}.
+This agreement is between Customs KE ("the seller") and the person who places an order on this shop ("the buyer"). Contact: ${CUSTOMS_EMAIL}.
 
 1. Parties
-The seller is Customs Kenya. The buyer is the person named on the order. The address, phone number, and email are the details the buyer enters at checkout.
+The seller is Customs KE. The buyer is the person named on the order. The address, phone number, and email are the details the buyer enters at checkout.
 
 2. What this agreement covers
-It covers products ordered on this website and prepared by the shop where the item is listed. It sets out the product, the price, payment, and delivery or pickup. A product is offered by the shop that listed it. Customs Kenya presents those listings together.
+It covers products ordered on this website and prepared by the shop where the item is listed. It sets out the product, the price, payment, and delivery or pickup. A product is offered by the shop that listed it. Customs KE presents those listings together.
 
 3. Product, price, and payment
 The item, size, colour, price, delivery fee, and total are shown before the buyer places the order. Prices are in Kenyan shillings. Sellers update stock daily. An order is guaranteed only after it is paid electronically. Placing an order without electronic payment does not reserve the item.
 
 4. Delivery and pickup
-Delivery covers Kenya, including the major cities and towns. Pickup is at the shop where the product is listed, not at a single Customs Kenya counter. The buyer must give a correct name, phone number, and address. Timing on the site is an estimate and can change because of the seller, the rider, or the route. If a destination is outside the areas the seller can reach, the order can be cancelled and the payment refunded.
+Delivery covers Kenya, including the major cities and towns. Pickup is at the shop where the product is listed, not at a single Customs KE counter. The buyer must give a correct name, phone number, and address. Timing on the site is an estimate and can change because of the seller, the rider, or the route. If a destination is outside the areas the seller can reach, the order can be cancelled and the payment refunded.
 
 5. Returns
 Tell ${CUSTOMS_EMAIL} as soon as you can if an item is defective, damaged, or not the item you ordered, and include the order number and photos where you can. A remedy may be a replacement, a reshipment, or a refund, depending on the item and what the seller can do. Ordinary change-of-mind returns are not promised for every listing. Nothing here removes a right that Kenyan consumer law does not allow a seller to take away.
@@ -46,7 +46,7 @@ The buyer accepts this agreement by completing the order and paying electronical
 
 export const PRIVACY_POLICY = `PRIVACY AND COOKIE POLICY
 
-Customs Kenya ("we") uses the details visitors and customers give us, including details entered at checkout or when creating an account. We take reasonable care to keep that information from being misused or read by people who should not have it.
+Customs KE ("we") uses the details visitors and customers give us, including details entered at checkout or when creating an account. We take reasonable care to keep that information from being misused or read by people who should not have it.
 
 We use personal data to run the shop, take orders, take electronic payment, arrange delivery or pickup inside Kenya, answer questions, and meet legal duties. We do not sell personal data. A helper who processes an order, a payment, or a delivery may receive only what they need to do that work, and is expected to keep it confidential.
 
@@ -64,7 +64,7 @@ This policy was last updated on 1 December 2026.`;
 
 export const MEMBERSHIP = `MEMBERSHIP AGREEMENT
 
-This agreement is between Customs Kenya and the person who creates an account. It is not the sales agreement for a product. Each order still follows the product, price, and delivery terms shown at checkout. Contact: ${CUSTOMS_EMAIL}.
+This agreement is between Customs KE and the person who creates an account. It is not the sales agreement for a product. Each order still follows the product, price, and delivery terms shown at checkout. Contact: ${CUSTOMS_EMAIL}.
 
 1. Account
 You create an account by entering the details the form asks for. Those details must be yours and kept up to date. An account does not oblige you to buy anything.
@@ -82,7 +82,7 @@ You can ask us to close the account. We can suspend or close an account that is 
 Account data is used to run the account, process orders, and keep the site secure. A fuller explanation is in the Privacy and cookie policy. Creating an account is not consent to marketing emails. Marketing, where the law requires consent, is asked for separately.
 
 6. Shops and brands
-Listings come from independent sellers. Stock is updated daily by those sellers. An order is guaranteed only after electronic payment. Brand names on the site describe items. Customs Kenya is not endorsed by those brands.
+Listings come from independent sellers. Stock is updated daily by those sellers. An order is guaranteed only after electronic payment. Brand names on the site describe items. Customs KE is not endorsed by those brands.
 
 7. Changes and complaints
 We can change site features. If this agreement changes in a way that affects your account, we will say so on the site. Write to ${CUSTOMS_EMAIL} with questions about the account.
@@ -102,7 +102,7 @@ Any tax or similar charge that the law puts on the buyer is the buyer's responsi
 
 Returns and exchanges are not available for every item. Refunds are made for items that are defective or not the item ordered because of a mistake by the seller or by us. Write to ${CUSTOMS_EMAIL} with the order number and, if you can, photographs.
 
-Brand names on the website belong to their owners. Customs Kenya and the shops are not endorsed by, sponsored by, or affiliated with those brands. Names are used to describe pre-owned and independently sourced goods.`;
+Brand names on the website belong to their owners. Customs KE and the shops are not endorsed by, sponsored by, or affiliated with those brands. Names are used to describe pre-owned and independently sourced goods.`;
 
 export const CUSTOMS_FOOTER = [
   { kind: "text", title: "Who we are", body: WHO_WE_ARE },
@@ -115,8 +115,8 @@ export const CUSTOMS_FOOTER = [
 
 export const CUSTOMS_HELP = [
   {
-    question: "Who is Customs Kenya?",
-    answer: "Customs Kenya brings together curated thrift fashion, elegant pieces, and rare finds from independent Kenyan shops. Bradley Ouko founded it with Kelvin Sagini so shoppers can find distinctive pieces and local sellers can show their stock in one place.",
+    question: "Who is Customs KE?",
+    answer: "Customs KE brings together curated thrift fashion, elegant pieces, and rare finds from independent Kenyan shops. Bradley Ouko founded it with Kelvin Sagini so shoppers can find distinctive pieces and local sellers can show their stock in one place.",
   },
   {
     question: "How is stock kept up to date?",
@@ -132,7 +132,7 @@ export const CUSTOMS_HELP = [
   },
   {
     question: "Are the brands on this site endorsing these products?",
-    answer: "No. Brand names are used only to describe the items. Customs Kenya and the sellers are not endorsed by, sponsored by, or affiliated with those brands.",
+    answer: "No. Brand names are used only to describe the items. Customs KE and the sellers are not endorsed by, sponsored by, or affiliated with those brands.",
   },
   {
     question: "What about returns, refunds, and shipping limits?",

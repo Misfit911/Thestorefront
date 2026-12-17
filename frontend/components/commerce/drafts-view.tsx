@@ -191,11 +191,17 @@ function renameImages(images: ReviewImage[], previous: { name: string }[], next:
 
 function productPayload(id: string, draft: CommerceDraft, images: ReviewImage[], kept: Kept, catalogue: ReviewCatalogue[], active: boolean) {
   const colours = draft.colours.filter((colour) => colour.name.trim()).map((colour) => ({ name: colour.name.trim(), hex: hexOf(colour.hex) }));
-  const sizes = draft.sizes.map((size) => size.trim()).filter(Boolean);
+  const fallbackSizes = draft.sizes.map((size) => size.trim()).filter(Boolean);
+  const sizeLabels = [...new Set((colours.length > 0 ? colours : [{ name: "" }]).flatMap((colour) => {
+    const key = colour.name.trim().toLowerCase();
+    const rows = draft.stock.filter((row) => row.colorName.trim().toLowerCase() === key);
+    const labels = [...new Set(rows.map((row) => row.sizeLabel.trim()).filter(Boolean))];
+    return labels.length > 0 ? labels : fallbackSizes;
+  }))];
   const departments = draft.departments
     .map((entry) => ({ department: departmentSlug(catalogue, entry.department), category: entry.category.trim() }))
     .filter((entry) => entry.department && entry.category);
-  const matrix = stockMatrix(colours, sizes, draft.stock);
+  const matrix = stockMatrix(colours, fallbackSizes, draft.stock);
   const photos = images.filter((image) => image.thumbKey.trim()).map((image) => ({
     image: image.thumbKey.trim(),
     alt: draft.name.trim(),
@@ -231,7 +237,7 @@ function productPayload(id: string, draft: CommerceDraft, images: ReviewImage[],
     details: draft.details ?? {},
     departments,
     colors: colours,
-    sizes: sizes.map((label) => ({ label })),
+    sizes: sizeLabels.map((label) => ({ label })),
     stock: matrix.map((row) => ({
       colorName: row.colorName,
       sizeLabel: row.sizeLabel,

@@ -1,7 +1,7 @@
 ﻿"use client";
 
 import imageCompression from "browser-image-compression";
-import { Camera, Check, ImagePlus, RefreshCw, Trash2, X } from "lucide-react";
+import { Camera, ImagePlus, RefreshCw, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { publishValidationFields, publishValidationMessage, ReviewFields } from "@/components/commerce/review-fields";
 import { Toast } from "@/components/commerce/toast";
@@ -360,6 +360,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       const allowed = Math.min(productRoom, colourRoom);
       if (job.files.length > allowed) {
         setPhotoIssue({ sessionId: job.sessionId, field: colour ? "colours" : "photos", message: colour ? `A colour can have at most ${photoLimits.maxPhotosPerColour} photographs.` : `A product can have at most ${photoLimits.maxPhotosPerProduct} photographs.` });
+        cards.current[job.sessionId]?.scrollIntoView({ behavior: "smooth", block: "start" });
       }
       for (const file of job.files.slice(0, allowed)) {
         const compressed = await imageCompression(file, { maxSizeMB: 1, maxWidthOrHeight: 1500, useWebWorker: true, fileType: "image/webp" });
@@ -826,12 +827,14 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     const colourLabel = variantLabels(industry).colour;
     if (groups.length >= photoLimits.maxColours) {
       setPhotoIssue({ sessionId: item.sessionId, field: "colours", message: `A product can have at most ${photoLimits.maxColours} colours.` });
+      cards.current[item.sessionId]?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
     const last = groups[groups.length - 1];
     if (last && imagesForGroup(item.images, last).length === 0) {
       setPicking({ sessionId: item.sessionId, colourId: last.id });
       setPhotoIssue({ sessionId: item.sessionId, field: "colours", message: `Assign a photograph to ${colourLabel} ${groups.length}.` });
+      cards.current[item.sessionId]?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
     try {
@@ -1002,7 +1005,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
             const last = groups[groups.length - 1];
             const canAddColour = groups.length < photoLimits.maxColours && (!last || imagesForGroup(item.images, last).length > 0);
             return (
-            <article key={item.sessionId} ref={(node) => { cards.current[item.sessionId] = node; }} className={`relative scroll-mt-24 space-y-3 rounded-2xl border p-3 ${issue ? "border-sale" : "border-line"}`}>
+              <article key={item.sessionId} ref={(node) => { cards.current[item.sessionId] = node; }} className={`relative scroll-mt-24 space-y-3 rounded-2xl border p-3 ${issue ? "border-sale" : "border-line"}`}>
               <div className={`flex items-start justify-between gap-2 ${index > 0 ? "pr-10" : ""}`}>
                 <p className="text-sm font-medium">Product {index + 1}</p>
                 {index > 0 ? (
@@ -1018,31 +1021,20 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                   const groupIndex = groups.findIndex((group) => group.id === colourId);
                   const style = groupIndex >= 0 ? GROUP_STYLES[groupIndex % GROUP_STYLES.length] : null;
                   return (
-                  <div key={image.id} className="relative w-20 shrink-0">
-                    <button type="button" className={`relative block h-20 w-20 overflow-hidden rounded-lg border-2 ${style ? style.border : "border-transparent"}`} aria-pressed={Boolean(style)} aria-label={style ? `${labels.colour} ${groupIndex + 1} photograph` : "Photograph"} onClick={() => { if (activeId) void assignPhoto(item, image, activeId); }}>
-                      <img alt="" src={photoUrl(image.thumbKey)} className="h-20 w-20 object-cover" />
-                      {style ? <span className={`absolute left-1 top-1 grid h-5 w-5 place-items-center rounded-full text-white ${style.badge}`}><Check className="h-3 w-3" /></span> : null}
-                    </button>
-                    <button type="button" className="absolute right-0 top-0 grid h-11 w-11 place-items-center" aria-label="Remove photo" onClick={(event) => { event.stopPropagation(); void removePhoto(item.sessionId, image.id); }}>
-                      <span className="grid h-6 w-6 place-items-center rounded-full bg-black/75 text-white"><X className="h-3.5 w-3.5" /></span>
-                    </button>
-                    <button type="button" aria-pressed={image.isBaseline} className={`mt-1 h-11 w-full rounded-lg border text-[10px] ${image.isBaseline ? "border-ink bg-ink text-canvas" : "border-line"}`} onClick={() => void makePrimary(item.sessionId, image.id)}>{image.isBaseline ? "Primary" : "Set primary"}</button>
-                  </div>
+                    <div key={image.id} className="relative w-20 shrink-0">
+                      <button type="button" className={`relative block h-20 w-20 overflow-hidden rounded-lg border-2 ${style ? style.border : "border-line"}`} aria-label={style ? `${labels.colour} ${groupIndex + 1} photograph` : "Photograph"} onClick={() => { if (activeId) void assignPhoto(item, image, activeId); }}>
+                        <img alt="" src={photoUrl(image.thumbKey)} className="h-20 w-20 object-cover" />
+                      </button>
+                      <button type="button" className="absolute right-0 top-0 grid h-11 w-11 place-items-center" aria-label="Remove photo" onClick={(event) => { event.stopPropagation(); void removePhoto(item.sessionId, image.id); }}>
+                        <span className="grid h-6 w-6 place-items-center rounded-full bg-black/75 text-white"><X className="h-3.5 w-3.5" /></span>
+                      </button>
+                      <button type="button" aria-pressed={image.isBaseline} className={`mt-2 h-5 w-full rounded-lg border text-[12px] ${image.isBaseline ? "border-ink bg-ink text-canvas" : "border-line"}`} onClick={() => void makePrimary(item.sessionId, image.id)}>{image.isBaseline ? "Primary" : "Set primary"}</button>
+                    </div>
                   );
                 })}
               </div>
               {waiting[item.sessionId] && busy !== item.sessionId ? <p className="text-xs text-muted">Waiting for queue</p> : null}
               {busy === item.sessionId ? <p className="text-xs text-muted">Preparing photo…</p> : null}
-              <div className={`flex flex-wrap gap-2 ${mark("photos")}`}>
-                <label className="inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-full border border-line px-3 text-sm">
-                  <Camera className="h-4 w-4" aria-hidden /> Camera
-                  <input className="sr-only" type="file" accept="image/*" capture="environment" disabled={item.images.length >= photoLimits.maxPhotosPerProduct} onChange={(event) => { void upload(item.sessionId, event.target.files, ""); event.target.value = ""; }} />
-                </label>
-                <label className="inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-full border border-line px-3 text-sm">
-                  <ImagePlus className="h-4 w-4" aria-hidden /> Library
-                  <input className="sr-only" type="file" accept="image/*" multiple disabled={item.images.length >= photoLimits.maxPhotosPerProduct} onChange={(event) => { void upload(item.sessionId, event.target.files, ""); event.target.value = ""; }} />
-                </label>
-              </div>
               {item.images.length > 0 ? (
                 <div className={`space-y-2 ${mark("colours")}`}>
                   {activeId ? <p className="text-xs text-muted">Select photographs for {labels.colour} {groups.findIndex((group) => group.id === activeId) + 1}. Select one again to remove it.</p> : null}
@@ -1053,7 +1045,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                       const active = activeId === group.id;
                       return (
                         <div key={group.id} className="flex items-center gap-1">
-                          <button type="button" aria-pressed={active} className={`inline-flex h-11 items-center rounded-full border px-3 text-sm ${style?.chip ?? ""} ${active ? "ring-2 ring-offset-2 ring-ink" : ""}`} onClick={() => setPicking({ sessionId: item.sessionId, colourId: group.id })}>
+                          <button type="button" aria-pressed={active} className={`inline-flex h-5 items-center rounded-full border px-3 text-sm ${style?.chip ?? ""} ${active ? "ring-2 ring-offset-2 ring-ink" : ""}`} onClick={() => setPicking({ sessionId: item.sessionId, colourId: group.id })}>
                             {labels.colour} {groupIndex + 1} · {count}
                           </button>
                           <button type="button" className="grid h-11 w-11 place-items-center" aria-label={`Remove ${labels.colour} ${groupIndex + 1}`} onClick={() => void removeColour(item, group.id)}><X className="h-4 w-4" /></button>
@@ -1066,6 +1058,16 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                   </div>
                 </div>
               ) : null}
+              <div className={`flex flex-wrap gap-2 ${mark("photos")}`}>
+                <label className="inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-full border border-line px-3 text-sm">
+                  <Camera className="h-4 w-4" aria-hidden /> Camera
+                  <input className="sr-only" type="file" accept="image/*" capture="environment" disabled={item.images.length >= photoLimits.maxPhotosPerProduct} onChange={(event) => { void upload(item.sessionId, event.target.files, ""); event.target.value = ""; }} />
+                </label>
+                <label className="inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-full border border-line px-3 text-sm">
+                  <ImagePlus className="h-4 w-4" aria-hidden /> Library
+                  <input className="sr-only" type="file" accept="image/*" multiple disabled={item.images.length >= photoLimits.maxPhotosPerProduct} onChange={(event) => { void upload(item.sessionId, event.target.files, ""); event.target.value = ""; }} />
+                </label>
+              </div>
               {issue ? <p className="text-sm text-sale" role="alert">{issue.message}</p> : null}
             </article>
             );

@@ -91,7 +91,7 @@ export function ApplyForm() {
           return;
         }
         setForm(empty);
-        setMessage("Application received. Customs Kenya will open the shop and send the studio link.");
+        setMessage("Application received. Customs KE will open the shop and send the studio link.");
       }}
     >
       <h2 className="text-2xl font-medium">Start {label} free for 30 days</h2>

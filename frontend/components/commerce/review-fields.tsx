@@ -44,8 +44,13 @@ export function publishValidationFields(draft: CommerceDraft, industry: string) 
   if (!draft.description.trim() || draft.fields.description === "verify") invalid.add("description");
   if (draft.priceKes == null || !Number.isFinite(draft.priceKes) || draft.priceKes <= 0 || draft.fields.priceKes === "verify") invalid.add("priceKes");
   if (!draft.departments.some((entry) => entry.department.trim() && entry.category.trim()) || draft.fields.departments === "verify") invalid.add("departments");
-  if (rules.colour && (!draft.colours.some((colour) => colour.name.trim()) || draft.fields.colours === "verify")) invalid.add("colours");
-  if (rules.size && (!draft.sizes.some((size) => size.trim()) || draft.fields.sizes === "verify")) invalid.add("sizes");
+  const namedColours = draft.colours.filter((colour) => colour.name.trim());
+  if (rules.colour && (namedColours.length === 0 || draft.fields.colours === "verify")) invalid.add("colours");
+  const missingSize = rules.size && (namedColours.length > 0 ? namedColours : [{ name: "" }]).some((colour) => {
+    const labels = [...new Set(draft.stock.filter((row) => row.colorName.trim().toLowerCase() === colour.name.trim().toLowerCase()).map((row) => row.sizeLabel.trim()))];
+    return !labels.some(Boolean);
+  });
+  if (missingSize || (rules.size && draft.fields.sizes === "verify")) invalid.add("sizes");
   if (!stockIsSellable(draft, rules) || draft.fields.stock === "verify") invalid.add("stock");
   return invalid;
 }
@@ -284,12 +289,28 @@ export function ReviewFields({
     }
   }
   const colours = local.colours.length > 0 ? local.colours : [{ name: "", hex: "#111111" }];
-  const sizes = local.sizes.length > 0 ? local.sizes : [""];
   const departments = local.departments.length > 0 ? local.departments : [{ department: "", category: "" }];
-  const stock = stockMatrix(colours, sizes, local.stock);
+  const fallbackSizes = local.sizes.map((size) => size.trim()).filter(Boolean);
+  function sizesFor(name: string) {
+    const key = name.trim().toLowerCase();
+    const rows = local.stock.filter((row) => row.colorName.trim().toLowerCase() === key);
+    if (rows.length > 0) {
+      const labels = [...new Set(rows.map((row) => row.sizeLabel))];
+      return labels.length > 0 ? labels : [""];
+    }
+    return fallbackSizes.length > 0 ? [...fallbackSizes] : [""];
+  }
+  function syncSizes(stockRows: CommerceDraft["stock"]) {
+    const names = [...new Set(stockRows.map((row) => row.colorName.trim()).filter(Boolean))];
+    const primary = names[0]?.toLowerCase() ?? "";
+    const primaryRows = stockRows.filter((row) => row.colorName.trim().toLowerCase() === primary);
+    const primarySizes = [...new Set(primaryRows.map((row) => row.sizeLabel.trim()).filter(Boolean))];
+    return primarySizes.length > 0 ? primarySizes : [...new Set(stockRows.map((row) => row.sizeLabel.trim()).filter(Boolean))];
+  }
+  const stock = stockMatrix(colours, fallbackSizes, local.stock);
   const departmentEmpty = !local.departments.some((entry) => entry.department.trim() && entry.category.trim());
   const colourEmpty = !local.colours.some((colour) => colour.name.trim());
-  const sizeEmpty = !local.sizes.some((size) => size.trim());
+  const sizeEmpty = !stock.some((row) => row.sizeLabel.trim());
   const stockEmpty = local.stock.length === 0;
   const listId = useId();
   const rules = variantRules(industry);
@@ -399,32 +420,68 @@ export function ReviewFields({
             </datalist>
             <input type="color" aria-label="Colour" className="h-10 w-14 cursor-pointer rounded-lg border border-line bg-transparent p-1" value={/^#[0-9a-fA-F]{6}$/.test(colour.hex) ? colour.hex : "#111111"} onChange={(event) => commit({ colours: colours.map((item, itemIndex) => itemIndex === index ? { ...item, hex: event.target.value } : item) }, "colours")} />
             <button type="button" className="text-sm underline" onClick={() => {
+              const removed = colours[index]?.name ?? "";
               const next = colours.filter((_, item) => item !== index);
-              commit({ colours: next, stock: stockMatrix(next, sizes, local.stock) }, "colours");
+              const nextStock = local.stock.filter((row) => row.colorName.trim().toLowerCase() !== removed.trim().toLowerCase());
+              commit({ colours: next, stock: nextStock, sizes: syncSizes(nextStock) }, "colours");
             }}>Remove</button>
           </div>
         ))}
-        <button type="button" className="mt-2 text-sm underline" onClick={() => commit({ colours: [...colours, { name: "", hex: "#111111" }] }, "colours")}>Add colour</button>
+        <button type="button" className="mt-2 text-sm underline" onClick={() => {
+          const nextColours = [...colours, { name: "", hex: "#111111" }];
+          const template = syncSizes(local.stock);
+          const additions = (template.length > 0 ? template : [""]).map((sizeLabel) => ({ colorName: "", sizeLabel, quantity: 1 }));
+          commit({ colours: nextColours, stock: [...local.stock, ...additions], sizes: syncSizes([...local.stock, ...additions]) }, "colours");
+        }}>Add colour</button>
       </div>
       <div aria-invalid={publishInvalid.has("sizes")}>
         <p className="text-sm font-medium">{labels.size === "Size" ? "Sizes" : labels.size} <Mark field="sizes" source={local.fields.sizes} empty={sizeEmpty} rules={rules} /></p>
-        {sizes.map((size, index) => (
-          <div key={`size-${index}`} className="mt-2 flex flex-wrap items-center gap-2">
-            <input aria-invalid={publishInvalid.has("sizes") && !size.trim()} className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-transparent px-2 text-sm" placeholder={rules.size ? "Required" : ""} value={size} onChange={(event) => {
-              const current = localRef.current;
-              const list = current.sizes.length > 0 ? current.sizes : [""];
-              const previous = list[index] ?? "";
-              const next = list.map((item, itemIndex) => itemIndex === index ? event.target.value : item);
-              const renamed = current.stock.map((row) => row.sizeLabel.toLowerCase() === previous.trim().toLowerCase() ? { ...row, sizeLabel: event.target.value } : row);
-              stage({ sizes: next, stock: renamed }, "sizes");
-            }} onBlur={() => commit()} />
-            <button type="button" className="text-sm underline" onClick={() => {
-              const next = sizes.filter((_, item) => item !== index);
-              commit({ sizes: next, stock: stockMatrix(colours, next, local.stock) }, "sizes");
-            }}>Remove</button>
-          </div>
-        ))}
-        <button type="button" className="mt-2 text-sm underline" onClick={() => commit({ sizes: [...sizes, ""] }, "sizes")}>Add size</button>
+        <p className="mt-1 text-sm text-muted">Sizes are set per colour.</p>
+        {colours.map((colour, colourIndex) => {
+          const name = colour.name.trim();
+          const colourSizes = sizesFor(colour.name);
+          return (
+            <div key={`sizes-${colourIndex}`} className="mt-3 rounded-xl border border-line p-3">
+              <p className="text-sm font-medium">{name || `Colour ${colourIndex + 1}`}</p>
+              {colourSizes.map((size, index) => (
+                <div key={`size-${colourIndex}-${index}`} className="mt-2 flex flex-wrap items-center gap-2">
+                  <input aria-invalid={publishInvalid.has("sizes") && !size.trim()} className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-transparent px-2 text-sm" placeholder={rules.size ? "Required" : ""} value={size} onChange={(event) => {
+                    const current = localRef.current;
+                    const key = (colour.name || name).trim().toLowerCase();
+                    const list = sizesFor(colour.name);
+                    const previous = list[index] ?? "";
+                    const rows = current.stock.filter((row) => row.colorName.trim().toLowerCase() === key);
+                    const others = current.stock.filter((row) => row.colorName.trim().toLowerCase() !== key);
+                    const updatedRows = (rows.length > 0 ? rows : list.map((sizeLabel) => ({ colorName: colour.name, sizeLabel, quantity: 1 }))).map((row, rowIndex) =>
+                      rowIndex === index || row.sizeLabel.toLowerCase() === previous.trim().toLowerCase() ? { ...row, sizeLabel: event.target.value } : row,
+                    );
+                    const nextStock = [...others, ...updatedRows];
+                    stage({ stock: nextStock, sizes: syncSizes(nextStock) }, "sizes");
+                  }} onBlur={() => commit()} />
+                  <button type="button" className="text-sm underline" onClick={() => {
+                    const current = localRef.current;
+                    const key = colour.name.trim().toLowerCase();
+                    const list = sizesFor(colour.name);
+                    const removed = list[index] ?? "";
+                    const rows = current.stock.filter((row) => row.colorName.trim().toLowerCase() === key);
+                    const others = current.stock.filter((row) => row.colorName.trim().toLowerCase() !== key);
+                    const updatedRows = (rows.length > 0 ? rows : list.map((sizeLabel) => ({ colorName: colour.name, sizeLabel, quantity: 1 }))).filter((row, rowIndex) =>
+                      rowIndex !== index && row.sizeLabel.toLowerCase() !== removed.trim().toLowerCase(),
+                    );
+                    const nextStock = [...others, ...(updatedRows.length > 0 ? updatedRows : [{ colorName: colour.name, sizeLabel: "", quantity: 0 }])];
+                    commit({ stock: nextStock, sizes: syncSizes(nextStock) }, "sizes");
+                  }}>Remove</button>
+                </div>
+              ))}
+              <button type="button" className="mt-2 text-sm underline" onClick={() => {
+                const current = localRef.current;
+                const key = colour.name.trim().toLowerCase();
+                const nextStock = [...current.stock, { colorName: colour.name, sizeLabel: "", quantity: 1 }];
+                commit({ stock: nextStock, sizes: syncSizes(nextStock) }, "sizes");
+              }}>Add size</button>
+            </div>
+          );
+        })}
       </div>
       <div aria-invalid={publishInvalid.has("stock")}>
         <p className="text-sm font-medium">Stock by colour and size <Mark field="stock" source={local.fields.stock} empty={stockEmpty} /></p>
@@ -434,7 +491,8 @@ export function ReviewFields({
             <span>{[row.colorName, row.sizeLabel].filter(Boolean).join(" / ") || "Add a colour and size"}</span>
             <input type="number" min={0} aria-invalid={publishInvalid.has("stock") && row.quantity <= 0} className="h-11 rounded-lg border border-line bg-transparent px-2" value={row.quantity} onChange={(event) => {
               const quantity = Math.max(0, Math.floor(Number(event.target.value) || 0));
-              stage({ stock: stock.map((entry) => entry.colorName === row.colorName && entry.sizeLabel === row.sizeLabel ? { ...entry, quantity } : entry) }, "stock");
+              const nextStock = stock.map((entry) => entry.colorName === row.colorName && entry.sizeLabel === row.sizeLabel ? { ...entry, quantity } : entry);
+              stage({ stock: nextStock, sizes: syncSizes(nextStock) }, "stock");
             }} onBlur={() => commit()} />
           </div>
         ))}

@@ -40,6 +40,9 @@ export async function editDraft(gate: Gate, jobId: string, draft: CommerceDraft)
   if (!current || !canReadSession(gate, current.generation.storeId)) throw new GenerationActionError("Draft was not found", 404);
   const output = { ...(current.generation.output as Record<string, unknown>), commerce: draft };
   await saveGenerationEdits(jobId, output);
+  if (draft.colours.some((colour) => colour.id)) {
+    await applyNamedColourGroups(current.generation.sessionId, draft.colours);
+  }
   return draft;
 }
 
@@ -125,12 +128,22 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
     throw new GenerationActionError("Review every field marked verify before publishing.", 400);
   }
   const colours = draft.colours.filter((colour) => colour.name.trim());
-  const sizes = draft.sizes.map((size) => size.trim()).filter(Boolean);
+  const fallbackSizes = draft.sizes.map((size) => size.trim()).filter(Boolean);
   const departments = draft.departments.filter((entry) => entry.department.trim() && entry.category.trim());
+  const sizesForColourName = (name: string) => {
+    const key = name.trim().toLowerCase();
+    const rows = draft.stock.filter((row) => row.colorName.trim().toLowerCase() === key);
+    const labels = [...new Set(rows.map((row) => row.sizeLabel.trim()).filter(Boolean))];
+    if (labels.length > 0) return labels;
+    if (rows.some((row) => !row.sizeLabel.trim())) return [""];
+    return fallbackSizes;
+  };
+  const unionSizes = [...new Set(colours.flatMap((colour) => sizesForColourName(colour.name)))];
+  const sizes = unionSizes.length > 0 ? unionSizes : fallbackSizes;
   if (channel !== "draft") {
     const missingCore = !draft.name.trim() || !draft.subtitle.trim() || !draft.description.trim() || !draft.priceKes || departments.length === 0;
     const missingColour = rules.colour && colours.length === 0;
-    const missingSize = rules.size && sizes.length === 0;
+    const missingSize = rules.size && colours.every((colour) => sizesForColourName(colour.name).length === 0);
     if (missingCore || missingColour || missingSize) {
       throw new GenerationActionError("Name, subtitle, description, price, department, and a stock quantity are required.", 400);
     }
@@ -145,34 +158,36 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
   }
   await retagOrphanPhotos(session.id, colours.map((colour) => colour.name));
   const colourRows = colours.length > 0 ? colours : [];
-  const sizeRows = sizes.length > 0 ? sizes : [];
   const colourKeys = colourRows.length > 0 ? colourRows : [{ name: "", hex: "#111111" }];
-  const sizeKeys = sizeRows.length > 0 ? sizeRows : [""];
-  let stock = colourKeys.flatMap((colour) =>
-    sizeKeys.map((size) => {
+  let stock = colourKeys.flatMap((colour) => {
+    const labels = sizesForColourName(colour.name);
+    const sizeKeys = labels.length > 0 ? labels : [""];
+    return sizeKeys.map((size) => {
       const row = draft.stock.find((item) => item.colorName.toLowerCase() === colour.name.toLowerCase() && item.sizeLabel.toLowerCase() === size.toLowerCase());
       return { colourName: colour.name, sizeLabel: size, quantity: row?.quantity ?? 0, hidden: false };
-    }),
-  );
+    });
+  });
   if (channel === "draft" && stock.every((row) => row.quantity <= 0)) {
-    stock = [{ colourName: colourRows[0]?.name ?? "", sizeLabel: sizeRows[0] ?? "", quantity: 1, hidden: false }];
+    stock = [{ colourName: colourRows[0]?.name ?? "", sizeLabel: sizesForColourName(colourRows[0]?.name ?? "")[0] ?? "", quantity: 1, hidden: false }];
   }
   if (colours.length > 0) {
-    const sessionSizes = sizes.length > 0 ? sizes : ["One size"];
+    const sessionSizes = (unionSizes.length > 0 ? unionSizes : ["One size"]);
     await replaceUploadDetails(session.id, {
       sellingPriceCents: kesToCents(draft.priceKes ?? 0),
       additionalPrompt: session.additionalPrompt,
       colours: colours.map((colour) => {
-        const match = session.colours.find((item) => item.name.toLowerCase() === colour.name.toLowerCase());
+        const match = session.colours.find((item) => item.id === colour.id) ?? session.colours.find((item) => item.name.toLowerCase() === colour.name.toLowerCase());
         return { id: match?.id, name: colour.name, hex: /^#[0-9a-fA-F]{6}$/.test(colour.hex) ? colour.hex : "#111111" };
       }),
       sizes: sessionSizes.map((label) => ({ label })),
-      stock: colours.flatMap((colour) =>
-        sessionSizes.map((size) => {
+      stock: colours.flatMap((colour) => {
+        const labels = sizesForColourName(colour.name);
+        const sizeKeys = labels.length > 0 ? labels : (unionSizes.length > 0 ? [] : ["One size"]);
+        return sizeKeys.map((size) => {
           const row = stock.find((item) => item.colourName.toLowerCase() === colour.name.toLowerCase() && (item.sizeLabel.toLowerCase() === size.toLowerCase() || (!item.sizeLabel && size === "One size")));
           return { colourName: colour.name, sizeLabel: size, quantity: row?.quantity ?? 0, hidden: false };
-        }),
-      ),
+        });
+      }),
     });
   }
   const saved = await saveGeneratedCatalogue(gate, jobId, {
@@ -202,7 +217,7 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
     priceCents: kesToCents(draft.priceKes ?? 1),
     variants: {
       colours: colourRows.map((colour) => ({ name: colour.name, hex: /^#[0-9a-fA-F]{6}$/.test(colour.hex) ? colour.hex : "#111111" })),
-      sizes: sizeRows.map((label) => ({ label })),
+      sizes: unionSizes.map((label) => ({ label })),
       stock,
     },
   });

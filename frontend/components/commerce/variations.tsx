@@ -5,13 +5,14 @@ import { duplicateSizeMessage, emptyVariation, type ColourVariation } from "@/li
 
 export function VariationEditor({ sections, onChange, colourLabel = "Colour", sizeLabel = "Size", media, onPreview, maxSections }: { sections: ColourVariation[]; onChange: (next: ColourVariation[]) => void; colourLabel?: string; sizeLabel?: string; media?: { thumbUrl?: string; count: number }[]; onPreview?: (index: number) => void; maxSections?: number }) {
   const duplicate = duplicateSizeMessage(sections);
+  const grouped = sections.length > 0 && sections.every((section) => Boolean(section.id));
   function update(index: number, next: ColourVariation) {
     onChange(sections.map((section, sectionIndex) => (sectionIndex === index ? next : section)));
   }
   return (
     <div className="space-y-3">
       {sections.map((section, index) => (
-        <section key={index} className="space-y-2 rounded-xl border border-line p-3">
+        <section key={section.id ?? index} className="space-y-2 rounded-xl border border-line p-3">
           {media?.[index] ? (
             <div className="flex items-center gap-3">
               <button type="button" className="h-16 w-16 overflow-hidden rounded-lg border border-line bg-canvas" aria-label={`Photographs for ${section.colour || `${colourLabel} ${index + 1}`}`} onClick={() => onPreview?.(index)}>
@@ -22,9 +23,11 @@ export function VariationEditor({ sections, onChange, colourLabel = "Colour", si
           ) : null}
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm font-medium">{colourLabel} {index + 1}</p>
-            <button type="button" className="grid h-11 w-11 place-items-center text-sale" aria-label={`Remove ${section.colour || "colour"}`} onClick={() => onChange(sections.filter((_, sectionIndex) => sectionIndex !== index))}>
-              <Trash2 className="h-4 w-4" />
-            </button>
+            {!section.id ? (
+              <button type="button" className="grid h-11 w-11 place-items-center text-sale" aria-label={`Remove ${section.colour || "colour"}`} onClick={() => onChange(sections.filter((_, sectionIndex) => sectionIndex !== index))}>
+                <Trash2 className="h-4 w-4" />
+              </button>
+            ) : null}
           </div>
           {section.sizes.map((row, rowIndex) => (
             <div key={rowIndex} className="grid grid-cols-[minmax(0,1fr)_4.5rem_4.5rem_auto] items-end gap-1.5">
@@ -60,7 +63,7 @@ export function VariationEditor({ sections, onChange, colourLabel = "Colour", si
         </section>
       ))}
       {duplicate ? <p className="text-sm text-sale">{duplicate}</p> : null}
-      {maxSections != null && sections.length >= maxSections ? null : (
+      {grouped || (maxSections != null && sections.length >= maxSections) ? null : (
         <button type="button" className="inline-flex h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" onClick={() => onChange([...sections, emptyVariation()])}>
           <Plus className="h-4 w-4" /> Add {colourLabel.toLowerCase()}
         </button>
