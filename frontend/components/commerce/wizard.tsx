@@ -2,7 +2,7 @@
 
 import imageCompression from "browser-image-compression";
 import { Camera, ImagePlus, RefreshCw, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useLayoutEffect } from "react";
 import { publishValidationFields, publishValidationMessage, ReviewFields } from "@/components/commerce/review-fields";
 import { Toast } from "@/components/commerce/toast";
 import { VariationEditor } from "@/components/commerce/variations";
@@ -97,13 +97,15 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   const itemActionStateRef = useRef<Record<string, ItemActionState>>({});
   const lockPendingRef = useRef<string | null>(null);
   const editEpochRef = useRef<Record<string, number>>({});
-  batchRef.current = batch;
-  stepRef.current = step;
-  openRef.current = open;
-  bulkActionRef.current = bulkAction;
-  publishQueueRef.current = publishQueue;
-  itemActionStateRef.current = itemActionState;
-  lockPendingRef.current = locks.pending;
+  useLayoutEffect(() => {
+    batchRef.current = batch;
+    stepRef.current = step;
+    openRef.current = open;
+    bulkActionRef.current = bulkAction;
+    publishQueueRef.current = publishQueue;
+    itemActionStateRef.current = itemActionState;
+    lockPendingRef.current = locks.pending;
+  });
 
   async function refresh(id: string) {
     const json = await send<{ batch: Batch }>(`/api/studio/${slug}/batches/${id}`);
@@ -113,8 +115,27 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     return json.batch;
   }
 
+  function draftRequest(body: Record<string, unknown>) {
+    const key = crypto.randomUUID();
+    return send<{ batch?: Batch; draft?: CommerceDraft; results?: { channel: string; ok: boolean; detail: string }[] }>(`/api/studio/${slug}/drafts`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": key },
+      body: JSON.stringify({ ...body, idempotencyKey: key }),
+    });
+  }
+
   useEffect(() => {
     let stop = false;
+    async function dropEmptyExtras(current: Batch) {
+      const extras = current.items.slice(1).filter((item) => item.images.length === 0);
+      if (!extras.length) return current;
+      let latest = current;
+      for (const item of extras) {
+        const json = await draftRequest({ action: "discard", batchId: current.id, sessionId: item.sessionId });
+        if (json.batch) latest = json.batch;
+      }
+      return latest;
+    }
     async function boot() {
       try {
         if (initialBatch) {
@@ -128,7 +149,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
         if (stop) return;
         const json = await send<{ batch: Batch }>(`/api/studio/${slug}/batches/${created.id}`);
         let next = json.batch;
-        if (next.status === "pending") next = await dropEmptyExtraProducts(next);
+        if (next.status === "pending") next = await dropEmptyExtras(next);
         if (stop) return;
         setBatch(next);
         if (next.status === "ready") setStep("review");
@@ -289,17 +310,6 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     } catch (reason) {
       setNotice({ kind: "error", message: reason instanceof Error ? reason.message : "The primary photograph could not be changed" });
     }
-  }
-
-  async function dropEmptyExtraProducts(current: Batch) {
-    const extras = current.items.slice(1).filter((item) => item.images.length === 0);
-    if (!extras.length) return current;
-    let latest = current;
-    for (const item of extras) {
-      const json = await draftRequest({ action: "discard", batchId: current.id, sessionId: item.sessionId });
-      if (json.batch) latest = json.batch;
-    }
-    return latest;
   }
 
   async function addProduct() {
@@ -506,15 +516,6 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     setBatch((current) => {
       if (!current) return current;
       return { ...current, items: current.items.map((entry) => entry.sessionId === sessionId && entry.jobId === jobId ? { ...entry, commerce: json.draft } : entry) };
-    });
-  }
-
-  function draftRequest(body: Record<string, unknown>) {
-    const key = crypto.randomUUID();
-    return send<{ batch?: Batch; draft?: CommerceDraft; results?: { channel: string; ok: boolean; detail: string }[] }>(`/api/studio/${slug}/drafts`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "idempotency-key": key },
-      body: JSON.stringify({ ...body, idempotencyKey: key }),
     });
   }
 

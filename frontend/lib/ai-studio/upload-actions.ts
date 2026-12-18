@@ -16,7 +16,7 @@ import {
 } from "@/lib/db/ai-uploads";
 import { studioLimits } from "@/lib/db/ai-studio";
 import { getStoreById } from "@/lib/db/queries";
-import { putObject, storageConfigured } from "@/lib/storage";
+import { deleteObject, putObject, storageConfigured } from "@/lib/storage";
 import { CUSTOMS_SLUG } from "@/lib/stores";
 
 type Gate = { studio: StudioContext; staff: StaffContext };
@@ -141,6 +141,11 @@ export async function assertSession(gate: Gate, sessionId: string) {
   return session;
 }
 
+async function removeWritten(keys: string[]) {
+  // Best effort: a failed cleanup must never hide the original error.
+  await Promise.allSettled(keys.map((key) => deleteObject(key)));
+}
+
 export async function acceptUpload(gate: Gate, sessionId: string, colourName: string, file: File, options?: { baseline?: boolean }) {
   const session = await assertSession(gate, sessionId);
   const named = colourName.trim();
@@ -184,23 +189,32 @@ export async function acceptUpload(gate: Gate, sessionId: string, colourName: st
       if (!isSafeObjectKey(catalogueKey) || !isSafeObjectKey(thumbKey) || !isSafeObjectKey(modelKey)) {
         throw new UploadActionError("Could not store that image", 400);
       }
-      await putObject(catalogueKey, processed.catalogue, processed.mimeType);
-      await putObject(thumbKey, processed.thumb, processed.mimeType);
-      await putObject(modelKey, processed.model, processed.mimeType);
-      return addUploadImage({
-        sessionId: current.id,
-        storeId: current.storeId,
-        staffUserId: gate.staff.userId,
-        colourName: colour?.name ?? "",
-        catalogueKey,
-        thumbKey,
-        modelKey,
-        originalBytes: buffer.length,
-        catalogueBytes: processed.catalogue.length,
-        thumbBytes: processed.thumb.length,
-        modelBytes: processed.model.length,
-        baseline: options?.baseline,
-      });
+      const written: string[] = [];
+      try {
+        await putObject(catalogueKey, processed.catalogue, processed.mimeType);
+        written.push(catalogueKey);
+        await putObject(thumbKey, processed.thumb, processed.mimeType);
+        written.push(thumbKey);
+        await putObject(modelKey, processed.model, processed.mimeType);
+        written.push(modelKey);
+        return await addUploadImage({
+          sessionId: current.id,
+          storeId: current.storeId,
+          staffUserId: gate.staff.userId,
+          colourName: colour?.name ?? "",
+          catalogueKey,
+          thumbKey,
+          modelKey,
+          originalBytes: buffer.length,
+          catalogueBytes: processed.catalogue.length,
+          thumbBytes: processed.thumb.length,
+          modelBytes: processed.model.length,
+          baseline: options?.baseline,
+        });
+      } catch (error) {
+        await removeWritten(written);
+        throw error;
+      }
     });
   } catch (error) {
     if (error instanceof ImageProcessError) throw new UploadActionError(error.message, 400);

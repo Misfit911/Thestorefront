@@ -412,6 +412,7 @@ function ProductSheet({ productId }: { productId: string }) {
   const saved = product ? store.favourites.includes(product.id) : false;
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset selection when product changes
     setSize(null);
     setColor(product?.colors[0]?.name ?? null);
     setImageIndex(0);
@@ -420,6 +421,7 @@ function ProductSheet({ productId }: { productId: string }) {
   }, [productId, product?.colors]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset gallery index when color changes
     setImageIndex(0);
   }, [color, productId]);
 
@@ -749,6 +751,7 @@ function InstallPrompt({ receipt }: { receipt: OrderReceipt }) {
   const [note, setNote] = useState<string | null>(null);
   useEffect(() => {
     const standalone = window.matchMedia("(display-mode: standalone)").matches || ("standalone" in navigator && Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- read install state on mount
     setInstalled(standalone);
     function onPrompt(event: Event) {
       event.preventDefault();
@@ -823,7 +826,9 @@ function OrdersSheet() {
   const [saved, setSaved] = useState<OrderReceipt[]>([]);
   const [looking, setLooking] = useState(false);
   const foundRef = useRef(found);
-  foundRef.current = found;
+  useEffect(() => {
+    foundRef.current = found;
+  }, [found]);
 
   useEffect(() => {
     let cancelled = false;
@@ -911,6 +916,7 @@ function ReceiptSummary({ receipt }: { receipt: OrderReceipt }) {
     const seen = window.localStorage.getItem(key);
     if (!seen) {
       window.localStorage.setItem(key, receipt.status);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- sync seen status from storage
       setUnseen(false);
       return;
     }

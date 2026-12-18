@@ -8,12 +8,14 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:seed": "tsx lib/db/seed.ts",
     "db:import": "tsx lib/db/import-catalogue.ts",
+    "backfill:model-keys": "tsx scripts/backfill-model-keys.ts",
     "test": "tsx --test lib/shop.test.ts lib/ai-studio.test.ts lib/commerce/studio-sync.test.ts lib/commerce/colour-groups.test.ts"
   },
   "dependencies": {

@@ -297,6 +297,7 @@ export async function listProviders() {
       enabled: aiProviders.enabled,
       isDefault: aiProviders.isDefault,
       isFallback: aiProviders.isFallback,
+      serviceTier: aiProviders.serviceTier,
       credentialId: aiProviderCredentials.providerId,
     })
     .from(aiProviders)
@@ -312,6 +313,7 @@ export async function listProviders() {
     enabled: row.enabled,
     isDefault: row.isDefault,
     isFallback: row.isFallback,
+    serviceTier: row.serviceTier === "flex" ? ("flex" as const) : ("standard" as const),
     hasKey: Boolean(row.credentialId),
   }));
 }
@@ -345,6 +347,7 @@ export async function saveProvider(input: {
   enabled: boolean;
   isDefault: boolean;
   isFallback: boolean;
+  serviceTier?: "standard" | "flex";
 }) {
   const id = input.id ?? crypto.randomUUID();
   const encrypted = input.apiKey ? encryptSecret(input.apiKey) : null;
@@ -363,6 +366,8 @@ export async function saveProvider(input: {
       enabled: input.enabled,
       isDefault: input.isDefault,
       isFallback: input.isFallback,
+      // Omitted tier: keep the stored value on update, use the column default ('standard') on insert.
+      ...(input.serviceTier ? { serviceTier: input.serviceTier } : {}),
       updatedAt: new Date(),
     };
     const [existing] = await tx.select({ id: aiProviders.id }).from(aiProviders).where(eq(aiProviders.id, id)).limit(1);
@@ -383,7 +388,7 @@ export async function saveProvider(input: {
       action: existing ? "provider.update" : "provider.create",
       entityType: "ai_provider",
       entityId: id,
-      metadata: { kind: input.kind, model: input.model, enabled: input.enabled },
+      metadata: { kind: input.kind, model: input.model, enabled: input.enabled, serviceTier: input.serviceTier ?? null },
     });
   });
   return id;

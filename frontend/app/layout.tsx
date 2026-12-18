@@ -13,10 +13,10 @@ const arimo = Arimo({
   variable: "--font-arimo",
 });
 
-const themeScript = `try{var light=localStorage.getItem("theme")==="light";var studio=location.pathname.indexOf("/studio")!==-1;if(!studio&&!light)document.documentElement.classList.add("dark")}catch(e){}`;
+const themeScript = `try{var light=localStorage.getItem("theme")==="light";document.documentElement.classList.toggle("dark",!light)}catch(e){}`;
 
 export const viewport: Viewport = {
-  themeColor: "#ffffff",
+  themeColor: "#07111f",
   width: "device-width",
   initialScale: 1,
 };
@@ -40,12 +40,12 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={arimo.className} suppressHydrationWarning>
+    <html lang="en" className={`${arimo.className} dark`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body>
-      <IntroSplash>
+        <IntroSplash>
           <InstallPrompt />
           {children}
         </IntroSplash>

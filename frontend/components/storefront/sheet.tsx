@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useLayoutEffect } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 
 export function BackLink({ onClick, label = "Back" }: { onClick: () => void; label?: string }) {
@@ -33,7 +33,9 @@ export function Sheet({
   const reduce = useReducedMotion();
   const panelRef = useRef<HTMLDivElement>(null);
   const onBackRef = useRef(onBack);
-  onBackRef.current = onBack;
+  useLayoutEffect(() => {
+    onBackRef.current = onBack;
+  });
 
   useEffect(() => {
     if (!active) return;

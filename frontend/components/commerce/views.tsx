@@ -256,7 +256,10 @@ export function InventoryView({ slug }: { slug: string }) {
     const params = new URLSearchParams({ q: query, status, category, sort, page: String(nextPage), pageSize: "20" });
     setData(await load(`/api/studio/${slug}/inventory?${params}`));
   }
-  useEffect(() => { void reload(1).catch(() => undefined); }, [slug, query, status, category, sort]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load when filters change
+    void reload(1).catch(() => undefined);
+  }, [slug, query, status, category, sort]);
   async function updateStock(row: Row, quantity: number) {
     const response = await fetch(`/api/studio/${slug}/products`, {
       method: "POST",
@@ -351,7 +354,10 @@ export function ChannelsView({ slug, mode = "social" }: { slug: string; mode?: "
     const params = new URLSearchParams({ q: query, provider, status, page: String(nextPage), pageSize: "20" });
     setData(await load(`/api/studio/${slug}/channels?${params}`));
   }
-  useEffect(() => { void reload(1).catch(() => undefined); }, [slug, query, provider, status]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load when filters change
+    void reload(1).catch(() => undefined);
+  }, [slug, query, provider, status]);
   async function connect(target: "instagram" | "facebook") {
     setError(null); setNotice(null); setSending(target);
     try {
@@ -431,7 +437,10 @@ export function ActivityView({ slug }: { slug: string }) {
     const params = new URLSearchParams({ q: query, type, status, page: String(nextPage), pageSize: "12" });
     setData(await load(`/api/studio/${slug}/activity?${params}`));
   }
-  useEffect(() => { void reload(1).catch(() => undefined); }, [slug, query, type, status]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load when filters change
+    void reload(1).catch(() => undefined);
+  }, [slug, query, type, status]);
   if (!data) return <p className="text-sm text-muted">Loading activity…</p>;
   return (
     <div className="space-y-3">

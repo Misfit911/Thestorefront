@@ -123,17 +123,7 @@ export function StoreProvider({
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  useEffect(() => {
-    try {
-      setBag(JSON.parse(localStorage.getItem(`nn-bag:${data.settings.slug}`) || "[]"));
-      setFavourites(JSON.parse(localStorage.getItem(`nn-favourites:${data.settings.slug}`) || "[]"));
-      setKnownOrders(JSON.parse(localStorage.getItem(`nn-orders:${data.settings.slug}`) || "[]"));
-    } catch {
-      setBag([]);
-    } finally {
-      setReady(true);
-    }
-  }, []);
+
 
   useEffect(() => {
     if (!ready) return;

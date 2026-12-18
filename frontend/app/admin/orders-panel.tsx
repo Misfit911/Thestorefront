@@ -48,15 +48,24 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
   const [checks, setChecks] = useState<ReconcileResult[] | null>(null);
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const result = await listOrdersAction(storeId);
+      if (!active) return;
+      setOrders(result.orders);
+      setReadiness(result.readiness);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [storeId]);
+
   async function load() {
     const result = await listOrdersAction(storeId);
     setOrders(result.orders);
     setReadiness(result.readiness);
   }
-
-  useEffect(() => {
-    void load();
-  }, [storeId]);
 
   const needle = search.trim().toLowerCase();
   const visible = orders.filter((order) => {

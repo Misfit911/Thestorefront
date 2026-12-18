@@ -1,10 +1,28 @@
-import { and, asc, desc, eq, gt, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
+import { GENERATION_JOB_LEASE_MS } from "@/lib/ai-studio/concurrency";
 import type { GeneratedProductCopy } from "@/lib/ai-studio/generation";
 import type { CommerceDraft } from "@/lib/commerce/draft";
 import { db } from "@/lib/db";
 import { aiGenerationJobs, aiGenerationResults, aiProductLinks, aiUploadSessions, categories, departments } from "@/lib/db/schema";
 
 const HOUR_MS = 60 * 60 * 1000;
+
+type LeasedJob = {
+  lastHeartbeatAt: Date | null;
+  processingStartedAt: Date | null;
+  startedAt: Date | null;
+  createdAt: Date;
+};
+
+/** Age of the most recent liveness signal for a job. */
+export function generationLeaseAge(job: LeasedJob, now = Date.now()) {
+  const reference = job.lastHeartbeatAt ?? job.processingStartedAt ?? job.startedAt ?? job.createdAt;
+  return now - reference.getTime();
+}
+
+export function activeGenerationStale(job: LeasedJob, leaseMs = GENERATION_JOB_LEASE_MS) {
+  return generationLeaseAge(job) >= leaseMs;
+}
 
 export async function storeCatalogue(storeId: string) {
   const [departmentRows, categoryRows] = await Promise.all([
@@ -113,16 +131,30 @@ export async function createGenerationJob(input: {
   return { job: existing, created: false };
 }
 
+/** Atomic claim: exactly one worker can move a pending job to processing. */
 export async function claimGenerationJob(id: string) {
+  const now = new Date();
+  const leaseToken = crypto.randomUUID();
   const [job] = await db
     .update(aiGenerationJobs)
-    .set({ status: "processing", startedAt: new Date() })
+    .set({ status: "processing", startedAt: now, processingStartedAt: now, lastHeartbeatAt: now, leaseToken })
     .where(and(eq(aiGenerationJobs.id, id), eq(aiGenerationJobs.status, "pending")))
     .returning();
   return job ?? null;
 }
 
-export async function completeGenerationJob(input: {
+/** Refresh a worker's lease during long-running work. */
+export async function touchGenerationJob(id: string, leaseToken: string | null) {
+  if (!leaseToken) return false;
+  const [updated] = await db
+    .update(aiGenerationJobs)
+    .set({ lastHeartbeatAt: new Date() })
+    .where(and(eq(aiGenerationJobs.id, id), eq(aiGenerationJobs.status, "processing"), eq(aiGenerationJobs.leaseToken, leaseToken)))
+    .returning({ id: aiGenerationJobs.id });
+  return Boolean(updated);
+}
+
+export async function completeGenerationJob(input: { 
   id: string;
   providerId: string;
   model: string;
@@ -131,13 +163,16 @@ export async function completeGenerationJob(input: {
   output: GeneratedProductCopy & { colours?: { name: string; hex: string }[]; commerce?: CommerceDraft };
   inputTokens?: number;
   outputTokens?: number;
+  cachedContentTokenCount?: number;
   startedAt: Date | null;
-}) {
+  leaseToken?: string | null; }): Promise<boolean> {
   const finishedAt = new Date();
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
+    const conditions = [eq(aiGenerationJobs.id, input.id), eq(aiGenerationJobs.status, "processing")];
+    if (input.leaseToken) conditions.push(eq(aiGenerationJobs.leaseToken, input.leaseToken));
     const [updated] = await tx
       .update(aiGenerationJobs)
-      .set({
+      .set({ 
         status: "completed",
         providerId: input.providerId,
         model: input.model,
@@ -147,24 +182,41 @@ export async function completeGenerationJob(input: {
         durationMs: input.startedAt ? finishedAt.getTime() - input.startedAt.getTime() : null,
         inputTokens: input.inputTokens,
         outputTokens: input.outputTokens,
+        cachedContentTokenCount: input.cachedContentTokenCount ?? null,
         errorCategory: "",
-        errorMessage: "",
-      })
-      .where(and(eq(aiGenerationJobs.id, input.id), eq(aiGenerationJobs.status, "processing")))
+        errorMessage: "", })
+      .where(and(...conditions))
       .returning({ id: aiGenerationJobs.id });
-    if (!updated) return;
+    if (!updated) return false;
     await tx
       .insert(aiGenerationResults)
       .values({ jobId: input.id, output: input.output })
       .onConflictDoUpdate({ target: aiGenerationResults.jobId, set: { output: input.output, updatedAt: new Date() } });
     const [job] = await tx.select({ sessionId: aiGenerationJobs.sessionId }).from(aiGenerationJobs).where(eq(aiGenerationJobs.id, input.id)).limit(1);
     if (job) await tx.update(aiUploadSessions).set({ status: "generated" }).where(eq(aiUploadSessions.id, job.sessionId));
+    return true;
   });
 }
 
-export async function failGenerationJob(id: string, category: string, message: string, startedAt: Date | null) {
+
+export async function failGenerationJob(
+  id: string,
+  category: string,
+  message: string,
+  startedAt: Date | null,
+  options?: { leaseToken?: string | null; expectedStatuses?: string[]; expiredBefore?: Date },
+) {
   const finishedAt = new Date();
-  await db
+  const conditions = [
+    eq(aiGenerationJobs.id, id),
+    inArray(aiGenerationJobs.status, options?.expectedStatuses ?? ["pending", "processing"]),
+  ];
+  if (options?.leaseToken) conditions.push(eq(aiGenerationJobs.leaseToken, options.leaseToken));
+  const expiredCondition = options?.expiredBefore
+    ? or(isNull(aiGenerationJobs.lastHeartbeatAt), lt(aiGenerationJobs.lastHeartbeatAt, options.expiredBefore))
+    : undefined;
+  if (expiredCondition) conditions.push(expiredCondition);
+  const updated = await db
     .update(aiGenerationJobs)
     .set({
       status: "failed",
@@ -173,7 +225,47 @@ export async function failGenerationJob(id: string, category: string, message: s
       finishedAt,
       durationMs: startedAt ? finishedAt.getTime() - startedAt.getTime() : null,
     })
-    .where(and(eq(aiGenerationJobs.id, id), inArray(aiGenerationJobs.status, ["pending", "processing"])));
+    .where(and(...conditions))
+    .returning({ id: aiGenerationJobs.id });
+  return updated.length > 0;
+}
+
+/**
+ * Fail processing jobs whose lease has expired. The conditional update checks
+ * the lease token and heartbeat cutoff, so it cannot overwrite a completed job
+ * or one that has just sent a fresh heartbeat.
+ */
+export async function recoverExpiredGenerationJobs(leaseMs = GENERATION_JOB_LEASE_MS) {
+  const cutoff = new Date(Date.now() - leaseMs);
+  const candidates = await db
+    .select({ id: aiGenerationJobs.id, leaseToken: aiGenerationJobs.leaseToken })
+    .from(aiGenerationJobs)
+    .where(
+      and(
+        eq(aiGenerationJobs.status, "processing"),
+        or(
+          lt(aiGenerationJobs.lastHeartbeatAt, cutoff),
+          and(isNull(aiGenerationJobs.lastHeartbeatAt), lt(aiGenerationJobs.processingStartedAt, cutoff)),
+          and(
+            isNull(aiGenerationJobs.lastHeartbeatAt),
+            isNull(aiGenerationJobs.processingStartedAt),
+            lt(aiGenerationJobs.startedAt, cutoff),
+          ),
+        ),
+      ),
+    );
+  const recovered: string[] = [];
+  for (const job of candidates) {
+    const changed = await failGenerationJob(
+      job.id,
+      "timeout",
+      "Generation lease expired before completion.",
+      null,
+      { leaseToken: job.leaseToken, expectedStatuses: ["processing"], expiredBefore: cutoff },
+    );
+    if (changed) recovered.push(job.id);
+  }
+  return recovered;
 }
 
 export async function readGenerationJob(id: string) {

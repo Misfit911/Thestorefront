@@ -32,6 +32,7 @@ const providerShape = {
   enabled: z.boolean().default(false),
   isDefault: z.boolean().default(false),
   isFallback: z.boolean().default(false),
+  serviceTier: z.enum(["standard", "flex"]).optional(),
 };
 
 export const providerInputSchema = z

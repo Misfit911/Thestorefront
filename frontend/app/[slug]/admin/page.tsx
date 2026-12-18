@@ -18,17 +18,26 @@ export default async function StoreAdminPage({ params, searchParams }: { params:
   if (!session || session.storeId !== store.id || session.slug !== store.slug || !store.adminAccessEnabled) {
     redirect(`/${slug}/admin/login${store.adminAccessEnabled ? "" : "?disabled=1"}`);
   }
+
+  let loadError: unknown = null;
+  let data: Awaited<ReturnType<typeof getAdminCatalog>> | null = null;
+  let alerts: Awaited<ReturnType<typeof listUnseenStockAlerts>> = [];
+  let placedCount = 0;
+  let orderStats: Awaited<ReturnType<typeof storeOrderStats>> = { todayCents: 0, placedCents: 0 };
   try {
     await runDueAlerts();
-    const [data, alerts, placedCount, orderStats] = await Promise.all([
+    [data, alerts, placedCount, orderStats] = await Promise.all([
       getAdminCatalog(store.id),
       listUnseenStockAlerts(store.id),
       countPlacedOrders(store.id),
       storeOrderStats(store.id),
     ]);
-    return <Studio mode="store" platform={{ companyName: store.companyName, logo: store.logo }} stores={[]} data={data} alerts={alerts} placedCount={placedCount} orderStats={orderStats} initialTab={tab} />;
   } catch (error) {
     console.error(error);
+    loadError = error;
+  }
+
+  if (loadError || !data) {
     return (
       <main className="mx-auto max-w-md px-6 py-24 text-center">
         <h1 className="text-2xl font-medium">Studio is not ready</h1>
@@ -36,4 +45,6 @@ export default async function StoreAdminPage({ params, searchParams }: { params:
       </main>
     );
   }
+
+  return <Studio mode="store" platform={{ companyName: store.companyName, logo: store.logo }} stores={[]} data={data} alerts={alerts} placedCount={placedCount} orderStats={orderStats} initialTab={tab} />;
 }
