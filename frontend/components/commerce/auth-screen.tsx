@@ -23,13 +23,10 @@ export function AuthScreen() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const nextMode = params.get("create") === "1" ? "create" : null;
+    if (params.get("create") === "1") setMode("create");
     const chosen = params.get("plan");
-    const nextPlan = chosen === "link" || chosen === "growth" || chosen === "custom" ? chosen : null;
+    if (chosen === "link" || chosen === "growth" || chosen === "custom") setPlan(chosen);
     const staffError = params.get("staffError");
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate UI from URL params once
-    if (nextMode) setMode(nextMode);
-    if (nextPlan) setPlan(nextPlan);
     if (staffError === "google") setError("Google sign-in did not finish. Try again.");
     if (staffError === "unknown") setError("No account uses that Google email. Create an account first.");
     if (staffError === "choose") setError("This email is on more than one shop. Sign in with your password and choose the shop.");

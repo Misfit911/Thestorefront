@@ -387,7 +387,7 @@ export function DepartmentCatalogue({ data, presets, onDone }: Props) {
               <input aria-label="Main category name" className={`${field} flex-1`} value={mainName} onChange={(event) => setMainName(event.target.value)} placeholder="Main category name" disabled={atCap} />
               <button type="submit" disabled={atCap || busy || !mainName.trim()} className={`min-h-11 rounded-full bg-emerald-600 px-5 text-sm font-medium text-white disabled:opacity-40 ${focusRing}`}>Add</button>
             </div>
-            {atCap ? <p className="text-sm text-muted">You&apos;ve used all {limit}. Upgrade your plan to add more.</p> : null}
+            {atCap ? <p className="text-sm text-muted">You've used all {limit}. Upgrade your plan to add more.</p> : null}
             {alertFor("add-main")}
           </form>
           {own.length > 0 ? (

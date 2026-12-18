@@ -748,12 +748,9 @@ function CopyForm({
 }
 
 function ColourField({ value, choices, onChange }: { value: string; choices: string[]; onChange: (name: string) => void }) {
-  const [draft, setDraft] = useState({ value, text: displayColour(value) });
-  const text = draft.value === value ? draft.text : displayColour(value);
+  const [text, setText] = useState(displayColour(value));
   const [open, setOpen] = useState(false);
-  function setText(next: string) {
-    setDraft({ value, text: next });
-  }
+  useEffect(() => setText(displayColour(value)), [value]);
   const query = text.trim().toLowerCase();
   const matches = choices.filter((name) => name.includes(query)).slice(0, 8);
   return (

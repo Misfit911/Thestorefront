@@ -60,7 +60,6 @@ export function CommerceShell({
   const badgeFor = (path: string) => (path === "/orders" ? badges.orders : path === "/alerts" ? badges.alerts : 0);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate from localStorage on mount/slug change
     setLight(window.localStorage.getItem("studio-theme") === "light");
     const cached = window.localStorage.getItem(`commerce-studio:${slug}`);
     if (cached) {

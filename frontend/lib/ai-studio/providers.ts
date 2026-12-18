@@ -4,11 +4,9 @@ import {
   classifyProviderException,
   classifyProviderStatus,
   ProviderRequestError,
-  retryAfterMsFromError,
   type ProviderFailure,
 } from "@/lib/ai-studio/fallback";
 import type { ProviderKind } from "@/lib/ai-studio/validators";
-import { GoogleGenAI, ServiceTier } from "@google/genai";
 
 export type GenerationInput = {
   image: Buffer;
@@ -30,8 +28,6 @@ export type GenerationInput = {
   colourGroups?: { id: string; name: string; imageIds: string[] }[];
   photos?: { id: string; groupId: string; primary: boolean }[];
   supportingImages?: Buffer[];
-  /** Canonical, store-level prompt prefix. Byte-identical across products in a batch. */
-  staticPrefix?: string;
 };
 
 export type ProviderConfig = {
@@ -39,14 +35,12 @@ export type ProviderConfig = {
   apiKey: string;
   model: string;
   endpoint?: string;
-  serviceTier?: "standard" | "flex";
 };
 
 type Completion = {
   text: string;
   inputTokens?: number;
   outputTokens?: number;
-  cachedContentTokenCount?: number;
 };
 
 export async function createAiProvider(config: ProviderConfig) {
@@ -104,27 +98,14 @@ async function geminiComplete(config: ProviderConfig, input: GenerationInput, re
       ],
       config: {
         systemInstruction: request.system,
-        // Explicitly map your UI string state to the SDK's ServiceTier enum
-        serviceTier:
-          config.serviceTier === "flex" ? ServiceTier.FLEX : ServiceTier.STANDARD,
         responseMimeType: "application/json",
         temperature: input.mode === "commerce" ? 0.3 : undefined,
-        ...(input.mode === "commerce"
-          ? { responseJsonSchema: commerceResponseSchema }
-          : {}),
-        // Use 3 minutes (180_000 ms) for Flex, 2 minutes (120_000 ms) for Standard
-        abortSignal: AbortSignal.timeout(
-          config.serviceTier === "flex" ? 180_000 : 120_000
-        ),
+        ...(input.mode === "commerce" ? { responseJsonSchema: commerceResponseSchema } : {}),
+        abortSignal: AbortSignal.timeout(60_000),
         ...geminiThinking(config.model, ThinkingLevel.MINIMAL),
       },
     });
-    return {
-      text: response.text ?? "",
-      inputTokens: response.usageMetadata?.promptTokenCount,
-      outputTokens: response.usageMetadata?.candidatesTokenCount,
-      cachedContentTokenCount: response.usageMetadata?.cachedContentTokenCount,
-    };
+    return { text: response.text ?? "" };
   } catch (error) {
     throw toProviderError(error);
   }
@@ -242,8 +223,7 @@ function geminiThinking(model: string, minimal: import("@google/genai").Thinking
 function toProviderError(error: unknown) {
   if (error instanceof ProviderRequestError) return error;
   const status = typeof error === "object" && error && "status" in error ? Number(error.status) : 0;
-  const retryAfterMs = retryAfterMsFromError(error);
-  if (status > 0) return new ProviderRequestError(classifyProviderStatus(status, error instanceof Error ? error.message : ""), "provider", retryAfterMs);
+  if (status > 0) return new ProviderRequestError(classifyProviderStatus(status, error instanceof Error ? error.message : ""), "provider");
   const category: ProviderFailure = classifyProviderException(error);
-  return new ProviderRequestError(category, category, retryAfterMs);
+  return new ProviderRequestError(category, category);
 }

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { AiStudioCreate, AiStudioDrafts } from "@/components/admin/ai-studio-create";
 import { DEFAULT_SYSTEM_PROMPT } from "@/lib/ai-studio/generation";
 
@@ -23,7 +22,6 @@ type Provider = {
   enabled: boolean;
   isDefault: boolean;
   isFallback: boolean;
-  serviceTier: "standard" | "flex";
   hasKey: boolean;
 };
 type Limits = {
@@ -65,14 +63,7 @@ export function AiStudioPanel({
   const [session, setSession] = useState<Session | null>(null);
   const [section, setSection] = useState<(typeof sections)[number][0]>("create");
   const [draftId, setDraftId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(() => {
-    if (typeof window === "undefined") return null;
-    const staffError = new URLSearchParams(window.location.search).get("staffError");
-    if (staffError === "unknown") return "That Google account is not a studio user. An owner has to create the email first.";
-    if (staffError === "denied") return "This account cannot be used in this studio.";
-    if (staffError) return "Google sign-in did not finish. Sign in to Studio and try again.";
-    return null;
-  });
+  const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   async function load() {
@@ -81,14 +72,18 @@ export function AiStudioPanel({
   }
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial async session load
+    const params = new URLSearchParams(window.location.search);
+    const staffError = params.get("staffError");
+    if (staffError === "unknown") setError("That Google account is not a studio user. An owner has to create the email first.");
+    else if (staffError === "denied") setError("This account cannot be used in this studio.");
+    else if (staffError) setError("Google sign-in did not finish. Sign in to Studio and try again.");
     void load().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Studio could not be opened"));
   }, []);
 
   return (
     <section className="rounded-2xl bg-white p-4 sm:p-5">
       <h2 className="text-lg font-medium">AI Product Studio</h2>
-      <Link className="mt-1 inline-block text-sm underline" href="/studio">Open Studio</Link>
+      <a className="mt-1 inline-block text-sm underline" href="/studio">Open Studio</a>
       <p className="mt-1 text-sm text-muted">
         {mode === "platform" ? "Platform" : "Store"}
       </p>
@@ -205,11 +200,11 @@ function BootstrapForm({ onDone, onError }: { onDone: () => void; onError: (mess
 function LoginForm({ google, onDone, onError }: { google: boolean; onDone: () => void; onError: (message: string) => void }) {
   const [pending, setPending] = useState(false);
   const [resetNote, setResetNote] = useState<string | null>(null);
-  const [googleHref] = useState(() => {
-    if (typeof window === "undefined") return "/api/auth/staff/google?return=%2Fadmin%3Ftab%3Dai-studio";
+  const [googleHref, setGoogleHref] = useState("/api/auth/staff/google?return=%2Fadmin%3Ftab%3Dai-studio");
+  useEffect(() => {
     const params = window.location.search || "?tab=ai-studio";
-    return `/api/auth/staff/google?return=${encodeURIComponent(`${window.location.pathname}${params}`)}`;
-  });
+    setGoogleHref(`/api/auth/staff/google?return=${encodeURIComponent(`${window.location.pathname}${params}`)}`);
+  }, []);
   return (
     <form
       className="mt-4 max-w-md space-y-3"
@@ -325,7 +320,6 @@ function Settings({
   const [ownLimits, setOwnLimits] = useState(false);
   const [staff, setStaff] = useState<{ id: string; email: string; fullName: string; role: string; disabled: boolean }[]>([]);
   const [promptStore, setPromptStore] = useState(stores[0]?.id ?? "");
-  const [tierBusy, setTierBusy] = useState<string | null>(null);
 
   async function reload(storeForPrompt = promptStore) {
     const [providerJson, promptJson, limitsJson, staffJson] = await Promise.all([
@@ -343,7 +337,6 @@ function Settings({
   }
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial async settings load
     void reload().catch((reason: unknown) => onError(reason instanceof Error ? reason.message : "Settings could not be loaded"));
   }, [onError]);
 
@@ -360,7 +353,7 @@ function Settings({
         {providers.map((provider) => (
           <li key={provider.id} className="rounded-xl border border-line p-3">
             <p className="font-medium">{provider.label}</p>
-            <p className="text-muted">{provider.kind} · {provider.model}{provider.hasKey ? " · key saved" : " · no key"}{provider.isDefault ? " · default" : ""}{provider.isFallback ? " · first backup" : ""}{provider.enabled ? "" : " · disabled"} · {provider.serviceTier === "flex" ? "Flex tier" : "Standard tier"}</p>
+            <p className="text-muted">{provider.kind} · {provider.model}{provider.hasKey ? " · key saved" : " · no key"}{provider.isDefault ? " · default" : ""}{provider.isFallback ? " · first backup" : ""}{provider.enabled ? "" : " · disabled"}</p>
             <div className="mt-2 flex gap-3">
               <button
                 type="button"
@@ -379,39 +372,6 @@ function Settings({
                 }}
               >
                 Test connection
-              </button>
-              <button
-                type="button"
-                className="underline disabled:opacity-50"
-                disabled={tierBusy !== null}
-                onClick={async () => {
-                  const nextTier = provider.serviceTier === "flex" ? "standard" : "flex";
-                  setTierBusy(provider.id);
-                  try {
-                    await send(`/api/admin/ai-studio/providers/${provider.id}`, {
-                      method: "PATCH",
-                      headers: { "content-type": "application/json" },
-                      body: JSON.stringify({
-                        kind: provider.kind,
-                        label: provider.label,
-                        endpoint: provider.endpoint,
-                        model: provider.model,
-                        enabled: provider.enabled,
-                        isDefault: provider.isDefault,
-                        isFallback: provider.isFallback,
-                        serviceTier: nextTier,
-                      }),
-                    });
-                    await reload();
-                    onNotice(`${provider.label} now uses ${nextTier === "flex" ? "Flex" : "Standard"} tier`);
-                  } catch (reason) {
-                    onError(reason instanceof Error ? reason.message : "The service tier could not be changed");
-                  } finally {
-                    setTierBusy(null);
-                  }
-                }}
-              >
-                {tierBusy === provider.id ? "Saving…" : provider.serviceTier === "flex" ? "Use Standard tier" : "Use Flex tier"}
               </button>
               <button
                 type="button"
@@ -564,7 +524,6 @@ function ProviderForm({ onSaved, onError }: { onSaved: () => Promise<void>; onEr
               enabled: form.get("enabled") === "on",
               isDefault: form.get("isDefault") === "on",
               isFallback: form.get("isFallback") === "on",
-              serviceTier: form.get("serviceTier") === "flex" ? "flex" : "standard",
             }),
           });
           formElement.reset();
@@ -597,13 +556,7 @@ function ProviderForm({ onSaved, onError }: { onSaved: () => Promise<void>; onEr
       <label className="flex items-center gap-2 text-sm"><input name="enabled" type="checkbox" defaultChecked /> Enabled</label>
       <label className="flex items-center gap-2 text-sm"><input name="isDefault" type="checkbox" defaultChecked /> Default</label>
       <label className="flex items-center gap-2 text-sm"><input name="isFallback" type="checkbox" /> First backup</label>
-      <label className="block text-sm">Service tier
-        <select name="serviceTier" defaultValue="standard" className="mt-1 w-full rounded-lg border border-line px-3 py-2">
-          <option value="standard">Standard</option>
-          <option value="flex">Flex (lower cost, queued)</option>
-        </select>
-      </label>
-      <p className="text-xs text-muted sm:col-span-2">The default provider runs first. The first backup runs next, then every other enabled provider with a saved key. Flex tier trades latency for lower cost on Gemini.</p>
+      <p className="text-xs text-muted sm:col-span-2">The default provider runs first. The first backup runs next, then every other enabled provider with a saved key.</p>
       <button type="submit" disabled={pending} className="rounded-full bg-ink px-4 py-2 text-sm text-canvas disabled:opacity-50">{pending ? "Saving…" : "Add provider"}</button>
     </form>
   );

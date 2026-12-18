@@ -6,9 +6,12 @@ import { useEffect } from "react";
 export function ShopTheme() {
   const pathname = usePathname();
   useEffect(() => {
-    // Dark is the project default. Only switch to light when the user explicitly chose it.
-    const light = window.localStorage.getItem("theme") === "light";
-    document.documentElement.classList.toggle("dark", !light);
+    const studio = pathname?.includes("/studio");
+    if (studio) {
+      document.documentElement.classList.remove("dark");
+      return;
+    }
+    document.documentElement.classList.toggle("dark", window.localStorage.getItem("theme") !== "light");
   }, [pathname]);
   return null;
 }

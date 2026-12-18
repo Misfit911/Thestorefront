@@ -396,7 +396,6 @@ function DraftEditor({
 
   useEffect(() => {
     let cancel = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset/load when selected product changes
     setDraft(null);
     setError(null);
     void fetch(`/api/studio/${slug}/products?id=${encodeURIComponent(id)}`)

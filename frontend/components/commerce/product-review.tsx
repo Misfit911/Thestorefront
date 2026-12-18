@@ -60,7 +60,6 @@ export function ProductReview({ slug, id, currency = "KES" }: { slug: string; id
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let cancel = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset/load when selected product changes
     setDetail(null);
     setError(null);
     void fetch(`/api/studio/${slug}/products?id=${encodeURIComponent(id)}`)

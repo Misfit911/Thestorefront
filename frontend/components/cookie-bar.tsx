@@ -6,7 +6,8 @@ import { COOKIE_POLICY_BLURB, PRIVACY_POLICY } from "@/lib/customs-content";
 const KEY = "ck-cookies";
 
 export function CookieBar() {
-  const [choice, setChoice] = useState<string | null>("pending");
+  const [choice, setChoice] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
   const [view, setView] = useState<"choice" | "preferences" | "policy">("choice");
   const [optional, setOptional] = useState(false);
 
@@ -14,11 +15,14 @@ export function CookieBar() {
     try {
       setChoice(window.localStorage.getItem(KEY));
     } catch {
+      // Storage is blocked by browser settings; fall back to "necessary" so the banner closes cleanly
       setChoice("necessary");
+    } finally {
+      setReady(true);
     }
   }, []);
 
-  if (choice) return null;
+  if (!ready || choice) return null;
 
   function save(value: "all" | "necessary") {
     try {

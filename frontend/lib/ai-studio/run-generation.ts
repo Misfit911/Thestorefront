@@ -1,22 +1,13 @@
 import { decryptSecret } from "@/lib/ai-studio/crypto";
-import {
-  fallbackAllowed,
-  ProviderRequestError,
-  providerFailureMessage,
-  providerSequence,
-  withProviderRetry,
-  type ProviderFailure,
-} from "@/lib/ai-studio/fallback";
+import { fallbackAllowed, ProviderRequestError, providerFailureMessage, providerSequence, type ProviderFailure } from "@/lib/ai-studio/fallback";
 import {
   brandMentionAllowed,
-  buildStaticStorePrefix,
+  buildGenerationRequest,
   DEFAULT_SYSTEM_PROMPT,
   GenerationParseError,
   keepKnownDepartments,
   type GeneratedProductCopy,
-  type StaticCatalogueEntry,
 } from "@/lib/ai-studio/generation";
-import { GENERATION_JOB_LEASE_MS, withGenerationSlot } from "@/lib/ai-studio/concurrency";
 import { createAiProvider, type ProviderConfig } from "@/lib/ai-studio/providers";
 import { canReadSession } from "@/lib/ai-studio/upload-actions";
 import type { StaffContext, StudioContext } from "@/lib/ai-studio/guard";
@@ -24,7 +15,6 @@ import { providerReady } from "@/lib/ai-studio/validators";
 import { activePrompt, listProviders, providerSecret, studioLimits } from "@/lib/db/ai-studio";
 import {
   activeGeneration,
-  activeGenerationStale,
   claimGenerationJob,
   completeGenerationJob,
   createGenerationJob,
@@ -35,13 +25,13 @@ import {
   saveGenerationEdits,
   storeCatalogue,
   storeDepartmentNames,
-  touchGenerationJob,
 } from "@/lib/db/ai-generations";
 import { applyColourHex, applyNamedColourGroups, readUploadSession } from "@/lib/db/ai-uploads";
 import { generationGroups, imageColourId } from "@/lib/commerce/colour-groups";
 import { readSellerInput, type CommerceDraft } from "@/lib/commerce/draft";
 import { getStoreById } from "@/lib/db/queries";
 import { getObject } from "@/lib/storage";
+import sharp from "sharp";
 
 type Gate = { studio: StudioContext; staff: StaffContext };
 
@@ -62,31 +52,7 @@ export function generationFailure(error: unknown) {
 
 type ListedProvider = Awaited<ReturnType<typeof listProviders>>[number];
 
-/** Thrown when this worker's lease was taken over; the worker must stop writing. */
-class LeaseLostError extends Error {
-  constructor() {
-    super("generation lease lost");
-    this.name = "LeaseLostError";
-  }
-}
-
-/** Thrown when a stored model image is absent. Never regenerated on the hot path. */
-class ModelImageMissingError extends Error {
-  constructor() {
-    super("model image missing");
-    this.name = "ModelImageMissingError";
-  }
-}
-
-const MODEL_IMAGE_MISSING_MESSAGE = "Model image is missing — reprocess the upload";
-
-/**
- * Wall-clock limit of the function that runs processGeneration (your route's
- * maxDuration). Retries only start if they can finish inside it. Set
- * GENERATION_EXECUTION_LIMIT_MS to match the platform limit.
- */
-const EXECUTION_LIMIT_MS = Math.max(60_000, Number(process.env.GENERATION_EXECUTION_LIMIT_MS) || 300_000);
-const EXECUTION_MARGIN_MS = 5_000;
+const STALE_MS = 5 * 60 * 1000;
 
 function publicJob(job: { id: string; status: string; model: string; fallbackUsed: boolean; errorCategory: string; errorMessage: string }) {
   return {
@@ -106,21 +72,6 @@ async function handoff(job: { id: string; status: string; model: string; fallbac
   };
 }
 
-/**
- * Returns a handoff when the active job is still alive, or null when it was
- * stale and has been failed (so a new job may be created).
- */
-async function settleActiveGeneration(running: Awaited<ReturnType<typeof activeGeneration>>) {
-  if (!running) return null;
-  if (!activeGenerationStale(running)) return handoff(running);
-  await failGenerationJob(running.id, "timeout", providerFailureMessage("timeout"), running.startedAt, {
-    leaseToken: running.leaseToken,
-    expectedStatuses: [running.status],
-    expiredBefore: new Date(Date.now() - GENERATION_JOB_LEASE_MS),
-  });
-  return null;
-}
-
 export async function startGeneration(gate: Gate, sessionId: string, idempotencyKey: string) {
   const session = await readUploadSession(sessionId);
   if (!session || !canReadSession(gate, session.storeId)) throw new GenerationActionError("Draft was not found", 404);
@@ -134,8 +85,12 @@ export async function startGeneration(gate: Gate, sessionId: string, idempotency
     if (existingKey.sessionId !== session.id || !canReadSession(gate, existingKey.storeId)) throw new GenerationActionError("Draft was not found", 404);
     return handoff(existingKey);
   }
-  const alive = await settleActiveGeneration(await activeGeneration(session.id));
-  if (alive) return alive;
+  const running = await activeGeneration(session.id);
+  if (running) {
+    const age = Date.now() - (running.startedAt ?? running.createdAt).getTime();
+    if (age < STALE_MS) return handoff(running);
+    await failGenerationJob(running.id, "timeout", providerFailureMessage("timeout"), running.startedAt);
+  }
   const primary = providers.find((provider) => provider.enabled && provider.isDefault && providerReady(provider));
   if (!primary) throw new GenerationActionError("Add a default provider before generating.", 400);
   const limits = await studioLimits(session.storeId);
@@ -175,8 +130,12 @@ export async function startCommerceGeneration(gate: Gate, sessionId: string, ide
     if (existingKey.sessionId !== session.id || !canReadSession(gate, existingKey.storeId)) throw new GenerationActionError("Draft was not found", 404);
     return handoff(existingKey);
   }
-  const alive = await settleActiveGeneration(await activeGeneration(session.id));
-  if (alive) return alive;
+  const running = await activeGeneration(session.id);
+  if (running) {
+    const age = Date.now() - (running.startedAt ?? running.createdAt).getTime();
+    if (age < STALE_MS) return handoff(running);
+    await failGenerationJob(running.id, "timeout", providerFailureMessage("timeout"), running.startedAt);
+  }
   const primary = providers.find((provider) => provider.enabled && provider.isDefault && providerReady(provider));
   if (!primary) throw new GenerationActionError("Add a default provider before generating.", 400);
   const limits = await studioLimits(session.storeId);
@@ -203,174 +162,113 @@ export async function startCommerceGeneration(gate: Gate, sessionId: string, ide
 export async function processGeneration(jobId: string, mode: "catalogue" | "commerce" = "catalogue") {
   const claimed = await claimGenerationJob(jobId);
   if (!claimed) return;
-  const lease = claimed.leaseToken ?? null;
-  const fail = (category: string, message: string) =>
-    failGenerationJob(claimed.id, category, message, claimed.startedAt, { leaseToken: lease, expectedStatuses: ["processing"] });
-  const beat = async () => {
-    if (!(await touchGenerationJob(claimed.id, lease))) throw new LeaseLostError();
-  };
-  const deadlineAt = Date.now() + EXECUTION_LIMIT_MS - EXECUTION_MARGIN_MS;
-
-  await withGenerationSlot(async () => {
-    try {
-      // Waiting for a slot can consume lease time; refresh before real work.
-      await beat();
-
-      const providers = await listProviders();
-      const sequence = providerSequence(providers, claimed.requestedProviderId);
-      if (sequence.length === 0) {
-        await fail("invalid_credentials", "Add a default provider before generating.");
-        return;
-      }
-      const session = await readUploadSession(claimed.sessionId);
-      const baseline = session?.images.find((image) => image.id === claimed.baselineImageId);
-      if (!session || !baseline) {
-        await fail("invalid_input", "The baseline photograph is no longer on this draft.");
-        return;
-      }
-
-      let image: Buffer;
-      try {
-        image = await modelImage(baseline);
-      } catch (error) {
-        if (error instanceof ModelImageMissingError) {
-          await fail("invalid_input", MODEL_IMAGE_MISSING_MESSAGE);
-          return;
-        }
-        throw error;
-      }
-
-      const prompt = await activePrompt(session.storeId);
-      const shop = await getStoreById(session.storeId);
-      const catalogue = await storeCatalogue(session.storeId);
-      const isService = (kind: string) => kind === "service" || kind === "service-category";
-      const checkoutCatalogue = catalogue.filter((department) => !isService(department.sourceKind));
-      const knownDepartments = checkoutCatalogue.map((department) => department.name);
-      const serviceDepartments = catalogue.filter((department) => isService(department.sourceKind)).map((department) => department.name);
-      const seller = readSellerInput(session.sellerInput);
-      const groups = mode === "commerce" ? generationGroups(session.colours, session.images, seller.variations) : [];
-      const supporting: { id: string; groupId: string; bytes: Buffer }[] = [];
-      if (mode === "commerce") {
-        for (const extra of session.images) {
-          if (extra.id === baseline.id) continue;
-          try {
-            supporting.push({ id: extra.id, groupId: imageColourId(extra, session.colours), bytes: await modelImage(extra) });
-          } catch (error) {
-            if (error instanceof ModelImageMissingError) {
-              await fail("invalid_input", MODEL_IMAGE_MISSING_MESSAGE);
-              return;
-            }
-            throw error;
-          }
-        }
-      }
-      const photos = [
-        { id: baseline.id, groupId: imageColourId(baseline, session.colours), primary: true },
-        ...supporting.map((extra) => ({ id: extra.id, groupId: extra.groupId, primary: false })),
-      ];
-      const brandAllowed = brandMentionAllowed(seller.notes, session.additionalPrompt, shop?.storePrompt);
-      const systemPrompt = mode === "commerce" ? shop?.storePrompt || "" : prompt?.body || DEFAULT_SYSTEM_PROMPT;
-      const currency = shop?.currency ?? "KES";
-
-      // Built once per job; identical across products of the same store/mode.
-      const staticCatalogue: StaticCatalogueEntry[] = catalogue.map((department) => ({
-        department: department.name,
-        categories: department.categories,
-        service: isService(department.sourceKind),
-      }));
-      const staticPrefix = buildStaticStorePrefix({ systemPrompt, industry: shop?.industry, currency, mode, catalogue: staticCatalogue });
-      console.info("generation-prefix", { jobId: claimed.id, chars: staticPrefix.length });
-
-      let usedFallback = false;
-      for (const [index, provider] of sequence.entries()) {
-        try {
-          await beat();
-          const run = () =>
-            generateWith(provider, {
-              image,
-              industry: shop?.industry,
-              systemPrompt,
-              staticPrefix,
-              additionalPrompt: seller.notes || session.additionalPrompt,
-              sizes: mode === "commerce" && seller.sizes.length > 0 ? seller.sizes : session.sizes.map((size) => size.label),
-              colours: groups.length > 0 ? groups.map((group) => group.name).filter(Boolean) : mode === "commerce" && seller.colours.length > 0 ? seller.colours : session.colours.map((colour) => colour.name).filter((name) => name.toLowerCase() !== "default"),
-              colourGroups: groups,
-              photos,
-              supportingImages: supporting.map((extra) => extra.bytes),
-              departments: knownDepartments,
-              serviceDepartments,
-              categories: checkoutCatalogue.map((department) => ({ department: department.name, names: department.categories })),
-              mode,
-              priceKes: seller.priceKes,
-              stockQuantity: seller.stockQuantity,
-              currency,
-              brandAllowed,
-              seller,
-            });
-          const generated =
-            provider.kind === "gemini"
-              ? await withProviderRetry({
-                  provider: `${provider.id}/${provider.model}`,
-                  task: run,
-                  categoryOf,
-                  budgetMs: Math.max(0, deadlineAt - Date.now()),
-                  deadlineAt,
-                  heartbeat: beat,
-                  onEvent: (event) => console.info("generation-retry", { jobId: claimed.id, model: provider.model, ...event }),
-                })
-              : await run();
-
-          const { usage, colourHex, commerce, ...fields } = generated;
-          const draft = commerce
-            ? {
-                ...commerce,
-                departments: commerce.departments.map((entry) => {
-                  const match = catalogue.find((department) => department.slug === entry.department || department.name.toLowerCase() === entry.department.toLowerCase());
-                  return { department: match?.slug ?? entry.department, category: entry.category };
-                }),
-              }
-            : undefined;
-          await finishCopy({
-            id: claimed.id,
-            leaseToken: lease,
-            sessionId: session.id,
-            providerId: provider.id,
-            model: provider.model,
-            fallbackUsed: usedFallback,
-            attempt: index + 1,
-            fields,
-            colourHex,
-            commerce: draft,
-            known: knownDepartments,
-            inputTokens: usage.inputTokens,
-            outputTokens: usage.outputTokens,
-            cachedContentTokenCount: usage.cachedContentTokenCount,
-            startedAt: claimed.startedAt,
-          });
-          return;
-        } catch (error) {
-          if (error instanceof LeaseLostError) return;
-          const category = categoryOf(error);
-          const hasNext = index < sequence.length - 1;
-          if (hasNext && fallbackAllowed(category)) {
-            usedFallback = true;
-            continue;
-          }
-          await fail(category, providerFailureMessage(category));
-          return;
-        }
-      }
-    } catch (error) {
-      if (error instanceof LeaseLostError) return;
-      console.error("generation", error instanceof Error ? error.name : "error");
-      await fail("unknown", providerFailureMessage("unknown")).catch(() => undefined);
+  try {
+    const providers = await listProviders();
+    const sequence = providerSequence(providers, claimed.requestedProviderId);
+    if (sequence.length === 0) {
+      await failGenerationJob(claimed.id, "invalid_credentials", "Add a default provider before generating.", claimed.startedAt);
+      return;
     }
-  });
+    const session = await readUploadSession(claimed.sessionId);
+    const baseline = session?.images.find((image) => image.id === claimed.baselineImageId);
+    if (!session || !baseline) {
+      await failGenerationJob(claimed.id, "invalid_input", "The baseline photograph is no longer on this draft.", claimed.startedAt);
+      return;
+    }
+    const image = await modelImage(baseline);
+    if (!image) {
+      await failGenerationJob(claimed.id, "invalid_input", "The baseline photograph could not be read.", claimed.startedAt);
+      return;
+    }
+    const prompt = await activePrompt(session.storeId);
+    const shop = await getStoreById(session.storeId);
+    const catalogue = await storeCatalogue(session.storeId);
+    const checkoutCatalogue = catalogue.filter((department) => department.sourceKind !== "service" && department.sourceKind !== "service-category");
+    const knownDepartments = checkoutCatalogue.map((department) => department.name);
+    const serviceDepartments = catalogue.filter((department) => department.sourceKind === "service" || department.sourceKind === "service-category").map((department) => department.name);
+    const seller = readSellerInput(session.sellerInput);
+    const groups = mode === "commerce" ? generationGroups(session.colours, session.images, seller.variations) : [];
+    const supporting: { id: string; groupId: string; bytes: Buffer }[] = [];
+    if (mode === "commerce") {
+      for (const extra of session.images) {
+        if (extra.id === baseline.id) continue;
+        const bytes = await modelImage(extra);
+        if (bytes) supporting.push({ id: extra.id, groupId: imageColourId(extra, session.colours), bytes });
+      }
+    }
+    const photos = [
+      { id: baseline.id, groupId: imageColourId(baseline, session.colours), primary: true },
+      ...supporting.map((extra) => ({ id: extra.id, groupId: extra.groupId, primary: false })),
+    ];
+    const brandAllowed = brandMentionAllowed(seller.notes, session.additionalPrompt, shop?.storePrompt);
+    let usedFallback = false;
+    for (const [index, provider] of sequence.entries()) {
+      try {
+        const generated = await generateWith(provider, {
+          image,
+          industry: shop?.industry,
+          systemPrompt: mode === "commerce" ? shop?.storePrompt || "" : prompt?.body || DEFAULT_SYSTEM_PROMPT,
+          additionalPrompt: seller.notes || session.additionalPrompt,
+          sizes: mode === "commerce" && seller.sizes.length > 0 ? seller.sizes : session.sizes.map((size) => size.label),
+          colours: groups.length > 0 ? groups.map((group) => group.name).filter(Boolean) : mode === "commerce" && seller.colours.length > 0 ? seller.colours : session.colours.map((colour) => colour.name).filter((name) => name.toLowerCase() !== "default"),
+          colourGroups: groups,
+          photos,
+          supportingImages: supporting.map((extra) => extra.bytes),
+          departments: knownDepartments,
+          serviceDepartments,
+          categories: checkoutCatalogue.map((department) => ({ department: department.name, names: department.categories })),
+          mode,
+          priceKes: seller.priceKes,
+          stockQuantity: seller.stockQuantity,
+          currency: shop?.currency ?? "KES",
+          brandAllowed,
+          seller,
+        });
+        const { usage, colourHex, commerce, ...fields } = generated;
+        const draft = commerce
+          ? {
+              ...commerce,
+              departments: commerce.departments.map((entry) => {
+                const match = catalogue.find((department) => department.slug === entry.department || department.name.toLowerCase() === entry.department.toLowerCase());
+                return { department: match?.slug ?? entry.department, category: entry.category };
+              }),
+            }
+          : undefined;
+        await finishCopy({
+          id: claimed.id,
+          sessionId: session.id,
+          providerId: provider.id,
+          model: provider.model,
+          fallbackUsed: usedFallback,
+          attempt: index + 1,
+          fields,
+          colourHex,
+          commerce: draft,
+          known: knownDepartments,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          startedAt: claimed.startedAt,
+        });
+        return;
+      } catch (error) {
+        const category = categoryOf(error);
+        const hasNext = index < sequence.length - 1;
+        if (hasNext && fallbackAllowed(category)) {
+          usedFallback = true;
+          continue;
+        }
+        await failGenerationJob(claimed.id, category, providerFailureMessage(category), claimed.startedAt);
+        return;
+      }
+    }
+  } catch (error) {
+    console.error("generation", error instanceof Error ? error.name : "error");
+    await failGenerationJob(jobId, "unknown", providerFailureMessage("unknown"), claimed.startedAt).catch(() => undefined);
+  }
 }
 
 async function finishCopy(input: {
   id: string;
-  leaseToken: string | null;
   sessionId: string;
   providerId: string;
   model: string;
@@ -382,12 +280,11 @@ async function finishCopy(input: {
   commerce?: CommerceDraft;
   inputTokens?: number;
   outputTokens?: number;
-  cachedContentTokenCount?: number;
   startedAt: Date | null;
 }) {
-  const won = await completeGenerationJob({
+  if (input.commerce?.colours.some((colour) => colour.id)) await applyNamedColourGroups(input.sessionId, input.commerce.colours);
+  await completeGenerationJob({
     id: input.id,
-    leaseToken: input.leaseToken,
     providerId: input.providerId,
     model: input.model,
     fallbackUsed: input.fallbackUsed,
@@ -399,21 +296,22 @@ async function finishCopy(input: {
     },
     inputTokens: input.inputTokens,
     outputTokens: input.outputTokens,
-    cachedContentTokenCount: input.cachedContentTokenCount,
     startedAt: input.startedAt,
   });
-  // A stale worker must not touch session colours after losing the job.
-  if (won === false) return;
-  if (input.commerce?.colours.some((colour) => colour.id)) await applyNamedColourGroups(input.sessionId, input.commerce.colours);
   await applyColourHex(input.sessionId, input.colourHex);
 }
 
-/** Reads the pre-resized model image only. Missing keys are an upload defect, not something to repair here. */
-async function modelImage(image: { modelKey: string | null }) {
-  if (!image.modelKey) throw new ModelImageMissingError();
-  const stored = await getObject(image.modelKey).catch(() => null);
-  if (!stored) throw new ModelImageMissingError();
-  return Buffer.from(stored.bytes);
+async function modelImage(image: { storageKey: string; modelKey: string | null }) {
+  if (image.modelKey) {
+    const stored = await getObject(image.modelKey).catch(() => null);
+    if (stored) return Buffer.from(stored.bytes);
+  }
+  const catalogue = await getObject(image.storageKey).catch(() => null);
+  if (!catalogue) return null;
+  return sharp(Buffer.from(catalogue.bytes))
+    .resize({ width: 768, height: 768, fit: "inside", withoutEnlargement: true })
+    .webp({ quality: 76 })
+    .toBuffer();
 }
 
 async function generateWith(
@@ -421,7 +319,6 @@ async function generateWith(
   input: {
     image: Buffer;
     systemPrompt: string;
-    staticPrefix?: string;
     industry?: string;
     additionalPrompt: string;
     sizes: string[];
@@ -447,14 +344,12 @@ async function generateWith(
     apiKey: decryptSecret(secret),
     model: provider.model,
     endpoint: provider.endpoint || undefined,
-    serviceTier: provider.serviceTier,
   };
   const client = await createAiProvider(config);
   return client.generateProductDetails({
     image: input.image,
     mimeType: "image/webp",
     systemPrompt: input.systemPrompt,
-    staticPrefix: input.staticPrefix,
     industry: input.industry,
     additionalPrompt: input.additionalPrompt,
     sizes: input.sizes,

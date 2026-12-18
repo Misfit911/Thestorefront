@@ -452,7 +452,7 @@ function Review({
       <button type="button" disabled={busy} onClick={onBuy} className="mt-5 w-full rounded-full bg-ink py-3.5 text-canvas disabled:opacity-50">
         {busy ? "Placing order…" : "Place order"}
       </button>
-      {membersPrompt ? <p className="mt-2 text-xs text-muted">claim members&apos; only price discount by signing in</p> : null}
+      {membersPrompt ? <p className="mt-2 text-xs text-muted">claim members' only price discount by signing in</p> : null}
       {onMpesa && currency !== "GBP" ? (
         <button type="button" disabled={busy} onClick={onMpesa} className="mt-3 w-full rounded-full border border-ink py-3.5 disabled:opacity-50">
           Pay with M-Pesa

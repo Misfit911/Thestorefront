@@ -421,8 +421,6 @@ export const aiProviders = pgTable("ai_providers", {
   enabled: boolean("enabled").notNull().default(false),
   isDefault: boolean("is_default").notNull().default(false),
   isFallback: boolean("is_fallback").notNull().default(false),
-  /** Gemini service tier: "standard" or "flex". */
-  serviceTier: text("service_tier").notNull().default("standard"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -623,14 +621,10 @@ export const aiGenerationJobs = pgTable("ai_generation_jobs", {
   attempt: integer("attempt").notNull().default(1),
   idempotencyKey: text("idempotency_key").notNull().unique(),
   startedAt: timestamp("started_at", { withTimezone: true }),
-  processingStartedAt: timestamp("processing_started_at", { withTimezone: true }),
-  lastHeartbeatAt: timestamp("last_heartbeat_at", { withTimezone: true }),
-  leaseToken: text("lease_token"),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
   durationMs: integer("duration_ms"),
   inputTokens: integer("input_tokens"),
   outputTokens: integer("output_tokens"),
-  cachedContentTokenCount: integer("cached_content_token_count"),
   estimatedProviderCostCents: integer("estimated_provider_cost_cents"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

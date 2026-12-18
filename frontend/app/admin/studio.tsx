@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Pencil, Trash2 } from "lucide-react";
 import {
@@ -245,11 +244,11 @@ export function Studio({
           </nav>
           {mode === "platform" ? (
             <div className="flex gap-2 overflow-x-auto px-4 pb-2">
-              <Link href="/admin" className={`shrink-0 rounded-full px-4 py-2 text-sm ${data ? "bg-white/15 text-canvas" : "bg-white text-ink"}`}>All stores</Link>
+              <a href="/admin" className={`shrink-0 rounded-full px-4 py-2 text-sm ${data ? "bg-white/15 text-canvas" : "bg-white text-ink"}`}>All stores</a>
               {stores.map((store) => (
-                <Link key={store.id} href={`/admin?store=${store.slug}`} className={`shrink-0 rounded-full px-4 py-2 text-sm ${data?.storeId === store.id ? "bg-white text-ink" : "bg-white/15 text-canvas"}`}>
+                <a key={store.id} href={`/admin?store=${store.slug}`} className={`shrink-0 rounded-full px-4 py-2 text-sm ${data?.storeId === store.id ? "bg-white text-ink" : "bg-white/15 text-canvas"}`}>
                   {store.companyName}
-                </Link>
+                </a>
               ))}
             </div>
           ) : null}
@@ -1120,30 +1119,25 @@ function StockEditor({ data, product }: { data: StorefrontPayload; product: Prod
 
 export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; alerts: StockAlert[]; onStudio: () => void }) {
   const router = useRouter();
-  const [catalogState, setCatalogState] = useState({ source: data.products, items: data.products });
-  const catalog = catalogState.source === data.products ? catalogState.items : data.products;
-  const updateCatalog = (updater: (current: typeof catalog) => typeof catalog) => {
-  setCatalogState((prev) => {
-    const base = prev.source === data.products ? prev.items : data.products;
-    return { source: data.products, items: updater(base) };
-  });
-};
+  const [catalog, setCatalog] = useState(data.products);
   const [editing, setEditing] = useState<ProductDraft | null>(null);
   const [addingService, setAddingService] = useState(false);
   const electronics = data.settings.industry === "electronics-gadgets";
   const [visibility, setVisibility] = useState<Record<string, boolean>>({});
   const [visibilityError, setVisibilityError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    setCatalog(data.products);
+  }, [data.products]);
   const needle = query.trim().toLowerCase();
   const products = needle ? catalog.filter((product) => product.name.toLowerCase().includes(needle)) : catalog;
   function rememberProduct(product: Product) {
-    setCatalogState((current) => {
-      const base = current.source === data.products ? current.items : data.products;
-      const index = base.findIndex((entry) => entry.id === product.id);
-      if (index < 0) return { source: data.products, items: [product, ...base] };
-      const next = [...base];
+    setCatalog((current) => {
+      const index = current.findIndex((entry) => entry.id === product.id);
+      if (index < 0) return [product, ...current];
+      const next = [...current];
       next[index] = product;
-      return { source: data.products, items: next };
+      return next;
     });
   }
   if (addingService) {
@@ -1165,7 +1159,7 @@ export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; 
         alerts={alerts}
         onDone={(product) => {
           if (product) rememberProduct(product);
-          else if (product === null && editing?.id) updateCatalog((current) => current.filter((entry) => entry.id !== editing.id));
+          else if (product === null && editing?.id) setCatalog((current) => current.filter((entry) => entry.id !== editing.id));
           setEditing(null);
         }}
         onStudio={onStudio}
@@ -1216,7 +1210,7 @@ export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; 
                         setVisibilityError(result.error);
                         return;
                       }
-                      updateCatalog((current) => current.map((entry) => entry.id === product.id ? { ...entry, active } : entry));
+                      setCatalog((current) => current.map((entry) => entry.id === product.id ? { ...entry, active } : entry));
                       router.refresh();
                     }}
                   />
@@ -1245,7 +1239,7 @@ export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; 
                   onClick={async () => {
                     if (!window.confirm(`Delete ${product.name}?`)) return;
                     await deleteProductAction(data.storeId, product.id);
-                    updateCatalog((current) => current.filter((entry) => entry.id !== product.id));
+                    setCatalog((current) => current.filter((entry) => entry.id !== product.id));
                     router.refresh();
                   }}
                 >

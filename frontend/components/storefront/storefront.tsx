@@ -107,7 +107,6 @@ function Shell() {
 
   useEffect(() => {
     if (messages.length === 0) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- restart announcement transition when message changes
     setSlideSmooth(false);
     setSlideShift(100);
     let enterFrame = 0;

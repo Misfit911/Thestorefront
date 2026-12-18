@@ -112,16 +112,15 @@ function motionFor(i: number) {
 /* -------------------------------- Component ----------------------------- */
 
 export default function IntroSplash({ children }: { children: ReactNode }) {
-  // Start active on both server and client to avoid hydration mismatch.
-  // The mount effect skips the splash for returning visitors / reduced-motion.
-  const [active, setActive] = useState(true);
+  const [active, setActive] = useState(true); // overlay mounted
   const [phase, setPhase] = useState<"in" | "out">("in");
   const [animDone, setAnimDone] = useState(false);
   const [pageReady, setPageReady] = useState(false);
 
   const revealed = animDone && pageReady;
 
-  // Decide whether to play the splash, then schedule animation phases.
+  // Skip for reduced-motion users and repeat visits in the same session.
+  // Otherwise schedule the animation phases.
   useEffect(() => {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let seen = false;
@@ -143,7 +142,6 @@ export default function IntroSplash({ children }: { children: ReactNode }) {
 
   // Wait for the page underneath to finish loading (load event + fonts).
   useEffect(() => {
-    if (!active) return;
     let cancelled = false;
     const loaded = new Promise<void>((res) => {
       if (document.readyState === "complete") res();
@@ -158,7 +156,7 @@ export default function IntroSplash({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [active]);
+  }, []);
 
   // Lock scrolling while the overlay is up.
   useEffect(() => {

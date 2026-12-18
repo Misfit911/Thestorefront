@@ -28,7 +28,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       enabled: parsed.data.enabled,
       isDefault: parsed.data.isDefault,
       isFallback: parsed.data.isFallback,
-      serviceTier: parsed.data.serviceTier,
       apiKey,
     });
     return Response.json({ ok: true });

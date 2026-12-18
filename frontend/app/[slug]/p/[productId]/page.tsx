@@ -34,42 +34,38 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
 export default async function ProductPage({ params }: { params: Promise<{ slug: string; productId: string }> }) {
   const { slug, productId } = await params;
-  let result: Awaited<ReturnType<typeof getStorefront>> | null = null;
-  let loadFailed = false;
   try {
     void runDueAlerts().catch(() => undefined);
-    result = await getStorefront(slug);
+    const result = await getStorefront(slug);
+    if (!result) notFound();
+    const product = result.catalog.products.find((item) => item.id === productId);
+    if (!result.available || !product) notFound();
+    const data = result.catalog;
+    const copy = productShareCopy(product, data.settings);
+    const jsonLd = {
+      "@context": "https://schema.org",
+      "@type": "Product",
+      name: product.name,
+      description: copy.description,
+      image: absoluteImageUrl(product.images[0]?.image) || undefined,
+      url: absoluteUrl(productPath(slug, productId)),
+      offers: {
+        "@type": "Offer",
+        priceCurrency: data.settings.currency === "GBP" ? "GBP" : "KES",
+        price: (product.priceCents / 100).toFixed(2),
+        availability: "https://schema.org/InStock",
+      },
+    };
+    return (
+      <>
+        <meta property="og:type" content="product" />
+        <link rel="stylesheet" href={`/themes/${slug}.css`} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+        <Storefront data={data} initialProductId={productId} />
+      </>
+    );
   } catch (error) {
     console.error(error);
-    loadFailed = true;
+    notFound();
   }
-
-  if (loadFailed || !result) notFound();
-  const product = result.catalog.products.find((item) => item.id === productId);
-  if (!result.available || !product) notFound();
-  const data = result.catalog;
-  const copy = productShareCopy(product, data.settings);
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "Product",
-    name: product.name,
-    description: copy.description,
-    image: absoluteImageUrl(product.images[0]?.image) || undefined,
-    url: absoluteUrl(productPath(slug, productId)),
-    offers: {
-      "@type": "Offer",
-      priceCurrency: data.settings.currency === "GBP" ? "GBP" : "KES",
-      price: (product.priceCents / 100).toFixed(2),
-      availability: "https://schema.org/InStock",
-    },
-  };
-
-  return (
-    <>
-      <meta property="og:type" content="product" />
-      <link rel="stylesheet" href={`/themes/${slug}.css`} />
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
-      <Storefront data={data} initialProductId={productId} />
-    </>
-  );
 }

@@ -3,7 +3,7 @@ import { GenerationActionError, processGeneration, startCommerceGeneration } fro
 import { canReadSession } from "@/lib/ai-studio/upload-actions";
 import type { StaffContext, StudioContext } from "@/lib/ai-studio/guard";
 import { createUploadSession, readUploadSession, saveSellerInput } from "@/lib/db/ai-uploads";
-import { recoverExpiredGenerationJobs, storeCatalogue } from "@/lib/db/ai-generations";
+import { storeCatalogue } from "@/lib/db/ai-generations";
 import { db } from "@/lib/db";
 import { deleteProduct } from "@/lib/db/mutations";
 import { aiGenerationJobs, aiGenerationResults, aiProductLinks, aiStudioBatches, aiUploadColours, aiUploadImages, aiUploadSessions } from "@/lib/db/schema";
@@ -14,10 +14,6 @@ import { readSellerInput, type SellerInput } from "@/lib/commerce/draft";
 type Gate = { studio: Extract<StudioContext, { kind: "store" }>; staff: StaffContext; slug: string };
 
 const MAX_PRODUCTS = 20;
-/** Products generated in parallel within one batch. The per-instance semaphore still caps total load. */
-export const BATCH_CONCURRENCY = 3;
-/** Batches currently being drained by this process. Cross-instance duplicates are stopped by the atomic job claim. */
-const ACTIVE_BATCHES = new Set<string>();
 
 export async function createBatch(gate: Gate, count: number) {
   const total = Math.min(MAX_PRODUCTS, Math.max(1, Math.floor(count)));
@@ -159,44 +155,22 @@ export async function runBatch(gate: Gate, batchId: string) {
 }
 
 async function markReady(gate: Gate, batchId: string) {
-  const won = await db.transaction(async (tx) => {
-    const sessions = await tx.select({ id: aiUploadSessions.id }).from(aiUploadSessions).where(eq(aiUploadSessions.batchId, batchId));
-    if (sessions.length === 0) return false;
-    const jobs = await tx
-      .select({ sessionId: aiGenerationJobs.sessionId, status: aiGenerationJobs.status })
-      .from(aiGenerationJobs)
-      .where(inArray(aiGenerationJobs.sessionId, sessions.map((session) => session.id)))
-      .orderBy(desc(aiGenerationJobs.createdAt));
-    const latest = new Map<string, string>();
-    for (const job of jobs) if (!latest.has(job.sessionId)) latest.set(job.sessionId, job.status);
-    const settled = sessions.every((session) => {
-      const status = latest.get(session.id);
-      return status === "completed" || status === "failed";
-    });
-    if (!settled) return false;
-    const [updated] = await tx
-      .update(aiStudioBatches)
-      .set({ status: "ready", finishedAt: new Date() })
-      .where(and(eq(aiStudioBatches.id, batchId), eq(aiStudioBatches.status, "running")))
-      .returning({ id: aiStudioBatches.id });
-    return Boolean(updated);
-  });
-  if (!won) return false;
+  const [current] = await db.select({ status: aiStudioBatches.status }).from(aiStudioBatches).where(eq(aiStudioBatches.id, batchId)).limit(1);
+  if (current?.status === "ready") return;
+  await db.update(aiStudioBatches).set({ status: "ready", finishedAt: new Date() }).where(eq(aiStudioBatches.id, batchId));
   await sendPush(gate.studio.storeId, {
     title: "Products are ready to review",
     body: "Generation has finished. Open Studio to review the drafts.",
     url: `/${gate.slug}/studio/product-studio?batch=${batchId}`,
     storeId: gate.studio.storeId,
   }).catch(() => undefined);
-  return true;
 }
 
 export async function continueBatch(gate: Gate, batchId: string) {
-  await recoverExpiredGenerationJobs().catch((error) => console.error("recover-generations", error instanceof Error ? error.name : "error"));
   const state = await batchState(gate, batchId);
   if (!state) return null;
-  if (ACTIVE_BATCHES.has(batchId)) return state;
-  if (state.items.some((item) => item.status === "processing")) return state;
+  const processing = state.items.find((item) => item.status === "processing");
+  if (processing) return state;
   const pending = state.items.find((item) => item.status === "waiting" || item.status === "pending");
   if (!pending) {
     if (state.items.length > 0 && state.items.every((item) => item.status === "completed" || item.status === "failed")) {
@@ -209,39 +183,17 @@ export async function continueBatch(gate: Gate, batchId: string) {
   return batchState(gate, batchId);
 }
 
-async function runItem(gate: Gate, sessionId: string) {
-  try {
-    const started = await startCommerceGeneration(gate, sessionId, `commerce:${sessionId}:initial`);
-    if (started.run) await processGeneration(started.job.id, "commerce");
-  } catch (error) {
-    // Failure isolation: one item never stops the other workers.
-    console.error("batch-item", error instanceof Error ? error.name : "error");
-  }
-}
-
 export async function drainBatch(gate: Gate, batchId: string) {
-  if (ACTIVE_BATCHES.has(batchId)) return batchState(gate, batchId);
-  ACTIVE_BATCHES.add(batchId);
-  try {
-    await recoverExpiredGenerationJobs().catch((error) => console.error("recover-generations", error instanceof Error ? error.name : "error"));
-    const state = await batchState(gate, batchId);
+  for (let step = 0; step < MAX_PRODUCTS; step += 1) {
+    const state = await continueBatch(gate, batchId);
     if (!state) return null;
     if (state.status === "ready") return state;
-    const queue = state.items.filter((item) => item.status === "waiting" || item.status === "pending").map((item) => item.sessionId);
-    let next = 0;
-    const workers = Array.from({ length: Math.min(BATCH_CONCURRENCY, queue.length) }, async () => {
-      // Each worker takes the next waiting session as soon as it finishes: no fixed chunks.
-      while (next < queue.length) {
-        const sessionId = queue[next++];
-        await runItem(gate, sessionId);
-      }
-    });
-    await Promise.all(workers);
-    await markReady(gate, batchId);
-    return batchState(gate, batchId);
-  } finally {
-    ACTIVE_BATCHES.delete(batchId);
+    if (!state.items.some((item) => item.status === "waiting" || item.status === "pending" || item.status === "processing")) {
+      await markReady(gate, batchId);
+      return batchState(gate, batchId);
+    }
   }
+  return batchState(gate, batchId);
 }
 
 export async function activeBatch(gate: Gate) {
