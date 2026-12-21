@@ -72,7 +72,7 @@ export function colourHexFromGeneration(raw: string) {
 }
 
 const SUBTITLE_RULE =
-  "subtitle is one concise differentiator, benefit, or key characteristic that does not repeat the product name. Avoid generic filler or unsupported claims.";
+  "subtitle is a short style label, not a sentence. Use adjectives and the garment type, in the shape of Y2K All-Over Print Button-Up, Streetwear Graphic Collared Top, Luxury knit, or Men's Lifestyle Shoes.";
 
 function nameColourRule(colours: string[]) {
   if (colours.length > 1) {
@@ -139,20 +139,10 @@ export function buildCommerceGenerationRequest(input: {
   stockQuantity?: number | null;
   currency?: string;
   brandAllowed?: boolean;
-  seller?: { sku?: string; sizes?: string[]; details?: Record<string, string>; variations?: { colour: string; sizes: { size: string; quantity: number | null }[] }[] };
+  seller?: { sku?: string; variations?: { colour: string; sizes: { size: string; quantity: number | null }[] }[] };
   attributes?: VariantSelection;
   colourGroups?: { id: string; name: string; imageIds: string[] }[];
   photos?: { id: string; groupId: string; primary: boolean }[];
-  storeContext?: { name?: string; description?: string; country?: string };
-  existingCopy?: Partial<{
-    name: string;
-    subtitle: string;
-    description: string;
-    seoTitle: string;
-    seoDescription: string;
-    tags: string[];
-    details: Record<string, string>;
-  }>;
 }) {
   const notes = (input.additionalPrompt ?? "").trim();
   const colours = input.colours ?? [];
@@ -161,70 +151,62 @@ export function buildCommerceGenerationRequest(input: {
   const groups = rules.colour && rules.swatch ? input.colourGroups ?? [] : [];
   const photos = input.photos ?? [];
   const departments = input.departments ?? [];
-  const serviceDepartments = input.serviceDepartments ?? [];
   const categories = (input.categories ?? []).filter((entry) => entry.names.length > 0);
   const currency = (input.currency ?? "KES").trim() || "KES";
   const brandAllowed = input.brandAllowed === true;
   const detailKeys = detailFields(industry).map((field) => field.key);
-  const cleanDetails: Record<string, string> = {};
-  for (const source of [input.existingCopy?.details, input.seller?.details]) {
-    if (!source) continue;
-    for (const key of detailKeys) {
-      const val = typeof source[key] === "string" ? source[key].trim() : "";
-      if (val) cleanDetails[key] = val;
-    }
-  }
-  const existing: Record<string, unknown> = {
+  const existing = {
     colours: !rules.colour ? [] : groups.length > 0 ? groups.map((group) => ({ id: group.id, name: group.name })) : colours,
     priceKes: input.priceKes ?? null,
     sku: input.seller?.sku?.trim() || null,
   };
-  if (Object.keys(cleanDetails).length > 0) existing.details = cleanDetails;
-  if (input.existingCopy?.name?.trim()) existing.name = input.existingCopy.name.trim();
-  if (input.existingCopy?.subtitle?.trim()) existing.subtitle = input.existingCopy.subtitle.trim();
-  if (input.existingCopy?.description?.trim()) existing.description = input.existingCopy.description.trim();
-  if (input.existingCopy?.seoTitle?.trim()) existing.seoTitle = input.existingCopy.seoTitle.trim();
-  if (input.existingCopy?.seoDescription?.trim()) existing.seoDescription = input.existingCopy.seoDescription.trim();
-  const marketParts = [input.storeContext?.country?.trim(), currency].filter(Boolean);
-  const storeMeta = [
-    input.storeContext?.name?.trim() ? `Store: ${input.storeContext.name.trim()}` : "",
-    input.storeContext?.description?.trim() ? `About: ${input.storeContext.description.trim()}` : "",
-    marketParts.length > 0 ? `Market: ${marketParts.join(" / ")}` : "",
-  ].filter(Boolean);
   const groupRule = groups.length === 0 ? "" : [
-    "Colour groups (match by group id and image id). Do not infer groups from image order.",
-    ...groups.map((group) => `Group ${group.id}: images ${group.imageIds.join(", ") || "(none)"}.${group.name ? ` Copy this colour name exactly: ${group.name}.` : " Name this colour from its photographs."}`),
-    photos.length > 0
-      ? ["Attached order:", ...photos.map((photo, index) => `${index + 1}. image ${photo.id}, group ${photo.groupId || "(none)"}${photo.primary ? " (primary)" : ""}`)].join("\n")
-      : "",
-    "Return colours with id, name, hex (one per group; copy each id exactly).",
+    "Colour groups were chosen by the seller. Each group is one product colour. Match photographs to a group by the group id and image id. Do not infer groups from image order.",
+    ...groups.map((group) => `Group ${group.id}: photographs ${group.imageIds.join(", ") || "(none)"}.${group.name ? ` Copy this colour name exactly: ${group.name}.` : " The seller did not name this colour. Name it from these photographs."}`),
+    photos.length > 0 ? ["Photographs are attached in this order. Use the image id, not the position, to tell them apart:", ...photos.map((photo, index) => `${index + 1}. image ${photo.id}, colour group ${photo.groupId || "(none)"}${photo.primary ? ", primary product photograph" : ""}`)].join("\n") : "",
+    "Return colours as an array with one object for each group. Each object has id, name, and hex. Copy each id exactly.",
+    "Each hex is a # followed by six hex digits, sampled from the product in that group's photographs, never from the background, backdrop, or surrounding scene.",
   ].filter(Boolean).join("\n");
-  const keys = rules.colour && industry === "apparel"
-    ? "name, subtitle, description, category, gender, kids, membersOnly, departments, tags, colours, priceKes, compareAtKes, badge, seoTitle, seoDescription, details"
-    : "name, subtitle, description, category, membersOnly, departments, tags, colours, priceKes, compareAtKes, badge, seoTitle, seoDescription, details";
-  const sellerSizes = (input.seller?.sizes?.length ? input.seller.sizes : input.sizes).filter((s) => s.trim());
   const user = [
-    storeMeta.length > 0 ? storeMeta.join("\n") : "",
     `Seller notes: ${notes || "(none)"}`,
-    sellerSizes.length > 0 ? `Variant labels (context only, do not return sizes or stock): ${sellerSizes.join(", ")}` : "",
-    `Existing: ${JSON.stringify(existing)}`,
-    `Checkout departments: ${departments.length > 0 ? departments.join(", ") : "None"}`,
-    serviceDepartments.length > 0 ? `Enquiry services (leave unused unless notes describe them): ${serviceDepartments.join(", ")}` : "",
-    `Categories (one or more departments objects, max 5): ${categories.length > 0 ? categories.map((entry) => `${entry.department}: ${entry.names.join(", ")}`).join(" | ") : "None"}`,
+    "",
+    "Existing values. If a value is non-empty, copy it unchanged. Only fill fields that are null or empty.",
+    JSON.stringify(existing),
+    "",
+    "Checkout departments. Copy product department names only from this list:",
+    departments.length > 0 ? departments.join(", ") : "None",
+    "Enquiry services. Do not assign a checkout product to these. Leave them unused unless the notes describe that service:",
+    (input.serviceDepartments ?? []).length > 0 ? (input.serviceDepartments ?? []).join(", ") : "None",
     groups.length > 0
       ? groupRule
       : rules.colour
       ? colours.length > 1
-        ? `Keep all ${colours.length} seller colours: ${colours.join(", ")}.`
-        : colours.length === 1
-        ? `Return exactly one colour (${colours[0]}).`
-        : "Return exactly one colour from the photograph."
-      : "colours must be an empty array.",
-    `Return JSON with keys: ${keys}.`,
-    `Do not include sizes or stock.${rules.colour && industry === "apparel" ? "" : " Do not include gender or kids."}`,
-  ].filter(Boolean).join("\n");
+        ? "The seller already added several colours. Keep those colours."
+        : "Return exactly one colour. Suggest it from the photograph when the seller did not name one. Do not return a second colour."
+      : "Return an empty colours array. The seller is not using a colour, shade, storage, or finish variant for this product.",
+    "Categories. Return one departments object for each category that fits, one or more, at most 5. Reuse a listed name when it fits that department. Otherwise write one new short category name:",
+    categories.length > 0 ? categories.map((entry) => `${entry.department}: ${entry.names.join(", ")}`).join("\n") : "None",
+    "",
+    rules.colour && industry === "apparel"
+      ? "Return one JSON object with keys: name, subtitle, description, category, gender, kids, membersOnly, departments, tags, colours, priceKes, compareAtKes, badge, details."
+      : "Return one JSON object with keys: name, subtitle, description, category, membersOnly, departments, tags, colours, priceKes, compareAtKes, badge, details. Do not include gender or kids.",
+    `details uses only these keys: ${detailKeys.join(", ")}.`,
+    rules.variants.length > 0
+    ? `Variant attributes (${rules.variants.map((axis) => rules.labels[axis]).join(", ")}) are chosen by the seller. Keep other specifications in details and do not turn them into variants.`
+    : "This product has no variants. Do not return colours, sizes or stock.",
+    "Do not include sizes or stock.",
+    !rules.colour
+      ? "colours must be an empty array."
+      : groups.length > 0
+      ? "colours is an array of objects with id, name, and hex. Copy each group id. Each hex must be sampled from the product in that group's photographs — fabric, paint, finish, or shade — never from the background, backdrop, or surrounding scene."
+      : "colours is an array of objects with name and hex. Each hex must be sampled from the product itself — fabric, paint, finish, or shade — never from the background, backdrop, or surrounding scene.",
+    "departments is an array of objects with department and category. category repeats the category from the first departments object.",
+    brandRule(brandAllowed),
+    UNIVERSAL_RULE,
+    `If existing.priceKes is null, estimate a realistic selling price in ${currency} from the product's perceived value and return it as priceKes. If existing.priceKes is set, copy it unchanged. compareAtKes is null unless the notes state a previous price.`,
+  ].join("\n");
   const context = input.systemPrompt.trim();
-  const system = `${commerceSystemPrompt(industry, currency, brandAllowed)}${context ? `\nStore context:\n${context}` : ""}`;
+  const system = `${commerceSystemPrompt(input.industry ?? "apparel", currency, brandAllowed)}${context ? `\nStore context:\n${context}` : ""}`;
   return { system, user };
 }
 
@@ -252,8 +234,8 @@ export function buildGenerationRequest(input: {
         "",
         "Copy this JSON shape, replace every value with this product, and stop after the closing brace:",
         JSON.stringify({
-          name: "Men's Relaxed Short-Sleeve Linen Shirt",
-          subtitle: "Soft-collar button front cut for warm everyday wear",
+          name: "Washed linen shirt",
+          subtitle: "Washed Linen Button-Up",
           description:
             "A short-sleeve shirt in a pale wash. The collar sits soft and the front closes with buttons. It is cut with a relaxed body for everyday wear. The fabric looks light and the hem is straight.",
           category: "Shirts",
@@ -344,13 +326,17 @@ export function parseProductGeneration(raw: string): GeneratedProductCopy {
 }
 
 export const DEFAULT_SYSTEM_PROMPT = [
-  "You write product copy for an online retail catalogue.",
-  "Use clear, natural English with terms customers actually search for.",
-  "Name identifies the actual product with supported traits (no generic labels or keyword stuffing).",
-  "Subtitle is a concise differentiator or benefit that does not repeat the name.",
-  "Description is 2 to 4 useful sentences introducing the item, supported features, practical benefits, and supplied specs without repeating the name excessively.",
-  "Prioritise seller notes over image assumptions. Never invent materials, brands, models, measurements, discounts, urgency, or performance/health/safety claims.",
-  "Do not set price, cost, stock, seller, or publication status.",
-  "Write description in 400 to 600 characters.",
+  "You write product copy for a fashion and clothing catalogue.",
+  "Use simple, natural English.",
+  "Keep product names consistent and useful in search.",
+  "Write a compelling description that stays factual.",
+  "Use the same product terms throughout.",
+  "Describe only what is visible in the photograph or stated in the seller notes.",
+  "Do not invent materials, technologies, model numbers, measurements, or performance claims.",
+  "Do not exaggerate.",
+  "Do not repeat the same claim in different words.",
+  "Do not set a price, a cost, stock, a seller, or a publication status.",
+  "For widely recognised product types, you may use general descriptions that are reliably true of that type and widely understood. Keep the tone persuasive but factual. Do not exaggerate or imply any brand affiliation, sponsorship, collaboration, or authenticity.",
+  "Write the description in 400 to 600 characters.",
   "Return valid JSON only.",
 ].join(" ");

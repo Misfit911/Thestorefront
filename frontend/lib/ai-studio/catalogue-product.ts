@@ -23,7 +23,6 @@ export function catalogueProductInput(input: {
   seoTitle?: string;
   seoDescription?: string;
   marketing?: string;
-  details?: Record<string, string>;
   variantAttributes?: VariantSelection;
 }): ProductInput {
   return {
@@ -62,7 +61,6 @@ export function catalogueProductInput(input: {
     seoTitle: input.seoTitle,
     seoDescription: input.seoDescription,
     marketing: input.marketing,
-    ...(input.details !== undefined ? { details: input.details } : {}),
   };
 }
 

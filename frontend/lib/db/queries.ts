@@ -344,8 +344,6 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
     description: product.description,
     deliveryReturns: product.deliveryReturns,
     details: detailStrings(product.details),
-    seoTitle: product.seoTitle || undefined,
-    seoDescription: product.seoDescription || undefined,
     listingKind: product.listingKind === "service" ? "service" : "product",
     priceCents: product.priceCents,
     compareAtPriceCents: product.compareAtPriceCents,

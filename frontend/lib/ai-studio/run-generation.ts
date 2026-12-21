@@ -159,17 +159,7 @@ export async function startCommerceGeneration(gate: Gate, sessionId: string, ide
   return handoff(created.job);
 }
 
-export type ExistingCopyContext = Partial<{
-  name: string;
-  subtitle: string;
-  description: string;
-  seoTitle: string;
-  seoDescription: string;
-  tags: string[];
-  details: Record<string, string>;
-}>;
-
-export async function processGeneration(jobId: string, mode: "catalogue" | "commerce" = "catalogue", existingCopy?: ExistingCopyContext) {
+export async function processGeneration(jobId: string, mode: "catalogue" | "commerce" = "catalogue") {
   const claimed = await claimGenerationJob(jobId);
   if (!claimed) return;
   try {
@@ -214,14 +204,11 @@ export async function processGeneration(jobId: string, mode: "catalogue" | "comm
     let usedFallback = false;
     for (const [index, provider] of sequence.entries()) {
       try {
-        const notes = seller.notes.trim() && session.additionalPrompt.trim() && !seller.notes.includes(session.additionalPrompt.trim())
-          ? `${seller.notes.trim()}\n${session.additionalPrompt.trim()}`
-          : seller.notes || session.additionalPrompt;
         const generated = await generateWith(provider, {
           image,
           industry: shop?.industry,
           systemPrompt: mode === "commerce" ? shop?.storePrompt || "" : prompt?.body || DEFAULT_SYSTEM_PROMPT,
-          additionalPrompt: notes,
+          additionalPrompt: seller.notes || session.additionalPrompt,
           sizes: mode === "commerce" && seller.sizes.length > 0 ? seller.sizes : session.sizes.map((size) => size.label),
           colours: groups.length > 0 ? groups.map((group) => group.name).filter(Boolean) : mode === "commerce" && seller.colours.length > 0 ? seller.colours : session.colours.map((colour) => colour.name).filter((name) => name.toLowerCase() !== "default"),
           colourGroups: groups,
@@ -236,8 +223,6 @@ export async function processGeneration(jobId: string, mode: "catalogue" | "comm
           currency: shop?.currency ?? "KES",
           brandAllowed,
           seller,
-          storeContext: shop ? { name: shop.companyName, description: shop.description, country: shop.country } : undefined,
-          existingCopy,
         });
         const { usage, colourHex, commerce, ...fields } = generated;
         const draft = commerce
@@ -350,8 +335,6 @@ async function generateWith(
     colourGroups?: { id: string; name: string; imageIds: string[] }[];
     photos?: { id: string; groupId: string; primary: boolean }[];
     supportingImages?: Buffer[];
-    storeContext?: { name?: string; description?: string; country?: string };
-    existingCopy?: ExistingCopyContext;
   },
 ) {
   const secret = await providerSecret(provider.id);
@@ -383,8 +366,6 @@ async function generateWith(
     colourGroups: input.colourGroups,
     photos: input.photos,
     supportingImages: input.supportingImages,
-    storeContext: input.storeContext,
-    existingCopy: input.existingCopy,
   });
 }
 

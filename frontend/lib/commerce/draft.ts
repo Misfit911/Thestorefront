@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { normalizeHex } from "@/lib/ai-studio/generation";
 import { resolveCommerceColours } from "@/lib/commerce/colour-groups";
-import { detailFields, variantRules, type VariantSelection } from "@/lib/industries";
+import { variantRules, type VariantSelection } from "@/lib/industries";
 import { DEMO_DELIVERY_RETURNS } from "@/lib/policy";
 import { planOffer, productCap } from "@/lib/plans";
 
@@ -18,8 +18,6 @@ export type SellerInput = {
   stockQuantity: number | null;
   variations: ColourVariation[];
   sku: string;
-  /** Optional merchant-confirmed detail values keyed by industry detailFields key. */
-  details?: Record<string, string>;
   /** Absent means the industry defaults apply; an explicit object is per-product. */
   attributes?: VariantSelection;
 };
@@ -47,26 +45,10 @@ export type CommerceDraft = {
   seoDescription: string;
   marketing: string;
   details: Record<string, string>;
-  detailSources?: Record<string, FieldSource>;
   imageLinks: { colorName: string; links: string[] }[];
   fields: Record<string, FieldSource>;
   attributes?: VariantSelection;
 };
-
-/** Keeps only valid string detail values matching the industry's stable detailFields keys. */
-export function sanitizeDetailsForIndustry(raw: unknown, industry = "apparel"): Record<string, string> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const allowed = new Set(detailFields(industry).map((field) => field.key));
-  const record = raw as Record<string, unknown>;
-  const cleaned: Record<string, string> = {};
-  for (const key of allowed) {
-    const value = record[key];
-    if (typeof value !== "string") continue;
-    const trimmed = value.trim().slice(0, 2000);
-    if (trimmed) cleaned[key] = trimmed;
-  }
-  return cleaned;
-}
 
 export const emptyVariation = (): ColourVariation => ({ colour: "", sizes: [{ size: "", quantity: 1 }] });
 
@@ -175,13 +157,6 @@ export function readSellerInput(value: unknown): SellerInput {
   const variations = parsed.length > 0 ? parsed : legacyVariations(sizes, colours, stock);
   const derived = listsFromVariations(variations);
   const attributes = readVariantAttributes(record.attributes);
-  const rawDetails = record.details && typeof record.details === "object" && !Array.isArray(record.details)
-    ? Object.fromEntries(
-        Object.entries(record.details as Record<string, unknown>)
-          .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim().length > 0)
-          .map(([key, value]) => [key, value.trim().slice(0, 2000)]),
-      )
-    : undefined;
   return {
     notes: typeof record.notes === "string" ? record.notes.slice(0, 2000) : "",
     priceKes: price,
@@ -190,7 +165,6 @@ export function readSellerInput(value: unknown): SellerInput {
     stockQuantity: derived.stockQuantity ?? stock,
     variations,
     sku: typeof record.sku === "string" ? record.sku.trim().slice(0, 80) : "",
-    ...(rawDetails && Object.keys(rawDetails).length > 0 ? { details: rawDetails } : {}),
     ...(attributes ? { attributes } : {}),
   };
 }
@@ -230,12 +204,8 @@ export function stockMatrix(colours: { name: string }[], sizes: string[], stock:
     const labels = sizesForColour(stock, colorName, sizes);
     const sizeLabels = labels.length > 0 ? labels : [""];
     return sizeLabels.map((sizeLabel) => {
-      const row = stock.find(
-        (item) =>
-          item.colorName.trim().toLowerCase() === colorName.trim().toLowerCase() &&
-          item.sizeLabel.trim().toLowerCase() === sizeLabel.trim().toLowerCase(),
-      );
-      return { colorName, sizeLabel, quantity: row?.quantity ?? 0 };
+      const row = stock.find((item) => item.colorName.toLowerCase() === colorName.toLowerCase() && item.sizeLabel.toLowerCase() === sizeLabel.toLowerCase());
+      return { colorName, sizeLabel, quantity: row?.quantity ?? 1 };
     });
   });
 }
@@ -501,16 +471,6 @@ function coerceModel(raw: unknown) {
   record.badge = badge === "new" || badge === "sale" || badge === "rare" ? badge : "";
   if (typeof record.kids !== "boolean") delete record.kids;
   if (record.gender !== "men" && record.gender !== "women" && record.gender !== "unisex") delete record.gender;
-  if (record.details && typeof record.details === "object" && !Array.isArray(record.details)) {
-    const clean: Record<string, string> = {};
-    for (const [key, value] of Object.entries(record.details as Record<string, unknown>)) {
-      if (typeof value === "string") clean[key] = value.trim().slice(0, 2000);
-      else if (typeof value === "number" && Number.isFinite(value)) clean[key] = String(value).slice(0, 2000);
-    }
-    record.details = clean;
-  } else {
-    record.details = {};
-  }
   const limits: Record<string, number> = { name: 160, subtitle: 160, description: 4000, category: 80, seoTitle: 160, seoDescription: 300, marketing: 2000, barcode: 80, weight: 40, sku: 80 };
   for (const [key, limit] of Object.entries(limits)) {
     if (typeof record[key] === "string") record[key] = record[key].trim().slice(0, limit);
@@ -607,14 +567,6 @@ export function draftFromModel(raw: unknown, seller: SellerInput, industry = "ap
   const stock = alignDefaultStock(colours, sizes, providedStock ? [...rowsByKey.values()] : defaultStock(colours, sizes));
   const departments = assignments.slice(0, 5);
   const providedSku = seller.sku.trim().length > 0;
-  const modelDetails = sanitizeDetailsForIndustry(model.details, industry);
-  const sellerDetails = sanitizeDetailsForIndustry(seller.details, industry);
-  const details: Record<string, string> = { ...modelDetails, ...sellerDetails };
-  const detailSources: Record<string, FieldSource> = {};
-  for (const key of Object.keys(modelDetails)) detailSources[key] = "generated";
-  for (const key of Object.keys(sellerDetails)) detailSources[key] = "provided";
-  const hasSellerDetails = Object.keys(sellerDetails).length > 0;
-  const hasAnyDetails = Object.keys(details).length > 0;
   const fields: Record<string, FieldSource> = {
     name: sourceFor("name", Boolean(text(model.name)), false),
     subtitle: sourceFor("subtitle", Boolean(text(model.subtitle)), false),
@@ -637,7 +589,7 @@ export function draftFromModel(raw: unknown, seller: SellerInput, industry = "ap
     seoTitle: text(model.seoTitle).length > 0 ? "generated" : "missing",
     seoDescription: text(model.seoDescription).length > 0 ? "generated" : "missing",
     marketing: text(model.marketing).length > 0 ? "generated" : "missing",
-    details: hasSellerDetails ? "provided" : hasAnyDetails ? "generated" : "missing",
+    details: Object.values(model.details).some((value) => value.trim()) ? "generated" : "missing",
   };
   return {
     name: text(model.name),
@@ -661,8 +613,7 @@ export function draftFromModel(raw: unknown, seller: SellerInput, industry = "ap
     seoTitle: text(model.seoTitle),
     seoDescription: text(model.seoDescription),
     marketing: text(model.marketing),
-    details,
-    ...(hasAnyDetails ? { detailSources } : {}),
+    details: model.details,
     imageLinks: [],
     fields,
     attributes: { colour: rules.colour, size: rules.size },
@@ -687,10 +638,6 @@ function mergeColourRows(previous: CommerceDraft["colours"], incoming: CommerceD
   });
 }
 
-function isConfirmedSource(source: FieldSource | undefined) {
-  return source === "provided" || source === "edited" || source === "approved";
-}
-
 export function mergeGeneratedDraft(previous: CommerceDraft, next: CommerceDraft, scope: string, keys: string[]) {
   const requested = scope === "all" ? [...COPY_KEYS] : scope === "selected" ? keys : [scope === "description" ? "description" : scope];
   const draft: CommerceDraft = { ...previous, fields: { ...previous.fields } };
@@ -698,78 +645,11 @@ export function mergeGeneratedDraft(previous: CommerceDraft, next: CommerceDraft
   const incoming = next as unknown as Record<string, unknown>;
   for (const key of requested) {
     if (!(key in next) || fieldLocked(previous, key)) continue;
-    if (key === "details") {
-      const prevDetails = previous.details ?? {};
-      const nextDetails = next.details ?? {};
-      const prevSources = previous.detailSources ?? {};
-      const nextSources = next.detailSources ?? {};
-      const mergedDetails: Record<string, string> = {};
-      const mergedSources: Record<string, FieldSource> = {};
-      const allKeys = new Set([...Object.keys(prevDetails), ...Object.keys(nextDetails)]);
-      for (const detailKey of allKeys) {
-        const prevVal = (prevDetails[detailKey] ?? "").trim();
-        const nextVal = (nextDetails[detailKey] ?? "").trim();
-        const prevDetailSource = prevSources[detailKey] ?? (prevVal ? previous.fields.details : undefined);
-        const keepConfirmed = Boolean(prevVal) && isConfirmedSource(prevDetailSource);
-        if (keepConfirmed) {
-          mergedDetails[detailKey] = prevVal;
-          mergedSources[detailKey] = prevDetailSource!;
-        } else if (nextVal) {
-          mergedDetails[detailKey] = nextVal;
-          mergedSources[detailKey] = nextSources[detailKey] === "provided" ? "provided" : "generated";
-        } else if (prevVal && scope === "all") {
-          mergedDetails[detailKey] = prevVal;
-          if (prevDetailSource) mergedSources[detailKey] = prevDetailSource;
-        }
-      }
-      draft.details = mergedDetails;
-      draft.detailSources = mergedSources;
-      const sourceList = Object.values(mergedSources);
-      draft.fields.details = sourceList.some(isConfirmedSource)
-        ? (sourceList.includes("edited") ? "edited" : sourceList.includes("approved") ? "approved" : "provided")
-        : Object.keys(mergedDetails).length > 0
-        ? "generated"
-        : "missing";
-      continue;
-    }
-    // On full regeneration, protect any field the merchant already provided, edited, or approved.
-    if (scope === "all" && isConfirmedSource(previous.fields[key])) continue;
     record[key] = key === "colours" ? mergeColourRows(previous.colours, next.colours) : incoming[key];
     const source = next.fields[key];
     draft.fields[key] = source === "provided" ? "generated" : (source ?? "generated");
-    if (next.attributes && (scope === "all" || requested.some((item) => item === "colours" || item === "sizes" || item === "stock"))) {
+    if (next.attributes && (scope === "all" || requested.some((key) => key === "colours" || key === "sizes" || key === "stock"))) {
       draft.attributes = next.attributes;
-    }
-  }
-  if (draft.colours !== previous.colours && draft.stock === previous.stock) {
-    const rename = new Map<string, string>();
-    for (const nextColour of draft.colours) {
-      const oldColour = nextColour.id
-        ? previous.colours.find((item) => item.id === nextColour.id)
-        : undefined;
-      const oldName = oldColour?.name.trim() ?? "";
-      const newName = nextColour.name.trim();
-      if (oldName && newName && oldName.toLowerCase() !== newName.toLowerCase()) {
-        rename.set(oldName.toLowerCase(), newName);
-      }
-    }
-    if (
-      rename.size === 0 &&
-      previous.colours.length === 1 &&
-      draft.colours.length === 1 &&
-      (!previous.colours[0]?.id || !draft.colours[0]?.id || previous.colours[0].id === draft.colours[0].id)
-    ) {
-      const oldName = previous.colours[0]?.name.trim() ?? "";
-      const newName = draft.colours[0]?.name.trim() ?? "";
-      if (oldName && newName && oldName.toLowerCase() !== newName.toLowerCase()) {
-        rename.set(oldName.toLowerCase(), newName);
-      }
-    }
-    if (rename.size > 0) {
-      draft.stock = draft.stock.map((row) => {
-        const mapped = rename.get(row.colorName.trim().toLowerCase());
-        return mapped ? { ...row, colorName: mapped } : row;
-      });
     }
   }
   return draft;
@@ -789,82 +669,19 @@ export function extractModelJson(raw: string) {
 
 const OPTIONAL_FIELDS = new Set(["badge", "compareAtKes", "membersOnly", "barcode", "weight", "sku", "seoTitle", "seoDescription", "marketing", "tags", "deliveryReturns", "gender", "kids", "details"]);
 
-/**
- * Builds the complete colour × size stock payload expected by `productInputSchema`
- * while preserving per-colour sizes (unavailable cross-colour pairs are marked `hidden: true`).
- */
-export function buildPublishVariants(
-  draft: Pick<CommerceDraft, "colours" | "sizes" | "stock">,
-  rules: { colour: boolean; size: boolean },
-) {
-  const colours = rules.colour
-    ? draft.colours.filter((colour) => colour.name.trim()).map((colour) => ({ ...colour, name: colour.name.trim() }))
-    : [];
-  const fallbackSizes = rules.size ? draft.sizes.map((size) => size.trim()).filter(Boolean) : [];
-  const sizesForColourName = (name: string) => {
-    if (!rules.size) return [""];
-    const key = name.trim().toLowerCase();
-    const rows = draft.stock.filter((row) => row.colorName.trim().toLowerCase() === key);
-    const labels = [...new Set(rows.map((row) => row.sizeLabel.trim()).filter(Boolean))];
-    if (labels.length > 0) return labels;
-    if (rows.some((row) => !row.sizeLabel.trim())) return [""];
-    return fallbackSizes;
-  };
-  const variantColours = rules.colour ? colours : [{ name: "", hex: "#111111" }];
-  const unionSizes = rules.size
-    ? [...new Set(variantColours.flatMap((colour) => sizesForColourName(colour.name)).filter(Boolean))]
-    : [];
-  const sizes = rules.size ? (unionSizes.length > 0 ? unionSizes : fallbackSizes) : [];
-  const stockSizeKeys = sizes.length > 0 ? sizes : [""];
-  const stock = variantColours.flatMap((colour) => {
-    const colorKey = colour.name.trim().toLowerCase();
-    const owned = new Set(sizesForColourName(colour.name).map((label) => label.trim().toLowerCase()));
-    return stockSizeKeys.map((size) => {
-      const sizeKey = size.trim().toLowerCase();
-      if (rules.size && sizes.length > 0 && !owned.has(sizeKey)) {
-        return { colourName: colour.name, sizeLabel: size, quantity: 0, hidden: true };
-      }
-      const exact = draft.stock.find(
-        (item) => item.colorName.trim().toLowerCase() === colorKey && item.sizeLabel.trim().toLowerCase() === sizeKey,
-      );
-      let quantity = exact?.quantity;
-      if (quantity === undefined && !rules.size) {
-        const matchingRows = draft.stock.filter((item) => item.colorName.trim().toLowerCase() === colorKey);
-        if (matchingRows.length > 0) {
-          quantity = matchingRows.reduce((total, item) => total + item.quantity, 0);
-        }
-      }
-      return { colourName: colour.name, sizeLabel: size, quantity: quantity ?? 0, hidden: false };
-    });
-  });
-  return { colours, fallbackSizes, variantColours, unionSizes, sizes, stock, sizesForColourName };
-}
-
 export function stockIsSellable(
   draft: Pick<CommerceDraft, "colours" | "sizes" | "stock">,
   rules: { colour: boolean; size: boolean } = { colour: true, size: true },
 ) {
   const colours = rules.colour ? draft.colours.filter((colour) => colour.name.trim()) : [];
   if (rules.colour && colours.length === 0) return false;
-  const colourKeys = colours.length > 0 ? colours.map((colour) => colour.name.trim()) : [""];
+  const colourKeys = colours.length > 0 ? colours.map((colour) => colour.name) : [""];
   return colourKeys.every((colour) => {
-    const colorKey = colour.toLowerCase();
-    if (!rules.size) {
-      const exact = draft.stock.find(
-        (item) => item.colorName.trim().toLowerCase() === colorKey && item.sizeLabel.trim() === "",
-      );
-      if (exact) return exact.quantity > 0;
-      const matchingRows = draft.stock.filter((item) => item.colorName.trim().toLowerCase() === colorKey);
-      return matchingRows.length > 0 && matchingRows.reduce((total, item) => total + item.quantity, 0) > 0;
-    }
     const labels = sizesForColour(draft.stock, colour, draft.sizes);
     const sizeKeys = labels.length > 0 ? labels : [""];
-    if (!sizeKeys.some((size) => size.trim())) return false;
+    if (rules.size && !sizeKeys.some((size) => size.trim())) return false;
     return sizeKeys.every((size) => {
-      const sizeKey = size.trim().toLowerCase();
-      const row = draft.stock.find(
-        (item) => item.colorName.trim().toLowerCase() === colorKey && item.sizeLabel.trim().toLowerCase() === sizeKey,
-      );
+      const row = draft.stock.find((item) => item.colorName.toLowerCase() === colour.toLowerCase() && item.sizeLabel.toLowerCase() === size.toLowerCase());
       return Boolean(row && row.quantity > 0);
     });
   });

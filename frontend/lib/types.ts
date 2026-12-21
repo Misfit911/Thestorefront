@@ -108,8 +108,6 @@ export type Product = {
   tags: string[];
   sourceShop: SourceShop;
   details?: Record<string, string>;
-  seoTitle?: string;
-  seoDescription?: string;
   listingKind?: "product" | "service";
 };
 

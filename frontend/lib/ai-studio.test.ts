@@ -4,7 +4,7 @@ import { decryptSecret, encryptSecret, randomToken, sha256Hex } from "./ai-studi
 import { classifyProviderStatus, fallbackAllowed, providerSequence } from "./ai-studio/fallback";
 import { catalogueProductInput, checkedDepartments } from "./ai-studio/catalogue-product";
 import { buildGenerationRequest, buildCommerceGenerationRequest, brandMentionAllowed, colourHexFromGeneration, keepKnownDepartments, normalizeHex, parseProductGeneration, GenerationParseError } from "./ai-studio/generation";
-import { buildPublishVariants, draftFromModel, emptySeller, mergeGeneratedDraft, productSlotMessage, sanitizeDetailsForIndustry, stockIsSellable, stockMatrix } from "./commerce/draft";
+import { draftFromModel, emptySeller, productSlotMessage, stockIsSellable } from "./commerce/draft";
 import { acceptGoogleIdentity, googleLinkDecision } from "./ai-studio/google-claims";
 import { canManageAiSettings, canSaveGeneratedProduct, staffScopeAllowed } from "./ai-studio/roles";
 import sharp from "sharp";
@@ -12,7 +12,6 @@ import { beginUpload, endUpload } from "./ai-studio/inflight";
 import { ImageProcessError, processStudioImage } from "./ai-studio/process-image";
 import { colourStockMatrix, isPrivateStudioKey, missingStockRows, sniffImage, validateUploadBatch } from "./ai-studio/uploads";
 import { providerInputSchema, providerReady } from "./ai-studio/validators";
-import { productInputSchema } from "./validators";
 
 const limits = {
   maxColours: 5,
@@ -116,26 +115,20 @@ test("commerce drafts keep provided values and mark estimates for review", () =>
   assert.equal(productSlotMessage("custom", 400), "Unlimited products.");
   const commerceRequest = buildCommerceGenerationRequest({ systemPrompt: "Write copy.", sizes: [], priceKes: null, additionalPrompt: "oversized, 90s, sale" });
   assert.match(commerceRequest.user, /Seller notes: oversized, 90s, sale/);
-  assert.match(commerceRequest.system, /Seller notes and existing merchant-entered fields are authoritative/i);
+  assert.match(commerceRequest.system, /Seller notes are the most reliable source/);
   assert.match(commerceRequest.system, /more than one category/);
   assert.match(commerceRequest.user, /one or more/);
   assert.match(commerceRequest.system, /estimate a realistic selling price in KES/i);
-  assert.equal(/estimate a realistic selling price/i.test(commerceRequest.user), false);
-  assert.match(commerceRequest.system, /Do not name or infer a brand/i);
+  assert.match(commerceRequest.user, /estimate a realistic selling price in KES/i);
+  assert.match(commerceRequest.system, /Do not name a brand/i);
   assert.match(commerceRequest.system, /sampled from the product itself/i);
   assert.match(commerceRequest.system, /widely recognised product types/i);
-  assert.match(commerceRequest.system, /seoTitle/);
-  assert.match(commerceRequest.system, /seoDescription/);
   assert.match(commerceRequest.user, /Do not include sizes or stock/);
   assert.match(commerceRequest.user, /keys:.*priceKes/);
-  assert.match(commerceRequest.user, /keys:.*seoTitle/);
-  assert.match(commerceRequest.user, /keys:.*seoDescription/);
-  assert.match(commerceRequest.user, /keys:.*details/);
   assert.equal(commerceRequest.user.includes("One size"), false);
-  const priced = buildCommerceGenerationRequest({ systemPrompt: "Write copy.", sizes: [], priceKes: 2500, currency: "GBP", storeContext: { name: "London Thrift", country: "GB" } });
+  const priced = buildCommerceGenerationRequest({ systemPrompt: "Write copy.", sizes: [], priceKes: 2500, currency: "GBP" });
   assert.match(priced.user, /"priceKes":2500/);
-  assert.match(priced.user, /Market: GB \/ GBP/);
-  assert.match(priced.system, /estimate a realistic selling price in GBP/i);
+  assert.match(priced.user, /estimate a realistic selling price in GBP/i);
 });
 
 test("provider keys round-trip and a changed tag does not decrypt", () => {
@@ -238,7 +231,8 @@ test("generation keeps the system rules around untrusted notes and rejects a bad
   assert.equal(scoped.user.includes("150 to 250"), false);
   assert.match(scoped.user, /keys: name, subtitle, description, category, gender, kids, departments, tags/);
   assert.match(scoped.user, /The product name may include that colour/);
-  assert.match(scoped.user, /does not repeat the product name/i);
+  assert.match(scoped.user, /Y2K All-Over Print Button-Up/);
+  assert.match(scoped.user, /Streetwear Graphic Collared Top/);
   assert.match(scoped.user, /# followed by six hex digits/);
   assert.equal(scoped.user.includes("seoTitle"), false);
   const several = buildGenerationRequest({
@@ -357,152 +351,16 @@ test("generation keeps the system rules around untrusted notes and rejects a bad
   assert.equal(brandMentionAllowed("", "If you want the product's brand named, ask for it explicitly"), false);
   const branded = buildCommerceGenerationRequest({ systemPrompt: "", sizes: [], brandAllowed: true });
   assert.match(branded.system, /read the brand from the product/i);
-  assert.match(branded.system, /Do not invent brands or imply sponsorship/i);
+  assert.match(branded.system, /Never imply sponsorship/i);
   assert.match(branded.system, /sampled from the product itself/i);
   assert.match(branded.system, /widely recognised product types/i);
   const plain = buildCommerceGenerationRequest({ systemPrompt: "", sizes: [], brandAllowed: false });
-  assert.match(plain.system, /Do not name or infer a brand/i);
+  assert.match(plain.system, /Do not name a brand/i);
   const brandedCatalogue = buildGenerationRequest({ systemPrompt: "Base rules.", sizes: [], brandAllowed: true });
   assert.match(brandedCatalogue.system, /read the brand from the product/i);
   const plainCatalogue = buildGenerationRequest({ systemPrompt: "Base rules.", sizes: [], brandAllowed: false });
   assert.match(plainCatalogue.system, /Do not name a brand/i);
   assert.equal(plainCatalogue.user.includes("inspired by"), false);
-});
-
-test("step 3 marketing prompts use full context, avoid invented specs, and protect merchant edits on regeneration", () => {
-  // 1. Detailed merchant notes + store context + SEO fields
-  const detailed = buildCommerceGenerationRequest({
-    industry: "apparel",
-    systemPrompt: "Warm everyday tone. Avoid hype words.",
-    additionalPrompt: "Women's brown crossbody bag with adjustable strap and zip top, faux leather",
-    sizes: [],
-    colours: ["Brown"],
-    priceKes: 2800,
-    currency: "KES",
-    storeContext: { name: "Kili Carry", description: "Everyday bags curated in Nairobi", country: "KE" },
-  });
-  assert.match(detailed.user, /Store: Kili Carry/);
-  assert.match(detailed.user, /About: Everyday bags curated in Nairobi/);
-  assert.match(detailed.user, /Market: KE \/ KES/);
-  assert.match(detailed.user, /Women's brown crossbody bag/);
-  assert.match(detailed.system, /Do not enforce a 2–4 word limit/i);
-  assert.match(detailed.system, /does not repeat the product name/i);
-  assert.match(detailed.system, /Never present image-based guesses as confirmed specifications/i);
-  assert.match(detailed.system, /Warm everyday tone/);
-
-  // 2. Minimal merchant notes
-  const minimal = buildCommerceGenerationRequest({
-    industry: "furniture-hardware",
-    systemPrompt: "",
-    additionalPrompt: "",
-    sizes: [],
-    currency: "KES",
-  });
-  assert.match(minimal.user, /Seller notes: \(none\)/);
-  assert.match(minimal.system, /Do not invent load ratings, dimensions, or safety certifications/i);
-
-  // 3. Multiple uploaded images with colour groups
-  const multi = buildCommerceGenerationRequest({
-    industry: "apparel",
-    systemPrompt: "",
-    sizes: ["M", "L"],
-    colourGroups: [
-      { id: "c1", name: "Black", imageIds: ["img-1", "img-2"] },
-      { id: "c2", name: "Sage", imageIds: ["img-3"] },
-    ],
-    photos: [
-      { id: "img-1", groupId: "c1", primary: true },
-      { id: "img-2", groupId: "c1", primary: false },
-      { id: "img-3", groupId: "c2", primary: false },
-    ],
-  });
-  assert.match(multi.user, /img-1, img-2/);
-  assert.match(multi.user, /img-3/);
-  assert.match(multi.user, /Variant labels \(context only, do not return sizes or stock\): M, L/);
-
-  // 4. Merchant-confirmed technical specifications (electronics)
-  const techRequest = buildCommerceGenerationRequest({
-    industry: "electronics-gadgets",
-    systemPrompt: "",
-    additionalPrompt: "USB-C fast charging supported",
-    sizes: ["8GB / 256GB"],
-    seller: {
-      sku: "PHN-256",
-      sizes: ["8GB / 256GB"],
-      details: { model: "Galaxy A55", warranty: "12 months", inventedSpec: "Should drop" },
-    },
-  });
-  assert.match(techRequest.user, /"model":"Galaxy A55"/);
-  assert.match(techRequest.user, /"warranty":"12 months"/);
-  assert.equal(techRequest.user.includes("inventedSpec"), false);
-
-  // 5. Unknown/unestablished specs are stripped and seller details beat model output
-  const cleaned = sanitizeDetailsForIndustry(
-    { model: "X1", warranty: "  ", invented: "fake", batteryMah: "5000" },
-    "electronics-gadgets",
-  );
-  assert.deepEqual(cleaned, { model: "X1" });
-  const electronicsDraft = draftFromModel(
-    {
-      name: "Android Smartphone 256GB",
-      subtitle: "Large display with expandable storage",
-      description: "An everyday smartphone with 12 months warranty.",
-      seoTitle: "Android Smartphone 256GB",
-      seoDescription: "Everyday smartphone with 12 months warranty and dual SIM support.",
-      details: { model: "Model Guess", warranty: "6 months", invented: "9999mAh" },
-    },
-    { ...emptySeller(), details: { model: "Galaxy A55", warranty: "12 months" } },
-    "electronics-gadgets",
-  );
-  assert.deepEqual(electronicsDraft.details, { model: "Galaxy A55", warranty: "12 months" });
-  assert.equal(electronicsDraft.fields.details, "provided");
-  assert.equal(electronicsDraft.detailSources?.model, "provided");
-  assert.equal(electronicsDraft.seoTitle, "Android Smartphone 256GB");
-  assert.equal(electronicsDraft.seoDescription, "Everyday smartphone with 12 months warranty and dual SIM support.");
-
-  // 6. Regeneration protects merchant-edited fields and confirmed detail keys while filling blanks
-  const edited = {
-    ...electronicsDraft,
-    name: "Merchant Confirmed Phone Name",
-    details: { model: "Galaxy A55", warranty: "" },
-    detailSources: { model: "edited" as const },
-    fields: { ...electronicsDraft.fields, name: "edited" as const, subtitle: "generated" as const, details: "edited" as const },
-  };
-  const regenerated = draftFromModel(
-    {
-      name: "AI Overwrite Attempt",
-      subtitle: "Updated concise differentiator",
-      description: "Refreshed product description.",
-      details: { model: "AI Guess", warranty: "24 months" },
-    },
-    emptySeller(),
-    "electronics-gadgets",
-  );
-  const merged = mergeGeneratedDraft(edited, regenerated, "all", []);
-  assert.equal(merged.name, "Merchant Confirmed Phone Name");
-  assert.equal(merged.subtitle, "Updated concise differentiator");
-  assert.equal(merged.details.model, "Galaxy A55");
-  assert.equal(merged.details.warranty, "24 months");
-  assert.equal(merged.detailSources?.model, "edited");
-  assert.equal(merged.detailSources?.warranty, "generated");
-
-  // 7. catalogueProductInput forwards sanitized details
-  const productInput = catalogueProductInput({
-    id: "p-tech",
-    copy: { name: "Phone", subtitle: "Compact", description: "Desc", category: "Phones", gender: "unisex", kids: false, departments: ["Phones"], tags: ["phone"] },
-    sellingPriceCents: 3500000,
-    colours: [],
-    sizes: [],
-    stock: [{ colourName: "", sizeLabel: "", quantity: 2, hidden: false }],
-    images: [{ key: "uploads/p.webp", colourName: "" }],
-    departments: [{ department: "phones", category: "Smartphones" }],
-    seoTitle: "Phone SEO Title",
-    seoDescription: "Phone SEO Description",
-    details: electronicsDraft.details,
-  });
-  assert.deepEqual(productInput.details, { model: "Galaxy A55", warranty: "12 months" });
-  assert.equal(productInput.seoTitle, "Phone SEO Title");
-  assert.equal(productInput.seoDescription, "Phone SEO Description");
 });
 
 test("a Google account is refused unless the email already belongs to staff", () => {
@@ -605,128 +463,3 @@ test("a sixth photograph in flight is refused", () => {
   assert.equal(beginUpload(userId, 5), true);
   endUpload(userId);
 });
-
-test("publish variants satisfy productInputSchema for per-colour sizes, size-less drafts, whitespace, and colour renames", () => {
-  // Multi-colour draft with different sizes per colour and default stock 1.
-  const multi = draftFromModel(
-    {
-      name: "Heavyweight Hoodie",
-      subtitle: "Brushed cotton fleece pullover",
-      description: "A relaxed pullover with a soft brushed interior.",
-      priceKes: 3500,
-      departments: [{ department: "outerwear", category: "Hoodies" }],
-      colours: [
-        { id: "g-black", name: "Black", hex: "#111111" },
-        { id: "g-white", name: "White", hex: "#f5f5f5" },
-      ],
-    },
-    {
-      ...emptySeller(),
-      attributes: { colour: true, size: true },
-      variations: [
-        { id: "g-black", colour: "", sizes: [{ size: "S", quantity: 1 }, { size: "M", quantity: 1 }] },
-        { id: "g-white", colour: "", sizes: [{ size: "L", quantity: 1 }] },
-      ],
-    },
-    "apparel",
-  );
-  assert.equal(stockIsSellable(multi, { colour: true, size: true }), true);
-  const built = buildPublishVariants(multi, { colour: true, size: true });
-  assert.deepEqual(built.sizes, ["S", "M", "L"]);
-  assert.equal(built.stock.length, 6);
-  assert.deepEqual(
-    built.stock.find((row) => row.colourName === "Black" && row.sizeLabel === "L"),
-    { colourName: "Black", sizeLabel: "L", quantity: 0, hidden: true },
-  );
-  assert.deepEqual(
-    built.stock.find((row) => row.colourName === "White" && row.sizeLabel === "L"),
-    { colourName: "White", sizeLabel: "L", quantity: 1, hidden: false },
-  );
-  const parsedMulti = productInputSchema.safeParse(
-    catalogueProductInput({
-      id: "prod-multi",
-      copy: {
-        name: multi.name,
-        subtitle: multi.subtitle,
-        description: multi.description,
-        category: "Hoodies",
-        gender: "unisex",
-        kids: false,
-        departments: ["outerwear"],
-        tags: ["hoodie"],
-      },
-      sellingPriceCents: 350_000,
-      colours: built.colours.map((c) => ({ name: c.name, hex: c.hex })),
-      sizes: built.unionSizes.map((label) => ({ label })),
-      stock: built.stock,
-      images: [{ key: "uploads/2026/a.webp", colourName: "Black" }],
-      departments: [{ department: "outerwear", category: "Hoodies" }],
-      active: true,
-      variantAttributes: { colour: true, size: true },
-    }),
-  );
-  assert.equal(parsedMulti.success, true, parsedMulti.success ? undefined : parsedMulti.error.issues[0]?.message);
-
-  // Size-less product with stale sizeLabel on a stock row still validates and publishes cleanly.
-  const noSize = {
-    colours: [{ name: "Olive", hex: "#556644" }],
-    sizes: ["M"],
-    stock: [{ colorName: "Olive", sizeLabel: "M", quantity: 1 }],
-  };
-  assert.equal(stockIsSellable(noSize, { colour: true, size: false }), true);
-  const noSizeBuilt = buildPublishVariants(noSize, { colour: true, size: false });
-  assert.deepEqual(noSizeBuilt.sizes, []);
-  assert.deepEqual(noSizeBuilt.stock, [{ colourName: "Olive", sizeLabel: "", quantity: 1, hidden: false }]);
-
-  // Whitespace in stock keys matches in stockMatrix, stockIsSellable, and buildPublishVariants.
-  const spaced = {
-    colours: [{ name: "Black", hex: "#111111" }],
-    sizes: ["M"],
-    stock: [{ colorName: "Black ", sizeLabel: " M ", quantity: 1 }],
-  };
-  assert.equal(stockIsSellable(spaced, { colour: true, size: true }), true);
-  assert.deepEqual(stockMatrix(spaced.colours, spaced.sizes, spaced.stock), [{ colorName: "Black", sizeLabel: "M", quantity: 1 }]);
-  assert.deepEqual(buildPublishVariants(spaced, { colour: true, size: true }).stock, [
-    { colourName: "Black", sizeLabel: "M", quantity: 1, hidden: false },
-  ]);
-
-  // Missing stock row reports 0 in stockMatrix to match stockIsSellable === false.
-  const missingRow = { colours: [{ name: "Black", hex: "#111111" }], sizes: ["M"], stock: [] };
-  assert.equal(stockIsSellable(missingRow, { colour: true, size: true }), false);
-  assert.deepEqual(stockMatrix(missingRow.colours, missingRow.sizes, missingRow.stock), [{ colorName: "Black", sizeLabel: "M", quantity: 0 }]);
-
-  // Full regeneration renaming an unconfirmed colour keeps locked stock aligned.
-  const beforeRegen = draftFromModel(
-    {
-      name: "Tee",
-      subtitle: "Soft cotton tee",
-      description: "A cotton tee.",
-      colours: [{ id: "g-1", name: "Black", hex: "#111111" }],
-    },
-    {
-      ...emptySeller(),
-      attributes: { colour: true, size: true },
-      variations: [{ id: "g-1", colour: "", sizes: [{ size: "M", quantity: 1 }] }],
-    },
-  );
-  assert.equal(beforeRegen.fields.colours, "generated");
-  assert.equal(beforeRegen.fields.stock, "provided");
-  const afterRegenModel = draftFromModel(
-    {
-      name: "Tee",
-      subtitle: "Soft cotton tee",
-      description: "A cotton tee.",
-      colours: [{ id: "g-1", name: "Charcoal", hex: "#333333" }],
-    },
-    emptySeller(),
-  );
-  const merged = mergeGeneratedDraft(beforeRegen, afterRegenModel, "all", []);
-  assert.equal(merged.colours[0]?.name, "Charcoal");
-  assert.equal(merged.stock[0]?.colorName, "Charcoal");
-  assert.equal(stockIsSellable(merged, { colour: true, size: true }), true);
-
-  // Explicit zero stock remains rejected.
-  const zeroNoSize = { colours: [{ name: "Olive", hex: "#556644" }], sizes: [], stock: [{ colorName: "Olive", sizeLabel: "", quantity: 0 }] };
-  assert.equal(stockIsSellable(zeroNoSize, { colour: true, size: false }), false);
-});
-

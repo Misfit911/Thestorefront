@@ -611,8 +611,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       const ok = await flushOpenReviewCard();
       if (!ok) return;
     }
-    const currentBatch = batchRef.current ?? batch;
-    const items = currentBatch.items.filter((item) => item.commerce && !item.saved && item.jobId && item.status === "completed" && !item.error);
+    const items = batch.items.filter((item) => item.commerce && !item.saved && item.jobId && item.status === "completed" && !item.error);
     const invalidItems = items.flatMap((item) => {
       const currentDraft = item.commerce;
       if (!currentDraft) return [];
@@ -1129,7 +1128,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                 <fieldset className="space-y-1 text-sm">
                   <label className="flex min-h-11 items-center gap-2">
                     <input type="checkbox" checked={rules.variants.length > 0} onChange={(event) => updateAttributes(item.sessionId, event.target.checked ? base.suggested : { colour: false, size: false })} />
-                    Enable product options
+                    This product has options
                   </label>
                   {rules.variants.length > 0 ? (
                     <div className="flex flex-wrap gap-x-4 pl-6">
