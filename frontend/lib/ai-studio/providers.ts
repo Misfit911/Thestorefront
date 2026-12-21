@@ -7,6 +7,7 @@ import {
   type ProviderFailure,
 } from "@/lib/ai-studio/fallback";
 import type { ProviderKind } from "@/lib/ai-studio/validators";
+import { detailFields } from "@/lib/industries";
 
 export type GenerationInput = {
   image: Buffer;
@@ -28,6 +29,16 @@ export type GenerationInput = {
   colourGroups?: { id: string; name: string; imageIds: string[] }[];
   photos?: { id: string; groupId: string; primary: boolean }[];
   supportingImages?: Buffer[];
+  storeContext?: { name?: string; description?: string; country?: string };
+  existingCopy?: Partial<{
+    name: string;
+    subtitle: string;
+    description: string;
+    seoTitle: string;
+    seoDescription: string;
+    tags: string[];
+    details: Record<string, string>;
+  }>;
 };
 
 export type ProviderConfig = {
@@ -100,7 +111,7 @@ async function geminiComplete(config: ProviderConfig, input: GenerationInput, re
         systemInstruction: request.system,
         responseMimeType: "application/json",
         temperature: input.mode === "commerce" ? 0.3 : undefined,
-        ...(input.mode === "commerce" ? { responseJsonSchema: commerceResponseSchema } : {}),
+        ...(input.mode === "commerce" ? { responseJsonSchema: buildCommerceResponseSchema(input.industry ?? "apparel") } : {}),
         abortSignal: AbortSignal.timeout(60_000),
         ...geminiThinking(config.model, ThinkingLevel.MINIMAL),
       },
@@ -174,45 +185,79 @@ async function openAiComplete(config: ProviderConfig, input: GenerationInput, re
   }
 }
 
-const commerceResponseSchema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["name", "subtitle", "description", "category", "gender", "kids", "membersOnly", "departments", "tags", "colours", "priceKes", "compareAtKes", "badge"],
-  properties: {
-    name: { type: "string" },
-    subtitle: { type: "string" },
-    description: { type: "string" },
-    category: { type: "string" },
-    gender: { type: "string", enum: ["men", "women", "unisex"] },
-    kids: { type: "boolean" },
-    membersOnly: { type: "boolean" },
-    departments: {
-      type: "array",
-      maxItems: 5,
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["department", "category"],
-        properties: {
-          department: { type: "string" },
-          category: { type: "string" },
+function buildCommerceResponseSchema(industry: string) {
+  const apparel = !industry || industry === "apparel";
+  const detailKeys = detailFields(industry).map((field) => field.key);
+  const detailProperties: Record<string, { type: "string" }> = {};
+  for (const key of detailKeys) detailProperties[key] = { type: "string" };
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: [
+      "name",
+      "subtitle",
+      "description",
+      "category",
+      ...(apparel ? ["gender", "kids"] : []),
+      "membersOnly",
+      "departments",
+      "tags",
+      "colours",
+      "priceKes",
+      "compareAtKes",
+      "badge",
+      "seoTitle",
+      "seoDescription",
+      "details",
+    ],
+    properties: {
+      name: { type: "string" },
+      subtitle: { type: "string" },
+      description: { type: "string" },
+      category: { type: "string" },
+      ...(apparel
+        ? {
+            gender: { type: "string", enum: ["men", "women", "unisex"] },
+            kids: { type: "boolean" },
+          }
+        : {}),
+      membersOnly: { type: "boolean" },
+      departments: {
+        type: "array",
+        maxItems: 5,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["department", "category"],
+          properties: {
+            department: { type: "string" },
+            category: { type: "string" },
+          },
         },
       },
-    },
-    tags: { type: "array", maxItems: 8, items: { type: "string" } },
-    colours: {
-      type: "array",
-      items: {
+      tags: { type: "array", maxItems: 8, items: { type: "string" } },
+      colours: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["name", "hex"],
+          properties: { id: { type: "string" }, name: { type: "string" }, hex: { type: "string" } },
+        },
+      },
+      priceKes: { anyOf: [{ type: "number" }, { type: "null" }] },
+      compareAtKes: { anyOf: [{ type: "number" }, { type: "null" }] },
+      badge: { type: "string", enum: ["", "new", "sale", "rare"] },
+      seoTitle: { type: "string" },
+      seoDescription: { type: "string" },
+      details: {
         type: "object",
-        required: ["name", "hex"],
-        properties: { id: { type: "string" }, name: { type: "string" }, hex: { type: "string" } },
+        additionalProperties: false,
+        required: detailKeys,
+        properties: detailProperties,
       },
     },
-    priceKes: { anyOf: [{ type: "number" }, { type: "null" }] },
-    compareAtKes: { anyOf: [{ type: "number" }, { type: "null" }] },
-    badge: { type: "string", enum: ["", "new", "sale", "rare"] },
-  },
-};
+  };
+}
 
 function geminiThinking(model: string, minimal: import("@google/genai").ThinkingLevel) {
   if (/gemini-3/i.test(model)) return { thinkingConfig: { thinkingLevel: minimal } };

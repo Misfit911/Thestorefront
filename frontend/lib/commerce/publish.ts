@@ -13,7 +13,7 @@ import { listProviders, providerSecret } from "@/lib/db/ai-studio";
 import { db } from "@/lib/db";
 import { aiGenerationJobs, productImages } from "@/lib/db/schema";
 import { applyNamedColourGroups, readUploadSession, replaceUploadDetails, retagOrphanPhotos } from "@/lib/db/ai-uploads";
-import { approveField, draftNeedsAttention, effectiveAttributes, mergeGeneratedDraft, stockIsSellable, type CommerceDraft } from "@/lib/commerce/draft";
+import { approveField, buildPublishVariants, draftNeedsAttention, effectiveAttributes, mergeGeneratedDraft, stockIsSellable, type CommerceDraft } from "@/lib/commerce/draft";
 import { canPublish } from "@/lib/commerce/access";
 import { publishFacebook, publishInstagram, recordWebsitePost } from "@/lib/commerce/instagram";
 import { variantRules } from "@/lib/industries";
@@ -93,7 +93,17 @@ export async function regenerateDraft(gate: Gate, sessionId: string, scope: stri
     .limit(1);
   const previous = prior ? (await readCommerceDraft(prior.id))?.draft ?? null : null;
   const started = await startCommerceGeneration(gate, sessionId, idempotencyKey);
-  if (started.run) await processGeneration(started.job.id, "commerce");
+  const existingCopy = previous
+    ? {
+        ...(previous.fields.name === "edited" || previous.fields.name === "approved" || previous.fields.name === "provided" ? { name: previous.name } : {}),
+        ...(previous.fields.subtitle === "edited" || previous.fields.subtitle === "approved" || previous.fields.subtitle === "provided" ? { subtitle: previous.subtitle } : {}),
+        ...(previous.fields.description === "edited" || previous.fields.description === "approved" || previous.fields.description === "provided" ? { description: previous.description } : {}),
+        ...(previous.fields.seoTitle === "edited" || previous.fields.seoTitle === "approved" || previous.fields.seoTitle === "provided" ? { seoTitle: previous.seoTitle } : {}),
+        ...(previous.fields.seoDescription === "edited" || previous.fields.seoDescription === "approved" || previous.fields.seoDescription === "provided" ? { seoDescription: previous.seoDescription } : {}),
+        ...(Object.keys(previous.details ?? {}).length > 0 ? { details: previous.details } : {}),
+      }
+    : undefined;
+  if (started.run) await processGeneration(started.job.id, "commerce", existingCopy);
   const next = await readCommerceDraft(started.job.id);
   if (!next?.draft) throw new GenerationActionError(started.job.errorMessage || "Generation did not return product details.", 502);
   if (!previous || scope === "all") {
@@ -127,20 +137,9 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
   if (channel !== "draft" && draftNeedsAttention(draft, rules)) {
     throw new GenerationActionError("Review every field marked verify before publishing.", 400);
   }
-  const colours = rules.colour ? draft.colours.filter((colour) => colour.name.trim()) : [];
-  const fallbackSizes = rules.size ? draft.sizes.map((size) => size.trim()).filter(Boolean) : [];
   const departments = draft.departments.filter((entry) => entry.department.trim() && entry.category.trim());
-  const sizesForColourName = (name: string) => {
-    const key = name.trim().toLowerCase();
-    const rows = draft.stock.filter((row) => row.colorName.trim().toLowerCase() === key);
-    const labels = [...new Set(rows.map((row) => row.sizeLabel.trim()).filter(Boolean))];
-    if (labels.length > 0) return labels;
-    if (rows.some((row) => !row.sizeLabel.trim())) return [""];
-    return fallbackSizes;
-  };
-  const variantColours = rules.colour ? colours : [{ name: "" }];
-  const unionSizes = rules.size ? [...new Set(variantColours.flatMap((colour) => sizesForColourName(colour.name)))] : [];
-  const sizes = rules.size ? (unionSizes.length > 0 ? unionSizes : fallbackSizes) : [];
+  const built = buildPublishVariants(draft, rules);
+  const { colours, variantColours, unionSizes, sizes, sizesForColourName } = built;
   if (channel !== "draft") {
     const missingCore = !draft.name.trim() || !draft.subtitle.trim() || !draft.description.trim() || !draft.priceKes || departments.length === 0;
     const missingColour = rules.colour && colours.length === 0;
@@ -159,15 +158,7 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
   }
   await retagOrphanPhotos(session.id, colours.map((colour) => colour.name));
   const colourRows = colours.length > 0 ? colours : [];
-  const colourKeys = colourRows.length > 0 ? colourRows : [{ name: "", hex: "#111111" }];
-  let stock = colourKeys.flatMap((colour) => {
-    const labels = sizesForColourName(colour.name);
-    const sizeKeys = labels.length > 0 ? labels : [""];
-    return sizeKeys.map((size) => {
-      const row = draft.stock.find((item) => item.colorName.toLowerCase() === colour.name.toLowerCase() && item.sizeLabel.toLowerCase() === size.toLowerCase());
-      return { colourName: colour.name, sizeLabel: size, quantity: row?.quantity ?? 0, hidden: false };
-    });
-  });
+  let stock = built.stock;
   if (channel === "draft" && stock.every((row) => row.quantity <= 0)) {
     stock = [{ colourName: colourRows[0]?.name ?? "", sizeLabel: sizesForColourName(colourRows[0]?.name ?? "")[0] ?? "", quantity: 1, hidden: false }];
   }
@@ -177,16 +168,22 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
       sellingPriceCents: kesToCents(draft.priceKes ?? 0),
       additionalPrompt: session.additionalPrompt,
       colours: colours.map((colour) => {
-        const match = session.colours.find((item) => item.id === colour.id) ?? session.colours.find((item) => item.name.toLowerCase() === colour.name.toLowerCase());
+        const match = session.colours.find((item) => item.id === colour.id) ?? session.colours.find((item) => item.name.trim().toLowerCase() === colour.name.trim().toLowerCase());
         return { id: match?.id, name: colour.name, hex: /^#[0-9a-fA-F]{6}$/.test(colour.hex) ? colour.hex : "#111111" };
       }),
       sizes: sessionSizes.map((label) => ({ label })),
       stock: colours.flatMap((colour) => {
         const labels = sizesForColourName(colour.name);
-        const sizeKeys = labels.length > 0 ? labels : (unionSizes.length > 0 ? [] : ["One size"]);
-        return sizeKeys.map((size) => {
-          const row = stock.find((item) => item.colourName.toLowerCase() === colour.name.toLowerCase() && (item.sizeLabel.toLowerCase() === size.toLowerCase() || (!item.sizeLabel && size === "One size")));
-          return { colourName: colour.name, sizeLabel: size, quantity: row?.quantity ?? 0, hidden: false };
+        const owned = new Set((labels.length > 0 ? labels : [""]).map((label) => label.trim().toLowerCase()));
+        return sessionSizes.map((size) => {
+          const sizeKey = size.trim().toLowerCase();
+          const row = stock.find(
+            (item) =>
+              item.colourName.trim().toLowerCase() === colour.name.trim().toLowerCase() &&
+              (item.sizeLabel.trim().toLowerCase() === sizeKey || (!item.sizeLabel.trim() && size === "One size")),
+          );
+          const hidden = row ? row.hidden : unionSizes.length > 0 && !owned.has(sizeKey);
+          return { colourName: colour.name, sizeLabel: size, quantity: hidden ? 0 : (row?.quantity ?? 0), hidden };
         });
       }),
     });
@@ -214,6 +211,7 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
     seoTitle: draft.seoTitle,
     seoDescription: draft.seoDescription,
     marketing: draft.marketing || undefined,
+    details: draft.details,
     imageLinks: draft.imageLinks ?? [],
     priceCents: kesToCents(draft.priceKes ?? 1),
     variants: {

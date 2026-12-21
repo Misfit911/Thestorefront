@@ -4,7 +4,7 @@ import { generationSchema, keepKnownDepartments, nameWithoutColour, type Generat
 import { canSaveGeneratedProduct } from "@/lib/ai-studio/roles";
 import { GenerationActionError } from "@/lib/ai-studio/run-generation";
 import { canReadSession } from "@/lib/ai-studio/upload-actions";
-import { effectiveAttributes, readSellerInput } from "@/lib/commerce/draft";
+import { effectiveAttributes, readSellerInput, sanitizeDetailsForIndustry } from "@/lib/commerce/draft";
 import type { StaffContext, StudioContext } from "@/lib/ai-studio/guard";
 import { db } from "@/lib/db";
 import {
@@ -65,6 +65,7 @@ export async function saveGeneratedCatalogue(
     seoTitle?: string;
     seoDescription?: string;
     marketing?: string;
+    details?: Record<string, string>;
     imageLinks?: { colorName: string; links: string[] }[];
     variants?: {
       colours: { name: string; hex: string }[];
@@ -147,6 +148,7 @@ export async function saveGeneratedCatalogue(
       seoTitle: body.seoTitle,
       seoDescription: body.seoDescription,
       marketing: body.marketing,
+      ...(body.details !== undefined ? { details: sanitizeDetailsForIndustry(body.details, store.industry) } : {}),
       variantAttributes: body.variantAttributes,
     });
     const product = productInputSchema.safeParse({ ...input, industry: store.industry });
