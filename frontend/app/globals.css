@@ -20,6 +20,7 @@
   --color-member: #128a00;
   --color-link: #3084FF;
   --color-signup: #000000;
+  --color-neon: #39F000;
 }
 
 html,
@@ -46,6 +47,7 @@ html.dark {
   --color-sale: #ff5a5a;
   --color-link: #66DBFF;
   --color-signup: #FFFFFF;
+  --color-neon: #39F000;
   background: #07111f;
   color: var(--color-ink);
 }
@@ -70,6 +72,7 @@ html.dark .bg-canvas {
   --color-sale: #ff5a5a;
   --color-link: #66dbff;
   --color-signup: #ffffff;
+  --color-neon: #39F000;
   background: #07111f;
   color: var(--color-ink);
   height: 100dvh;
@@ -125,6 +128,7 @@ html.dark .bg-canvas {
   --color-sale: #d30000;
   --color-link: #3084ff;
   --color-signup: #000000;
+  --color-neon: #39F000;
   background: #f6f6f6;
   color: var(--color-ink);
 }

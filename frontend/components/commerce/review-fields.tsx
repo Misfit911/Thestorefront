@@ -2,7 +2,7 @@
 
 import { Camera } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { stockIsSellable, stockMatrix, type CommerceDraft, type FieldSource } from "@/lib/commerce/draft";
+import { stockIsSellable, stockMatrix, effectiveAttributes, type CommerceDraft, type FieldSource } from "@/lib/commerce/draft";
 import { detailFields, variantLabels, variantRules } from "@/lib/industries";
 import { MAX_PRODUCT_IMAGES } from "@/lib/stores";
 
@@ -38,7 +38,7 @@ export type PublishValidationField = "name" | "subtitle" | "description" | "pric
 
 export function publishValidationFields(draft: CommerceDraft, industry: string) {
   const invalid = new Set<PublishValidationField>();
-  const rules = variantRules(industry);
+  const rules = variantRules(industry, effectiveAttributes(draft));
   if (!draft.name.trim() || draft.fields.name === "verify") invalid.add("name");
   if (!draft.subtitle.trim() || draft.fields.subtitle === "verify") invalid.add("subtitle");
   if (!draft.description.trim() || draft.fields.description === "verify") invalid.add("description");
@@ -46,7 +46,8 @@ export function publishValidationFields(draft: CommerceDraft, industry: string) 
   if (!draft.departments.some((entry) => entry.department.trim() && entry.category.trim()) || draft.fields.departments === "verify") invalid.add("departments");
   const namedColours = draft.colours.filter((colour) => colour.name.trim());
   if (rules.colour && (namedColours.length === 0 || draft.fields.colours === "verify")) invalid.add("colours");
-  const missingSize = rules.size && (namedColours.length > 0 ? namedColours : [{ name: "" }]).some((colour) => {
+  const checkedColours = rules.colour && namedColours.length > 0 ? namedColours : [{ name: "" }];
+  const missingSize = rules.size && checkedColours.some((colour) => {
     const labels = [...new Set(draft.stock.filter((row) => row.colorName.trim().toLowerCase() === colour.name.trim().toLowerCase()).map((row) => row.sizeLabel.trim()))];
     return !labels.some(Boolean);
   });
@@ -55,15 +56,16 @@ export function publishValidationFields(draft: CommerceDraft, industry: string) 
   return invalid;
 }
 
-export function publishValidationMessage(invalid: Set<PublishValidationField>) {
+export function publishValidationMessage(invalid: Set<PublishValidationField>, industry = "apparel") {
+  const variant = variantLabels(industry);
   const labels: Record<PublishValidationField, string> = {
     name: "name",
     subtitle: "subtitle",
     description: "description",
     priceKes: "price",
     departments: "department and category",
-    colours: "colour",
-    sizes: "size",
+    colours: variant.colour.toLowerCase(),
+    sizes: variant.size.toLowerCase(),
     stock: "stock quantity above 0",
   };
   const fields = [...invalid].map((field) => labels[field]);
@@ -307,14 +309,16 @@ export function ReviewFields({
     const primarySizes = [...new Set(primaryRows.map((row) => row.sizeLabel.trim()).filter(Boolean))];
     return primarySizes.length > 0 ? primarySizes : [...new Set(stockRows.map((row) => row.sizeLabel.trim()).filter(Boolean))];
   }
+  const rules = variantRules(industry, effectiveAttributes(local));
+  const labels = rules.labels;
   const stock = stockMatrix(colours, fallbackSizes, local.stock);
   const departmentEmpty = !local.departments.some((entry) => entry.department.trim() && entry.category.trim());
-  const colourEmpty = !local.colours.some((colour) => colour.name.trim());
-  const sizeEmpty = !stock.some((row) => row.sizeLabel.trim());
+  const colourEmpty = rules.colour && !local.colours.some((colour) => colour.name.trim());
+  const sizeEmpty = rules.size && !stock.some((row) => row.sizeLabel.trim());
   const stockEmpty = local.stock.length === 0;
   const listId = useId();
-  const rules = variantRules(industry);
-  const labels = variantLabels(industry);
+  
+  const stockAxisLabel = [rules.colour ? labels.colour.toLowerCase() : "", rules.size ? labels.size.toLowerCase() : ""].filter(Boolean).join(" and ") || "variant";
   const apparel = !industry || industry === "apparel";
   const publishInvalid = validationRequested ? publishValidationFields(local, industry) : new Set<PublishValidationField>();
   const imageEmpty = !images.some((image) => image.thumbKey.trim()) && !(local.imageLinks ?? []).some((group) => group.links.some((link) => link.trim()));
@@ -401,6 +405,7 @@ export function ReviewFields({
           <button type="button" className="mt-2 text-sm underline" onClick={() => commit({ departments: [...departments, { department: "", category: "" }] }, "departments")}>Add department</button>
         ) : null}
       </div>
+      {rules.colour ? (
       <div aria-invalid={publishInvalid.has("colours")}>
         <p className="text-sm font-medium">{labels.colour === "Colour" ? "Colours" : labels.colour} <Mark field="colours" source={local.fields.colours} empty={colourEmpty} rules={rules} /></p>
         {colours.map((colour, index) => (
@@ -434,6 +439,8 @@ export function ReviewFields({
           commit({ colours: nextColours, stock: [...local.stock, ...additions], sizes: syncSizes([...local.stock, ...additions]) }, "colours");
         }}>Add colour</button>
       </div>
+      ) : null}
+      {rules.size ? (
       <div aria-invalid={publishInvalid.has("sizes")}>
         <p className="text-sm font-medium">{labels.size === "Size" ? "Sizes" : labels.size} <Mark field="sizes" source={local.fields.sizes} empty={sizeEmpty} rules={rules} /></p>
         <p className="mt-1 text-sm text-muted">Sizes are set per colour.</p>
@@ -483,12 +490,13 @@ export function ReviewFields({
           );
         })}
       </div>
+      ) : null}
       <div aria-invalid={publishInvalid.has("stock")}>
-        <p className="text-sm font-medium">Stock by colour and size <Mark field="stock" source={local.fields.stock} empty={stockEmpty} /></p>
-        <p className="mt-1 text-sm text-muted">Available to sell for that colour and size.</p>
+        <p className="text-sm font-medium">Stock by {stockAxisLabel} <Mark field="stock" source={local.fields.stock} empty={stockEmpty} /></p>
+        <p className="mt-1 text-sm text-muted">Available to sell for that {stockAxisLabel}.</p>
         {stock.map((row) => (
           <div key={`${row.colorName}|${row.sizeLabel}`} className="mt-2 grid grid-cols-1 items-center gap-2 text-sm sm:grid-cols-[minmax(0,1fr)_6rem]">
-            <span>{[row.colorName, row.sizeLabel].filter(Boolean).join(" / ") || "Add a colour and size"}</span>
+            <span>{[row.colorName, row.sizeLabel].filter(Boolean).join(" / ") || "One product"}</span>
             <input type="number" min={0} aria-invalid={publishInvalid.has("stock") && row.quantity <= 0} className="h-11 rounded-lg border border-line bg-transparent px-2" value={row.quantity} onChange={(event) => {
               const quantity = Math.max(0, Math.floor(Number(event.target.value) || 0));
               const nextStock = stock.map((entry) => entry.colorName === row.colorName && entry.sizeLabel === row.sizeLabel ? { ...entry, quantity } : entry);

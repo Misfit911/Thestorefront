@@ -65,7 +65,7 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
   } | null;
   if (!body?.action) return Response.json({ error: "Choose an action" }, { status: 400 });
   const key = body.idempotencyKey || request.headers.get("idempotency-key") || "";
-  const result = await withIdempotency<{ ok?: boolean; error?: string; priceKes?: number; active?: boolean; results?: { channel: string; ok: boolean; detail: string }[] }>({
+  const result = await withIdempotency<{ ok?: boolean; error?: string; id?: string; priceKes?: number; active?: boolean; results?: { channel: string; ok: boolean; detail: string }[] }>({
     key,
     storeId: access.store.id,
     userId: access.gate.staff.userId,
@@ -116,9 +116,9 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
               channel: publishChannel,
               operationKey: key,
             });
-            return { status: 200, body: { ok: true, active: published.active, results: published.results } };
+            return { status: 200, body: { ok: true, id: parsed.data.id, active: published.active, results: published.results } };
           }
-          return { status: 200, body: { ok: true, priceKes: shillingsFromCents(Math.round(parsed.data.priceKes * 100)) } };
+          return { status: 200, body: { ok: true, id: parsed.data.id, priceKes: shillingsFromCents(Math.round(parsed.data.priceKes * 100)) } };
         }
         return { status: 400, body: { error: "Choose an action" } };
       } catch (error) {

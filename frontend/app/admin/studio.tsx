@@ -320,9 +320,9 @@ function savedNote(result: { error?: string } | { ok: true }) {
   return "error" in result ? result.error ?? "Saved" : "Saved";
 }
 
-function Notice({ message }: { message: string | null }) {
+function Notice({ message, kind = "error" }: { message: string | null; kind?: "error" | "success" }) {
   if (!message) return null;
-  return <p className="mt-3 text-sm text-sale">{message}</p>;
+  return <p className={`mt-3 text-sm ${kind === "success" ? "text-ink" : "text-sale"}`}>{message}</p>;
 }
 
 export function AnnouncementForm({ data }: { data: StorefrontPayload }) {
@@ -1121,6 +1121,7 @@ export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; 
   const router = useRouter();
   const [catalog, setCatalog] = useState(data.products);
   const [editing, setEditing] = useState<ProductDraft | null>(null);
+  const [editingService, setEditingService] = useState<Product | null>(null);
   const [addingService, setAddingService] = useState(false);
   const electronics = data.settings.industry === "electronics-gadgets";
   const [visibility, setVisibility] = useState<Record<string, boolean>>({});
@@ -1147,6 +1148,18 @@ export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; 
         onDone={(product) => {
           if (product) rememberProduct(product);
           setAddingService(false);
+        }}
+      />
+    );
+  }
+  if (editingService) {
+    return (
+      <ServiceForm
+        data={data}
+        initial={editingService}
+        onDone={(product) => {
+          if (product) rememberProduct(product);
+          setEditingService(null);
         }}
       />
     );
@@ -1192,6 +1205,7 @@ export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; 
               <div className="min-w-0">
                 <p className="break-words font-medium">
                   {product.name}{" "}
+                  {product.listingKind === "service" ? <span className="ml-1 rounded-full bg-canvas px-2 py-0.5 text-xs font-normal text-muted">Service</span> : null}
                   {alerts.filter((alert) => alert.productId === product.id).map((alert) => (
                     <SeenDot key={alert.id} id={alert.id} />
                   ))}
@@ -1225,9 +1239,12 @@ export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; 
                 <button
                   type="button"
                   className="inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-canvas"
-                  aria-label={`Edit ${product.name}`}
-                  title={`Edit ${product.name}`}
-                  onClick={() => setEditing(fromProduct(product))}
+                  aria-label={`Edit ${product.listingKind === "service" ? "service " : ""}${product.name}`}
+                  title={`Edit ${product.listingKind === "service" ? "service " : ""}${product.name}`}
+                  onClick={() => {
+                    if (product.listingKind === "service") setEditingService(product);
+                    else setEditing(fromProduct(product));
+                  }}
                 >
                   <Pencil aria-hidden="true" className="h-4 w-4" />
                 </button>
@@ -1292,8 +1309,10 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
     toImageGroups(initial.images).map((group) => ({ ...group, alt: group.alt.trim() || initial.name })),
   );
   const [message, setMessage] = useState<string | null>(null);
+  const [messageKind, setMessageKind] = useState<"error" | "success">("error");
   const [channels, setChannels] = useState<{ provider: string; connected: boolean; connectable: boolean }[]>([]);
   const [publishing, setPublishing] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
     void fetch(`/api/studio/${data.settings.slug}/channels`).then((r) => r.json()).then((j: { channels?: { provider: string; connected: boolean; connectable: boolean }[] }) => setChannels(j.channels ?? [])).catch(() => undefined);
   }, [data.settings.slug]);
@@ -1306,70 +1325,91 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
     });
   }
 
-  async function publish(channel: "website" | "instagram" | "facebook" | "all") {
+  function productPayload() {
     const images = imagesFromGroups(imageGroups);
     const stock = stockCombinations(form.colors, form.sizes, form.stock);
+    return {
+      id: form.id,
+      name: form.name,
+      subtitle: form.subtitle,
+      description: form.description,
+      deliveryReturns: form.deliveryReturns,
+      priceKes: Number(form.priceKes),
+      compareAtKes: form.compareAtKes.trim() ? Number(form.compareAtKes) : null,
+      badge: form.badge.trim() ? form.badge.trim() : null,
+      gender: form.gender,
+      kids: form.kids,
+      active: form.active,
+      departments: form.departments,
+      colors: form.colors,
+      sizes: form.sizes,
+      stock,
+      images,
+      tags: form.tags,
+      details: form.details,
+      membersOnly: data.settings.plan === "link" ? false : form.membersOnly,
+      listingKind: "product" as const,
+    };
+  }
+
+  async function save() {
+    if (saving || publishing) return;
+    setSaving(true);
+    setMessage(null);
+    try {
+      const result = await saveProductAction(data.storeId, productPayload());
+      if ("error" in result) {
+        setMessageKind("error");
+        setMessage(result.error || "The product could not be saved");
+        return;
+      }
+      setForm((current) => ({ ...current, id: result.id }));
+      setMessageKind("success");
+      setMessage(form.id ? "Changes saved to the shop database." : "Product saved to the shop database.");
+      router.refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function publish(channel: "website" | "instagram" | "facebook" | "all") {
+    if (publishing || saving) return;
+    const product = productPayload();
+    const id = product.id || crypto.randomUUID();
+    product.id = id;
     setPublishing(channel);
     setMessage(null);
     try {
-      const id = form.id || crypto.randomUUID();
       const response = await fetch(`/api/studio/${data.settings.slug}/products`, {
         method: "POST",
         headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
-        body: JSON.stringify({
-          id,
-          name: form.name,
-          subtitle: form.subtitle,
-          description: form.description,
-          deliveryReturns: form.deliveryReturns,
-          priceKes: Number(form.priceKes),
-          compareAtKes: form.compareAtKes.trim() ? Number(form.compareAtKes) : null,
-          badge: form.badge.trim() ? form.badge.trim() : null,
-          gender: form.gender,
-          kids: form.kids,
-          active: form.active,
-          departments: form.departments,
-          colors: form.colors,
-          sizes: form.sizes,
-          stock,
-          images,
-          tags: form.tags,
-          details: form.details,
-          membersOnly: data.settings.plan === "link" ? false : form.membersOnly,
-          action: "publish",
-          channel,
-        }),
+        body: JSON.stringify({ action: "publish", channel, product }),
       });
-      const json = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string; id?: string; publish?: { results?: { channel: string; ok: boolean; detail: string }[] } };
+      const json = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        id?: string;
+        active?: boolean;
+        results?: { channel: string; ok: boolean; detail: string }[];
+      };
       if (!response.ok || !json.ok) {
+        setMessageKind("error");
         setMessage(json.error || "The product could not be published");
-      } else {
-        const results = json.publish?.results ?? [];
-        const skipped = results.filter((r) => !r.ok && /skipped|not connected/i.test(r.detail)).map((r) => r.channel);
-        const failed = results.filter((r) => !r.ok && !/skipped|not connected/i.test(r.detail)).map((r) => `${r.channel}: ${r.detail}`);
-        const ok = results.filter((r) => r.ok).map((r) => r.channel);
-        const parts = [] as string[];
-        if (ok.length) parts.push(`Published: ${ok.join(", ")}`);
-        if (skipped.length) parts.push(`Skipped (not connected): ${skipped.join(", ")}`);
-        if (failed.length) parts.push(`Failed: ${failed.join("; ")}`);
-        setMessage(parts.join(". ") || "Published.");
-        const savedId = json.id || id;
-        setForm((current) => ({ ...current, id: savedId }));
-        router.refresh();
-        onDone({
-          id: savedId, name: form.name, subtitle: form.subtitle, description: form.description, deliveryReturns: form.deliveryReturns,
-          priceCents: Math.round(Number(form.priceKes) * 100), compareAtPriceCents: form.compareAtKes.trim() ? Math.round(Number(form.compareAtKes) * 100) : null,
-          badge: form.badge.trim() ? form.badge.trim() : null, gender: form.gender, kids: form.kids, active: form.active,
-          membersOnly: data.settings.plan === "link" ? false : form.membersOnly, departments: form.departments,
-          colors: form.colors.map((color, index) => ({ id: `color-${index}`, name: color.name, hex: color.hex, sort: index })),
-          sizes: form.sizes.map((size, index) => ({ id: `size-${index}`, label: size.label, sort: index, inStock: stock.some((row) => row.sizeLabel === size.label && row.quantity > 0 && !row.hidden) })),
-          stock,
-          images: images.map((image, index) => ({ id: `image-${index}`, image: image.image, alt: image.alt, colorId: null, sort: index })),
-          tags: form.tags,
-          sourceShop: form.sourceShop ?? { id: data.storeId, slug: data.settings.slug, name: data.settings.companyName, location: data.settings.location, locationUrl: data.settings.locationUrl, pickupAddress: data.settings.pickupAddress },
-          details: form.details, listingKind: "product",
-        });
+        return;
       }
+      const results = json.results ?? [];
+      const skipped = results.filter((r) => !r.ok && /skipped|not connected/i.test(r.detail)).map((r) => r.channel);
+      const failed = results.filter((r) => !r.ok && !/skipped|not connected/i.test(r.detail)).map((r) => `${r.channel}: ${r.detail}`);
+      const ok = results.filter((r) => r.ok).map((r) => r.channel);
+      const parts = [] as string[];
+      if (ok.length) parts.push(`Published: ${ok.join(", ")}`);
+      if (skipped.length) parts.push(`Skipped (not connected): ${skipped.join(", ")}`);
+      if (failed.length) parts.push(`Failed: ${failed.join("; ")}`);
+      setMessageKind(failed.length ? "error" : "success");
+      setMessage(parts.join(". ") || "Published.");
+      const savedId = json.id || id;
+      setForm((current) => ({ ...current, id: savedId, active: typeof json.active === "boolean" ? json.active : current.active }));
+      router.refresh();
     } finally {
       setPublishing(null);
     }
@@ -1381,7 +1421,7 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
   return (
     <form
       className="space-y-3 min-w-0 overflow-hidden rounded-2xl bg-white p-4 sm:p-5"
-      onSubmit={(event) => { event.preventDefault(); void publish("website"); }}
+      onSubmit={(event) => { event.preventDefault(); void save(); }}
     >
       <button type="button" className="text-sm underline" onClick={() => onDone()}>Back to products</button>
       <div className="flex items-center justify-between gap-3">
@@ -1616,6 +1656,7 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
                         }),
                       );
                     } catch (error) {
+                      setMessageKind("error");
                       setMessage(error instanceof Error ? error.message : "Upload failed");
                     }
                   })();
@@ -1662,14 +1703,15 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
       </div>
 
       <div className="space-y-2">
-        <p className="text-sm font-medium">Publish</p>
+        <p className="text-sm text-ink font-medium">Save and publish</p>
         <div className="flex flex-wrap gap-2">
-          <button className="h-11 rounded-full bg-ink px-4 text-sm text-canvas disabled:opacity-40" type="button" disabled={publishing !== null} onClick={() => void publish("website")}>{publishing === "website" ? "Publishing…" : "Shop"}</button>
-          <button className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" type="button" disabled={publishing !== null || !canPublish("instagram")} title={!canPublish("instagram") ? "Connect Instagram in Settings" : undefined} onClick={() => void publish("instagram")}>{publishing === "instagram" ? "Publishing…" : "Instagram"}</button>
-          <button className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" type="button" disabled={publishing !== null || !canPublish("facebook")} title={!canPublish("facebook") ? "Connect Facebook in Settings" : undefined} onClick={() => void publish("facebook")}>{publishing === "facebook" ? "Publishing…" : "Facebook"}</button>
-          <button className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" type="button" disabled={publishing !== null} onClick={() => void publish("all")}>{publishing === "all" ? "Publishing…" : "All"}</button>
+          <button className="h-11 rounded-full bg-ink px-4 text-sm text-canvas disabled:opacity-40" type="button" disabled={saving || publishing !== null} onClick={() => void save()}>{saving ? "Saving…" : "Save changes"}</button>
+          <button className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" type="button" disabled={saving || publishing !== null} onClick={() => void publish("website")}>{publishing === "website" ? "Publishing…" : "Publish shop"}</button>
+          <button className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" type="button" disabled={saving || publishing !== null || !canPublish("instagram")} title={!canPublish("instagram") ? "Connect Instagram in Settings" : undefined} onClick={() => void publish("instagram")}>{publishing === "instagram" ? "Publishing…" : "Instagram"}</button>
+          <button className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" type="button" disabled={saving || publishing !== null || !canPublish("facebook")} title={!canPublish("facebook") ? "Connect Facebook in Settings" : undefined} onClick={() => void publish("facebook")}>{publishing === "facebook" ? "Publishing…" : "Facebook"}</button>
+          <button className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" type="button" disabled={saving || publishing !== null} onClick={() => void publish("all")}>{publishing === "all" ? "Publishing…" : "All"}</button>
         </div>
-        <p className="text-xs text-muted">Instagram/Facebook publish when connected. “All” publishes to connected channels and skips the rest.</p>
+        <p className="text-xs text-muted">Save stores the changes in the shop database. Publish sends the saved product to the chosen channels. Instagram/Facebook publish when connected. “All” publishes to connected channels and skips the rest.</p>
         {!canPublish("instagram") ? <p className="text-xs text-muted">Instagram: Connect Instagram in Settings</p> : null}
         {!canPublish("facebook") ? <p className="text-xs text-muted">Facebook: Connect Facebook in Settings</p> : null}
         {form.id ? (
@@ -1688,7 +1730,7 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
           </button>
         ) : null}
       </div>
-      <Notice message={message} />
+      <Notice message={message} kind={messageKind} />
     </form>
   );
 }

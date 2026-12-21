@@ -5,7 +5,7 @@ import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { publishValidationFields, publishValidationMessage, ReviewFields, type ReviewCatalogue, type ReviewImage } from "@/components/commerce/review-fields";
 import { Toast } from "@/components/commerce/toast";
-import { approveField, stockIsSellable, stockMatrix, type CommerceDraft, type FieldSource } from "@/lib/commerce/draft";
+import { approveField, stockIsSellable, effectiveAttributes, stockMatrix, type CommerceDraft, type FieldSource } from "@/lib/commerce/draft";
 import { variantRules } from "@/lib/industries";
 import { useActionLocks } from "@/lib/commerce/lock";
 import type { StudioProductRow } from "@/lib/commerce/product-list";
@@ -219,6 +219,7 @@ function productPayload(id: string, draft: CommerceDraft, images: ReviewImage[],
     name: draft.name.trim(),
     subtitle: draft.subtitle.trim(),
     description: draft.description.trim(),
+    variantAttributes: effectiveAttributes(draft),
     deliveryReturns: kept.deliveryReturns.trim() || DEMO_DELIVERY_RETURNS,
     priceKes: draft.priceKes ?? 0,
     compareAtKes: draft.compareAtKes,
@@ -486,7 +487,7 @@ function DraftEditor({
       const sizes = current.sizes.map((size) => size.trim()).filter(Boolean);
       const departments = current.departments.filter((entry) => entry.department.trim() && entry.category.trim());
       const hasPhoto = imagesRef.current.some((image) => image.thumbKey.trim()) || (current.imageLinks ?? []).some((group) => group.links.some((link) => link.trim()));
-      const rules = variantRules(industry);
+      const rules = variantRules(industry, effectiveAttributes(current));
       if (publish) {
         setPublishValidationRequested(true);
         const invalid = publishValidationFields(current, industry);

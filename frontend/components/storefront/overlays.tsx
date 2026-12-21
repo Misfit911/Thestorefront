@@ -206,19 +206,20 @@ function LocationAccordion({ product }: { product: Product }) {
 
 function ProductDescription({ product }: { product: Product }) {
   const { data } = useStore();
+  const details = detailFields(data.settings.industry).filter((field) => product.details?.[field.key]?.trim());
   return (
     <div className="px-5 pt-6 text-sm leading-6">
       <h3 className="text-base font-medium">Description</h3>
       <p className="mt-2 whitespace-pre-line">{product.description}</p>
-      {product.details && Object.values(product.details).some((value) => value.trim()) ? (
-        <dl className="mt-4 space-y-2 text-sm">
-          {detailFields(data.settings.industry).filter((field) => product.details?.[field.key]?.trim()).map((field) => (
+      {details.length > 0 ? (
+        <div className="mt-5 space-y-4 text-sm">
+          {details.map((field) => (
             <div key={field.key}>
-              <dt className="text-muted">{field.label}</dt>
-              <dd className="whitespace-pre-line">{product.details?.[field.key]}</dd>
+              <h4 className="font-medium">{field.label}</h4>
+              <p className="mt-1 whitespace-pre-line">{product.details?.[field.key]}</p>
             </div>
           ))}
-        </dl>
+        </div>
       ) : null}
     </div>
   );
@@ -465,79 +466,79 @@ function ProductSheet({ productId }: { productId: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col md:grid md:grid-cols-2">
-      <div
-        className="relative hidden touch-pan-y bg-canvas md:flex md:h-full md:min-h-0 md:items-center md:justify-center md:overflow-hidden md:p-10"
-        onPointerDown={(event) => {
-          swipeStart.current = event.clientX;
-        }}
-        onPointerUp={swipeTo}
-      >
-        {activeImage ? (
-          <MediaImage src={activeImage.image} alt={activeImage.alt || product.name} className="max-h-[72vh] w-auto max-w-full object-contain" />
-        ) : null}
-        <ShareProduct slug={store.data.settings.slug} productId={product.id} name={product.name} />
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto md:h-full">
-      <div className="px-5 pt-5">
-        <BackLink onClick={store.back} />
-        <h2 className="mt-4 text-2xl font-medium">{product.name}</h2>
-        <p className="text-muted">{product.subtitle}</p>
-        <ProductPrice product={product} member={Boolean(store.member)} tone="sheet" />
-        {product.badge === "Highly Rated" ? (
-          <p className="mt-3 inline-flex rounded-full border border-line px-3 py-1 text-sm">Highly Rated</p>
-        ) : null}
-      </div>
-      <div
-        className="relative mt-4 touch-pan-y bg-canvas md:hidden"
-        onPointerDown={(event) => {
-          swipeStart.current = event.clientX;
-        }}
-        onPointerUp={swipeTo}
-      >
-        {activeImage ? <MediaImage src={activeImage.image} alt={activeImage.alt || product.name} className="aspect-square w-full object-contain" /> : null}
-        <ShareProduct slug={store.data.settings.slug} productId={product.id} name={product.name} />
-      </div>
-      {gallery.length > 1 ? (
-        <div className="scrollbar-none-sm flex gap-2 overflow-x-auto px-5 py-3">
-          {gallery.map((image, index) => (
-            <button
-              key={image.id}
-              type="button"
-              aria-label={`Show image ${index + 1}`}
-              aria-pressed={index === imageIndex}
-              onClick={() => setImageIndex(index)}
-              className="shrink-0"
-            >
-              <MediaImage src={image.image} alt="" className={`h-16 w-16 object-cover ${index === imageIndex ? "border-2 border-ink" : "border border-line"}`} />
-            </button>
-          ))}
-        </div>
+  <div
+    className="relative hidden touch-pan-y bg-canvas md:flex md:h-full md:min-h-0 md:items-center md:justify-center md:overflow-hidden md:p-10"
+    onPointerDown={(event) => {
+      swipeStart.current = event.clientX;
+    }}
+    onPointerUp={swipeTo}
+  >
+    {activeImage ? (
+      <MediaImage src={activeImage.image} alt={activeImage.alt || product.name} className="max-h-[72vh] w-auto max-w-full object-contain" />
+    ) : null}
+    <ShareProduct slug={store.data.settings.slug} productId={product.id} name={product.name} />
+  </div>
+  <div className="min-h-0 flex-1 overflow-y-auto md:h-full">
+    <div className="px-5 pt-5">
+      <BackLink onClick={store.back} />
+      <h2 className="mt-4 text-2xl font-medium">{product.name}</h2>
+      <p className="text-muted">{product.subtitle}</p>
+      <ProductPrice product={product} member={Boolean(store.member)} tone="sheet" />
+      {product.badge === "Highly Rated" ? (
+        <p className="mt-3 inline-flex rounded-full border border-line px-3 py-1 text-sm">Highly Rated</p>
       ) : null}
-      {product.colors.length > 0 ? (
-        <div className="flex gap-2 px-5 pt-2">
-          {product.colors.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              aria-label={entry.name}
-              onClick={() => {
-                setColor(entry.name);
-                setStockError(null);
-                if (size && product && variantQuantity(product.stock, entry.name, size) < 1) setSize(null);
-              }}
-              className={`h-8 w-8 rounded-full border ${color === entry.name ? "border-ink" : "border-line"}`}
-              style={{ background: entry.hex }}
-            />
-          ))}
-        </div>
-      ) : null}
-      <div className="px-5 pt-5">
-        <div className="flex items-center justify-between gap-3">
-          {product.sizes.length > 0 ? <p className="text-base font-medium">Select Size</p> : <span />}
-          <button type="button" className="ml-auto text-base font-medium text-link-600" onClick={() => store.push({ type: "enquire", productId: product.id })}>
-            Enquire
+    </div>
+    <div
+      className="relative mt-4 touch-pan-y bg-canvas md:hidden"
+      onPointerDown={(event) => {
+        swipeStart.current = event.clientX;
+      }}
+      onPointerUp={swipeTo}
+    >
+      {activeImage ? <MediaImage src={activeImage.image} alt={activeImage.alt || product.name} className="aspect-square w-full object-contain" /> : null}
+      <ShareProduct slug={store.data.settings.slug} productId={product.id} name={product.name} />
+    </div>
+    {gallery.length > 1 ? (
+      <div className="scrollbar-none-sm flex gap-2 overflow-x-auto px-5 py-3">
+        {gallery.map((image, index) => (
+          <button
+            key={image.id}
+            type="button"
+            aria-label={`Show image ${index + 1}`}
+            aria-pressed={index === imageIndex}
+            onClick={() => setImageIndex(index)}
+            className="shrink-0"
+          >
+            <MediaImage src={image.image} alt="" className={`h-16 w-16 object-cover ${index === imageIndex ? "border-2 border-ink" : "border border-line"}`} />
           </button>
-        </div>
+        ))}
+      </div>
+    ) : null}
+    {product.colors.length > 0 ? (
+      <div className="flex gap-2 px-5 pt-2">
+        {product.colors.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            aria-label={entry.name}
+            onClick={() => {
+              setColor(entry.name);
+              setStockError(null);
+              if (size && product && variantQuantity(product.stock, entry.name, size) < 1) setSize(null);
+            }}
+            className={`h-8 w-8 rounded-full border ${color === entry.name ? "border-ink" : "border-line"}`}
+            style={{ background: entry.hex }}
+          />
+        ))}
+      </div>
+    ) : null}
+    <div className="px-5 pt-5">
+      <div className="flex items-center justify-between gap-3">
+        {product.sizes.length > 0 ? <p className="text-base font-medium">Select Size</p> : <span />}
+        <button type="button" className="ml-auto text-base font-medium text-link-600" onClick={() => store.push({ type: "enquire", productId: product.id })}>
+          Enquire
+        </button>
+      </div>
       {product.sizes.length > 0 ? (
         <div>
           <div className="mt-3 grid grid-cols-2 gap-2">
@@ -549,20 +550,20 @@ function ProductSheet({ productId }: { productId: string }) {
               if (offered?.hidden) return null;
               const available = variantQuantity(product.stock, selectedColor?.name ?? color, entry.label);
               return (
-              <button
-                key={entry.id}
-                type="button"
-                disabled={available < 1}
-                onClick={() => {
-                  setSize(entry.label);
-                  setSizeError(false);
-                  setStockError(null);
-                }}
-                className={`rounded-md border px-2 py-3 text-sm ${size === entry.label ? "border-ink bg-ink text-canvas" : "border-line"} disabled:text-muted disabled:line-through`}
-              >
-                <span className="block">{available < 1 ? `${entry.label} · Sold out` : entry.label}</span>
-                {available >= 1 && available <= 3 ? <span className="mt-1 block text-xs font-medium text-sale">{available} left</span> : null}
-              </button>
+                <button
+                  key={entry.id}
+                  type="button"
+                  disabled={available < 1}
+                  onClick={() => {
+                    setSize(entry.label);
+                    setSizeError(false);
+                    setStockError(null);
+                  }}
+                  className={`rounded-md border px-2 py-3 text-sm ${size === entry.label ? "border-ink bg-ink text-canvas" : "border-line"} disabled:text-muted disabled:line-through`}
+                >
+                  <span className="block">{available < 1 ? `${entry.label} · Sold out` : entry.label}</span>
+                  {available >= 1 && available <= 3 ? <span className="mt-1 block text-xs font-medium text-sale">{available} left</span> : null}
+                </button>
               );
             })}
           </div>
@@ -570,40 +571,32 @@ function ProductSheet({ productId }: { productId: string }) {
           {stockError ? <p className="mt-2 text-sm text-sale">{stockError}</p> : null}
         </div>
       ) : null}
-      </div>
+    </div>
+    <ProductDescription product={product} />
+    <LocationAccordion product={product} />
+    <div className="px-5 pt-4">
       {product.listingKind === "service" ? (
-        <>
-          <ProductDescription product={product} />
-          <LocationAccordion product={product} />
-        </>
-      ) : null}
-      <div className="px-5 pt-4">
-        {product.listingKind === "service" ? <ServiceEnquiry product={product} /> : (
+        <ServiceEnquiry product={product} />
+      ) : (
         <button type="button" onClick={add} className="w-full rounded-full bg-ink py-3.5 text-canvas">
           Add to Bag
         </button>
-        )}
-        <button type="button" onClick={() => store.toggleFavourite(product.id)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-line py-3 text-sm">
-          <IconHeart filled={saved} />
-          {saved ? "Saved to Favourites" : "Favourite"}
-        </button>
-      </div>
-      {product.listingKind === "service" ? null : (
-        <>
-          <ProductDescription product={product} />
-          <LocationAccordion product={product} />
-        </>
       )}
-      {/* <details className="group mx-5 mt-4 border-t border-line">
-        <summary className="flex cursor-pointer list-none items-center justify-between py-4 font-medium">
-          Delivery and returns
-          <IconChevron className="transition group-open:rotate-180" />
-        </summary>
-        <p className="pb-4 text-sm leading-6 text-muted">{product.deliveryReturns}</p>
-      </details> */}
-      <Footer settings={store.data.settings} items={store.data.footer} />
-      </div>
+      <button type="button" onClick={() => store.toggleFavourite(product.id)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-line py-3 text-sm">
+        <IconHeart filled={saved} />
+        {saved ? "Saved to Favourites" : "Favourite"}
+      </button>
     </div>
+    {/* <details className="group mx-5 mt-4 border-t border-line">
+      <summary className="flex cursor-pointer list-none items-center justify-between py-4 font-medium">
+        Delivery and returns
+        <IconChevron className="transition group-open:rotate-180" />
+      </summary>
+      <p className="pb-4 text-sm leading-6 text-muted">{product.deliveryReturns}</p>
+    </details> */}
+    <Footer settings={store.data.settings} items={store.data.footer} />
+  </div>
+</div>
   );
 }
 

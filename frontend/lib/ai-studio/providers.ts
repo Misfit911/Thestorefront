@@ -1,5 +1,5 @@
 import { buildCommerceGenerationRequest, buildGenerationRequest, colourHexFromGeneration, parseProductGeneration, type GeneratedProductCopy } from "@/lib/ai-studio/generation";
-import { draftFromModel, emptySeller, extractModelJson, type CommerceDraft, type SellerInput } from "@/lib/commerce/draft";
+import { draftFromModel, emptySeller, effectiveAttributes, extractModelJson, type CommerceDraft, type SellerInput } from "@/lib/commerce/draft";
 import {
   classifyProviderException,
   classifyProviderStatus,
@@ -56,11 +56,11 @@ export async function createAiProvider(config: ProviderConfig) {
       }
     },
     async generateProductDetails(input: GenerationInput): Promise<GeneratedProductCopy & { colourHex: { name: string; hex: string }[]; usage: Completion; commerce?: CommerceDraft }> {
-      const request = input.mode === "commerce" ? buildCommerceGenerationRequest(input) : buildGenerationRequest(input);
+      const request = input.mode === "commerce" ? buildCommerceGenerationRequest({ ...input, attributes: input.seller ? effectiveAttributes(input.seller) : undefined }) : buildGenerationRequest(input);
       const completion =
         config.kind === "gemini" ? await geminiComplete(config, input, request) : await openAiComplete(config, input, request);
       if (input.mode === "commerce") {
-        const commerce = draftFromModel(extractModelJson(completion.text), input.seller ?? emptySeller());
+        const commerce = draftFromModel(extractModelJson(completion.text), input.seller ?? emptySeller(), input.industry ?? "apparel");
         const copy = parseProductGeneration(JSON.stringify({
           name: commerce.name || "Product",
           subtitle: commerce.subtitle || commerce.name || "Product",

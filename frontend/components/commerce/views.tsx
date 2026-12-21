@@ -215,11 +215,16 @@ export function ProductsView({ slug, initial }: { slug: string; initial?: { prod
               <button type="button" className="grid h-11 w-11 place-items-center rounded-full border border-line text-sale" title="Delete" aria-label={`Delete ${row.name}`} onClick={() => { if (window.confirm(`Delete ${row.name}?`)) void mutate("delete", { id: row.id }, `delete:${row.id}`); }}><Trash2 className="h-4 w-4" /></button>
             </div>
                           {edit?.id === row.id ? (
-                <form className="mt-3 grid gap-2" onSubmit={(event) => { event.preventDefault(); }}>
+                <form className="mt-3 grid gap-2" onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!edit) return;
+                  void mutate("update", { product: { ...edit.payload, name: edit.name, subtitle: edit.subtitle, priceKes: Number(edit.priceKes) } }, `save:${row.id}`);
+                }}>
                   <input aria-invalid={note?.kind === "error"} className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Name" value={edit.name} onChange={(event) => setEdit({ ...edit, name: event.target.value })} />
                   <input aria-invalid={note?.kind === "error"} className="h-11 rounded-lg border border-line bg-transparent px-3" aria-label="Subtitle" value={edit.subtitle} onChange={(event) => setEdit({ ...edit, subtitle: event.target.value })} />
                   <input aria-invalid={note?.kind === "error"} className="h-11 w-32 rounded-lg border border-line bg-transparent px-3" aria-label="Price" inputMode="decimal" value={edit.priceKes} onChange={(event) => setEdit({ ...edit, priceKes: event.target.value })} />
                   <div className="flex flex-wrap gap-2">
+                    <button type="button" className="h-11 rounded-full bg-ink px-4 text-sm text-canvas" onClick={() => { if (!edit) return; void mutate("update", { product: { ...edit.payload, name: edit.name, subtitle: edit.subtitle, priceKes: Number(edit.priceKes) } }, `save:${row.id}`); }}>Save</button>
                     {(["website","instagram","facebook","all"] as const).map((channel) => {
                       const disabled = (channel === "instagram" && !channelConnected("instagram")) || (channel === "facebook" && !channelConnected("facebook"));
                       const hint = channel === "instagram" && disabled ? "Connect Instagram in Settings" : channel === "facebook" && disabled ? "Connect Facebook in Settings" : undefined;

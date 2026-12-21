@@ -32,15 +32,104 @@ export function industryLabel(industry: string) {
   return "Apparel and fashion";
 }
 
-export function variantRules(industry: string) {
-  if (!industry || industry === "apparel") return { colour: true, size: true };
-  return { colour: false, size: false };
+export type VariantSelection = { colour: boolean; size: boolean };
+
+export type VariantRules = VariantSelection & {
+  supports: VariantSelection;
+  /** Legacy behaviour when a product has no explicit selection. */
+  defaults: VariantSelection;
+  /** What the "This product has options" toggle applies. */
+  suggested: VariantSelection;
+  labels: { colour: string; size: string };
+  /** True when the first axis has a visible swatch. */
+  swatch: boolean;
+  hint: string;
+  variants: ("colour" | "size")[];
+};
+
+type VariantConfig = Omit<VariantRules, "colour" | "size" | "variants">;
+const BOTH = { colour: true, size: true };
+const NONE = { colour: false, size: false };
+
+const VARIANT_CONFIG: Record<Industry, VariantConfig> = {
+  apparel: {
+    supports: BOTH,
+    defaults: BOTH,
+    suggested: BOTH,
+    labels: { colour: "Colour", size: "Size" },
+    swatch: true,
+    hint: "Colours are grouped with their photographs. Sizes are set for each colour.",
+  },
+  "beauty-cosmetics": {
+    supports: BOTH,
+    defaults: NONE,
+    suggested: BOTH,
+    labels: { colour: "Shade", size: "Size or volume" },
+    swatch: true,
+    hint: "Use shade for tones that change the product and size or volume for the amount sold.",
+  },
+  "furniture-hardware": {
+    supports: BOTH,
+    defaults: NONE,
+    suggested: BOTH,
+    labels: { colour: "Finish", size: "Size" },
+    swatch: true,
+    hint: "Use finish and size only when they change the item or its stock. Leave material and dimensions in product details.",
+  },
+  "general-merchandise": {
+    supports: BOTH,
+    defaults: NONE,
+    suggested: { colour: true, size: false },
+    labels: { colour: "Colour", size: "Option" },
+    swatch: true,
+    hint: "Use an option only when buyers choose between versions. Keep other specifications in product details.",
+  },
+  "electronics-gadgets": {
+    supports: BOTH,
+    defaults: NONE,
+    suggested: BOTH,
+    labels: { colour: "Colour", size: "Configuration" },
+    swatch: true,
+    hint: "Use Configuration for storage and RAM together, for example 8GB / 256GB. Keep model, warranty, and contents in product details.",
+  },
+};
+
+/** Unknown or legacy industries stay usable without inventing new requirements. */
+const FLEXIBLE_VARIANT_CONFIG: VariantConfig = {
+  supports: BOTH,
+  defaults: NONE,
+  suggested: NONE,
+  labels: { colour: "Colour", size: "Option" },
+  swatch: true,
+  hint: "Add only the options that change the item a buyer receives.",
+};
+
+/**
+ * The two stored axes (`colorName` and `sizeLabel`) are reused for every industry.
+ * A selection narrows them to the attributes used by this product; without one,
+ * the industry defaults apply. An empty industry means apparel.
+ */
+export function variantRules(industry: string, selection?: Partial<VariantSelection> | null): VariantRules {
+  const key = industry || "apparel";
+  const config = isIndustry(key) ? VARIANT_CONFIG[key] : FLEXIBLE_VARIANT_CONFIG;
+  const active = selection
+    ? {
+        colour: config.supports.colour && Boolean(selection.colour),
+        size: config.supports.size && Boolean(selection.size),
+      }
+    : { ...config.defaults };
+  return {
+    ...config,
+    ...active,
+    variants: [
+      ...(active.colour ? (["colour"] as const) : []),
+      ...(active.size ? (["size"] as const) : []),
+    ],
+  };
 }
 
 export function variantLabels(industry: string) {
-  if (industry === "beauty-cosmetics") return { colour: "Shade", size: "Size or volume" };
-  if (industry === "furniture-hardware") return { colour: "Finish", size: "Size" };
-  return { colour: "Colour", size: "Size" };
+  return variantRules(industry).labels;
 }
 
 export function countryLabel(country: string) {

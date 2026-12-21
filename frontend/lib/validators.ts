@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { GENDERS } from "@/lib/types";
 import { normalizeGbPhone, normalizeKePhone } from "@/lib/phone";
-import { variantRules } from "@/lib/industries";
+import { variantLabels, variantRules } from "@/lib/industries";
 import { isValidStoreSlug, MAX_PRODUCT_IMAGES } from "@/lib/stores";
 import { safeWebUrl } from "@/lib/web-url";
 
@@ -60,6 +60,7 @@ export const productInputSchema = z.object({
   details: z.record(z.string().trim().max(2000)).optional(),
   listingKind: z.enum(["product", "service"]).default("product"),
   industry: z.string().trim().optional(),
+  variantAttributes: z.object({ colour: z.boolean(), size: z.boolean() }).optional(),
   departments: z
     .array(
       z.object({
@@ -103,15 +104,20 @@ export const productInputSchema = z.object({
 })
   .superRefine((value, context) => {
     if (value.listingKind === "service") return;
-    const rules = variantRules(value.industry || "apparel");
+    const industry = value.industry || "apparel";
+    const inferred = value.colors.length > 0 || value.sizes.length > 0
+    ? { colour: value.colors.length > 0, size: value.sizes.length > 0 }
+    : undefined;
+    const rules = variantRules(industry, value.variantAttributes ?? inferred);
+    const labels = variantLabels(industry);
     if (value.priceKes <= 0) {
       context.addIssue({ code: "custom", path: ["priceKes"], message: "Enter a price" });
     }
     if (rules.colour && value.colors.length < 1) {
-      context.addIssue({ code: "custom", path: ["colors"], message: "Add a colour" });
+      context.addIssue({ code: "custom", path: ["colors"], message: `Add a ${labels.colour.toLowerCase()}` });
     }
     if (rules.size && value.sizes.length < 1) {
-      context.addIssue({ code: "custom", path: ["sizes"], message: "Add a size" });
+      context.addIssue({ code: "custom", path: ["sizes"], message: `Add a ${labels.size.toLowerCase()}` });
     }
     if (value.images.length < 1) {
       context.addIssue({ code: "custom", path: ["images"], message: "Add a photo" });
@@ -161,7 +167,7 @@ export const productInputSchema = z.object({
           context.addIssue({
             code: "custom",
             path: ["stock"],
-            message: "Enter a quantity for every size and colour",
+            message: `Enter a quantity for every ${labels.size.toLowerCase()} and ${labels.colour.toLowerCase()}`,
           });
           return;
         }

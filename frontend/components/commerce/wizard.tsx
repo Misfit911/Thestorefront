@@ -8,9 +8,9 @@ import { Toast } from "@/components/commerce/toast";
 import { VariationEditor } from "@/components/commerce/variations";
 import { useActionLocks } from "@/lib/commerce/lock";
 import { isTerminalUploadSessionError, navigationConfirms, reconcileItemActions, shouldApplyEdit, studioExitRisk, type ItemActionState, type ReviewSaveState } from "@/lib/commerce/studio-sync";
-import { duplicateSizeMessage, emptyVariation, sellerFromVariations, type CommerceDraft, type ColourVariation, type SellerInput } from "@/lib/commerce/draft";
+import { duplicateSizeMessage, effectiveAttributes, emptyVariation, scopeVariations, sellerFromVariations, type CommerceDraft, type ColourVariation, type SellerInput } from "@/lib/commerce/draft";
 import { imageColourId, imagesForGroup, merchantGroups, mergeGroupSections, photoStepIssue, storedColourKey, type PhotoLimits, type PhotoStepIssue } from "@/lib/commerce/colour-groups";
-import { variantLabels } from "@/lib/industries";
+import { variantLabels, variantRules, type VariantSelection } from "@/lib/industries";
 import { formatMoney } from "@/lib/money";
 
 type ImageRow = { id: string; thumbKey: string; colourName: string; isBaseline: boolean; colourId?: string; sort?: number };
@@ -104,6 +104,12 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   publishQueueRef.current = publishQueue;
   itemActionStateRef.current = itemActionState;
   lockPendingRef.current = locks.pending;
+
+  function rulesFor(item: Item) {
+    return variantRules(industry, effectiveAttributes(item.seller));
+  }
+
+  
 
   async function refresh(id: string) {
     const json = await send<{ batch: Batch }>(`/api/studio/${slug}/batches/${id}`);
@@ -424,11 +430,12 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   }
 
   function updateVariations(sessionId: string, seller: SellerInput, variations: ColourVariation[]) {
-    const duplicate = duplicateSizeMessage(variations);
+    const rules = variantRules(industry, effectiveAttributes(seller));
+    const duplicate = rules.size ? duplicateSizeMessage(variations) : null;
     if (duplicate) setNotice({ kind: "warning", message: duplicate });
     const currentItem = batch?.items.find((entry) => entry.sessionId === sessionId);
-    const previous = mergeGroupSections(currentItem?.colours ?? [], seller.variations, [{ size: "", quantity: 1 }]);
-    const removed = previous.filter((entry) => entry.id && !variations.some((next) => next.id === entry.id));
+    const previous = rules.colour ? mergeGroupSections(currentItem?.colours ?? [], seller.variations, [{ size: "", quantity: 1 }]) : [];
+    const removed = rules.colour ? previous.filter((entry) => entry.id && !variations.some((next) => next.id === entry.id)) : [];
     setBatch((current) => {
       if (!current) return current;
       return {
@@ -444,6 +451,10 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       if (!section.id) continue;
       void send(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId, action: "remove-colour", colourId: section.id }) }).catch(() => undefined);
     }
+  }
+
+  function updateAttributes(sessionId: string, attributes: VariantSelection) {
+    updateSeller(sessionId, { attributes });
   }
 
   async function saveNotes(item: Item, seller: SellerInput) {
@@ -467,15 +478,17 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       setError(null);
       try {
         const prepared = batch.items.map((item) => {
-          const variations = mergeGroupSections(item.colours ?? [], item.seller.variations, [{ size: "", quantity: 1 }]);
-          return { item, seller: defaultStockIfEmpty(sellerFromVariations(item.seller, variations.length > 0 ? variations : item.seller.variations)) };
+          const rules = rulesFor(item);
+          const variations = rules.colour ? mergeGroupSections(item.colours ?? [], item.seller.variations, [{ size: "", quantity: 1 }]) : item.seller.variations;
+          const base = { ...item.seller, attributes: { colour: rules.colour, size: rules.size } };
+          return { item, seller: defaultStockIfEmpty(sellerFromVariations(base, variations.length > 0 ? variations : item.seller.variations)) };
         });
         setBatch((current) => current && { ...current, items: current.items.map((entry) => {
           const next = prepared.find((p) => p.item.sessionId === entry.sessionId);
           return next ? { ...entry, seller: next.seller } : entry;
         }) });
         for (const { item, seller } of prepared) {
-          const duplicate = duplicateSizeMessage(seller.variations);
+          const duplicate = variantRules(industry, seller.attributes).size ? duplicateSizeMessage(seller.variations) : null;
           if (duplicate) throw new Error(duplicate);
           await saveNotes(item, seller);
         }
@@ -537,7 +550,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
           if (invalid.size > 0) {
             setOpen(item.sessionId);
             window.setTimeout(() => cards.current[item.sessionId]?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
-            throw new Error(publishValidationMessage(invalid));
+            throw new Error(publishValidationMessage(invalid, industry));
           }
         } else if (body.action === "save") {
           if (openRef.current === item.sessionId) await flushReview.current?.();
@@ -610,7 +623,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       setPublishValidationIds((current) => new Set([...current, ...ids]));
       setCardNote((current) => ({
         ...current,
-        ...Object.fromEntries(invalidItems.map(({ item, invalid }) => [item.sessionId, { kind: "error" as const, message: publishValidationMessage(invalid) }])),
+        ...Object.fromEntries(invalidItems.map(({ item, invalid }) => [item.sessionId, { kind: "error" as const, message: publishValidationMessage(invalid, industry) }])),
       }));
       setNotice({ kind: "error", message: `Fix the highlighted fields in ${invalidItems.length === 1 ? "1 product" : `${invalidItems.length} products`} before publishing all.` });
       void openReview(ids[0]);
@@ -915,7 +928,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     <button
       type="button"
       disabled={bulkAction !== null}
-      className="h-8 shrink-0 whitespace-nowrap rounded-full bg-ink px-3 text-sm text-[#07111f] disabled:opacity-50"
+      className="h-8 shrink-0 whitespace-nowrap rounded-full bg-ink px-3 text-sm text-[var(--studio-active-text)] disabled:opacity-50"
       onClick={() => void publishAll()}
     >
       Publish all
@@ -1081,8 +1094,11 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
         <div className="space-y-4">
           {batch.items.map((item, index) => {
             const primary = item.images.find((image) => image.isBaseline) ?? item.images[0];
-            const merged = mergeGroupSections(item.colours ?? [], item.seller.variations, [{ size: "", quantity: 1 }]);
-            const sections = merged.length > 0 ? merged : [emptyVariation()];
+            const rules = variantRules(industry, effectiveAttributes(item.seller));
+            const base = variantRules(industry);
+            const merged = rules.colour ? mergeGroupSections(item.colours ?? [], item.seller.variations, [{ size: "", quantity: 1 }]) : item.seller.variations;
+            const scoped = rules.colour && rules.size ? merged : scopeVariations(merged, rules);
+            const sections = scoped.length > 0 ? scoped : [emptyVariation()];
             const media = sections.map((section) => {
               const group = (item.colours ?? []).find((colour) => colour.id === section.id);
               const photos = group ? imagesForGroup(item.images, group) : [];
@@ -1109,7 +1125,24 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                   Price
                   <input inputMode="decimal" className="mt-1 h-11 w-full rounded-lg border border-line bg-transparent px-3" value={priceText[item.sessionId] ?? (item.seller.priceKes ?? "")} onChange={(event) => { const text = event.target.value; setPriceText((current) => ({ ...current, [item.sessionId]: text })); const number = Number(text); updateSeller(item.sessionId, { priceKes: text.trim() === "" || !Number.isFinite(number) ? null : number }); }} />
                 </label>
-                <VariationEditor sections={sections} colourLabel={labels.colour} sizeLabel={labels.size} media={media} maxSections={photoLimits.maxColours} onPreview={(sectionIndex) => { const entry = media[sectionIndex]; if (entry && entry.images.length > 0) setGallery({ title: `${labels.colour} ${sectionIndex + 1}`, images: entry.images }); }} onChange={(variations) => updateVariations(item.sessionId, item.seller, variations)} />
+                <fieldset className="space-y-1 text-sm">
+                  <label className="flex min-h-11 items-center gap-2">
+                    <input type="checkbox" checked={rules.variants.length > 0} onChange={(event) => updateAttributes(item.sessionId, event.target.checked ? base.suggested : { colour: false, size: false })} />
+                    This product has options
+                  </label>
+                  {rules.variants.length > 0 ? (
+                    <div className="flex flex-wrap gap-x-4 pl-6">
+                      {(["colour", "size"] as const).map((axis) => (
+                        <label key={axis} className="flex min-h-11 items-center gap-2">
+                          <input type="checkbox" checked={rules[axis]} onChange={(event) => updateAttributes(item.sessionId, { colour: rules.colour, size: rules.size, [axis]: event.target.checked })} />
+                          {rules.labels[axis]}
+                        </label>
+                      ))}
+                      <p className="basis-full text-xs text-muted">{rules.hint}</p>
+                    </div>
+                  ) : null}
+                </fieldset>
+                <VariationEditor sections={sections} colourLabel={rules.labels.colour} sizeLabel={rules.labels.size} showColour={rules.colour} showSize={rules.size} media={rules.colour ? media : undefined} maxSections={photoLimits.maxColours} onPreview={(sectionIndex) => { const entry = media[sectionIndex]; if (rules.colour && entry && entry.images.length > 0) setGallery({ title: `${rules.labels.colour} ${sectionIndex + 1}`, images: entry.images }); }} onChange={(variations) => updateVariations(item.sessionId, item.seller, variations)} />
               </article>
             );
           })}
@@ -1262,7 +1295,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   </button>
   {draft ? (
     <details className="relative">
-      <summary className="grid h-11 cursor-pointer list-none place-items-center rounded-full bg-ink px-4 text-sm text-[#07111f]">
+      <summary className="grid h-11 cursor-pointer list-none place-items-center rounded-full bg-ink px-4 text-sm text-canvas">
         Publish
       </summary>
       <div className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-line bg-canvas p-1 text-sm shadow">

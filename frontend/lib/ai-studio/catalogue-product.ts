@@ -1,3 +1,4 @@
+import type { VariantSelection } from "@/lib/industries";
 import { DEMO_DELIVERY_RETURNS } from "@/lib/policy";
 import type { ProductInput } from "@/lib/validators";
 import type { GeneratedProductCopy } from "@/lib/ai-studio/generation";
@@ -22,10 +23,12 @@ export function catalogueProductInput(input: {
   seoTitle?: string;
   seoDescription?: string;
   marketing?: string;
+  variantAttributes?: VariantSelection;
 }): ProductInput {
   return {
     id: input.id,
     listingKind: "product",
+    variantAttributes: input.variantAttributes,
     name: input.copy.name,
     subtitle: input.copy.subtitle,
     description: input.copy.description,

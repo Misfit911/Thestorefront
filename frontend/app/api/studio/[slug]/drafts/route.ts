@@ -2,8 +2,9 @@ import { requireCommerce } from "@/lib/commerce/access";
 import { removeBatchItem } from "@/lib/commerce/batches";
 import { withIdempotency } from "@/lib/commerce/idempotency";
 import { approveDraftField, editDraft, publishDraft, readCommerceDraft, regenerateDraft, retryFailedDraft } from "@/lib/commerce/publish";
+import { approveField, draftNeedsAttention, effectiveAttributes, mergeGeneratedDraft, stockIsSellable, type CommerceDraft } from "@/lib/commerce/draft";
 import { saveUnfinishedSession } from "@/lib/ai-studio/save-generation";
-import type { CommerceDraft } from "@/lib/commerce/draft";
+// import type { CommerceDraft } from "@/lib/commerce/draft";
 import { GenerationActionError } from "@/lib/ai-studio/run-generation";
 
 export const runtime = "nodejs";

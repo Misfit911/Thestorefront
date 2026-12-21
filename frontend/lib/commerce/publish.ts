@@ -13,7 +13,7 @@ import { listProviders, providerSecret } from "@/lib/db/ai-studio";
 import { db } from "@/lib/db";
 import { aiGenerationJobs, productImages } from "@/lib/db/schema";
 import { applyNamedColourGroups, readUploadSession, replaceUploadDetails, retagOrphanPhotos } from "@/lib/db/ai-uploads";
-import { approveField, draftNeedsAttention, mergeGeneratedDraft, stockIsSellable, type CommerceDraft } from "@/lib/commerce/draft";
+import { approveField, draftNeedsAttention, effectiveAttributes, mergeGeneratedDraft, stockIsSellable, type CommerceDraft } from "@/lib/commerce/draft";
 import { canPublish } from "@/lib/commerce/access";
 import { publishFacebook, publishInstagram, recordWebsitePost } from "@/lib/commerce/instagram";
 import { variantRules } from "@/lib/industries";
@@ -111,7 +111,7 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
   const current = await readCommerceDraft(jobId);
   if (!current?.draft || !canReadSession(gate, current.generation.storeId)) throw new GenerationActionError("Draft was not found", 404);
   const shop = await getStoreById(current.generation.storeId);
-  const rules = variantRules(shop?.industry ?? "apparel");
+  const rules = variantRules(shop?.industry ?? "apparel", effectiveAttributes(current.draft));  
   const draft = channel === "draft"
     ? {
         ...current.draft,
@@ -127,8 +127,8 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
   if (channel !== "draft" && draftNeedsAttention(draft, rules)) {
     throw new GenerationActionError("Review every field marked verify before publishing.", 400);
   }
-  const colours = draft.colours.filter((colour) => colour.name.trim());
-  const fallbackSizes = draft.sizes.map((size) => size.trim()).filter(Boolean);
+  const colours = rules.colour ? draft.colours.filter((colour) => colour.name.trim()) : [];
+  const fallbackSizes = rules.size ? draft.sizes.map((size) => size.trim()).filter(Boolean) : [];
   const departments = draft.departments.filter((entry) => entry.department.trim() && entry.category.trim());
   const sizesForColourName = (name: string) => {
     const key = name.trim().toLowerCase();
@@ -138,12 +138,13 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
     if (rows.some((row) => !row.sizeLabel.trim())) return [""];
     return fallbackSizes;
   };
-  const unionSizes = [...new Set(colours.flatMap((colour) => sizesForColourName(colour.name)))];
-  const sizes = unionSizes.length > 0 ? unionSizes : fallbackSizes;
+  const variantColours = rules.colour ? colours : [{ name: "" }];
+  const unionSizes = rules.size ? [...new Set(variantColours.flatMap((colour) => sizesForColourName(colour.name)))] : [];
+  const sizes = rules.size ? (unionSizes.length > 0 ? unionSizes : fallbackSizes) : [];
   if (channel !== "draft") {
     const missingCore = !draft.name.trim() || !draft.subtitle.trim() || !draft.description.trim() || !draft.priceKes || departments.length === 0;
     const missingColour = rules.colour && colours.length === 0;
-    const missingSize = rules.size && colours.every((colour) => sizesForColourName(colour.name).length === 0);
+    const missingSize = rules.size && variantColours.every((colour) => sizesForColourName(colour.name).length === 0);
     if (missingCore || missingColour || missingSize) {
       throw new GenerationActionError("Name, subtitle, description, price, department, and a stock quantity are required.", 400);
     }
@@ -220,6 +221,7 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
       sizes: unionSizes.map((label) => ({ label })),
       stock,
     },
+    variantAttributes: effectiveAttributes(draft),
   });
   if (saved.alreadySaved) return { productId: saved.productId, results: [{ channel: "Shop", ok: true, detail: "Already saved." }], alreadySaved: true };
   await recordWebsitePost(gate.studio.storeId, saved.productId, website ? "published" : "draft", "", `website:${jobId}`);

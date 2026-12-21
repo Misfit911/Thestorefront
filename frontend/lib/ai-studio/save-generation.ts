@@ -4,6 +4,7 @@ import { generationSchema, keepKnownDepartments, nameWithoutColour, type Generat
 import { canSaveGeneratedProduct } from "@/lib/ai-studio/roles";
 import { GenerationActionError } from "@/lib/ai-studio/run-generation";
 import { canReadSession } from "@/lib/ai-studio/upload-actions";
+import { effectiveAttributes, readSellerInput } from "@/lib/commerce/draft";
 import type { StaffContext, StudioContext } from "@/lib/ai-studio/guard";
 import { db } from "@/lib/db";
 import {
@@ -20,7 +21,7 @@ import { addDepartment, deleteProduct, ensureCategory, StoreEditError, upsertPro
 import { getStoreById } from "@/lib/db/queries";
 import { aiStorageLedger } from "@/lib/db/schema";
 import sharp from "sharp";
-import { variantRules } from "@/lib/industries";
+import { variantRules, type VariantSelection } from "@/lib/industries";
 import { catalogueThumbKey, deleteObject, getObject, putObject, storageConfigured } from "@/lib/storage";
 import { CUSTOMS_SLUG, hasDepartmentRoom } from "@/lib/stores";
 import { productInputSchema } from "@/lib/validators";
@@ -70,6 +71,7 @@ export async function saveGeneratedCatalogue(
       sizes: { label: string }[];
       stock: { colourName: string; sizeLabel: string; quantity: number; hidden: boolean }[];
     };
+    variantAttributes?: VariantSelection;
     priceCents?: number;
   },
 ) {
@@ -145,6 +147,7 @@ export async function saveGeneratedCatalogue(
       seoTitle: body.seoTitle,
       seoDescription: body.seoDescription,
       marketing: body.marketing,
+      variantAttributes: body.variantAttributes,
     });
     const product = productInputSchema.safeParse({ ...input, industry: store.industry });
     if (!product.success) throw new GenerationActionError(product.error.issues[0]?.message ?? "Check the product details", 400);
@@ -239,15 +242,15 @@ export async function saveUnfinishedSession(gate: Gate, sessionId: string) {
   const store = await getStoreById(session.storeId);
   if (!store || store.slug === CUSTOMS_SLUG) throw new GenerationActionError("Add this product from the shop that sells it.", 400);
   if (!storageConfigured()) throw new GenerationActionError("Image storage is not configured", 503);
-  const rules = variantRules(store.industry);
+  const attributes = effectiveAttributes(readSellerInput(session.sellerInput));
+  const rules = variantRules(store.industry, attributes);
   const seller = session.sellerInput && typeof session.sellerInput === "object" ? (session.sellerInput as { notes?: string; priceKes?: number | null }) : {};
   const notes = (seller.notes || session.additionalPrompt || "").trim();
   const catalogue = await storeCatalogue(session.storeId);
   const first = catalogue[0];
   if (!first) throw new GenerationActionError("Add a department before saving this draft.", 400);
-  const namedColours = session.colours.filter((colour) => colour.name.trim() && colour.name.toLowerCase() !== "default");
-  const colours = rules.colour ? (session.colours.length > 0 ? session.colours : [{ name: "Default", hex: "#111111" }]) : namedColours;
-  const sizes = rules.size ? (session.sizes.length > 0 ? session.sizes : [{ label: "One size" }]) : session.sizes;
+  const colours = rules.colour ? (session.colours.length > 0 ? session.colours : [{ name: "Default", hex: "#111111" }]) : [];
+  const sizes = rules.size ? (session.sizes.length > 0 ? session.sizes : [{ label: "One size" }]) : [];
   const colourKeys = colours.length > 0 ? colours.map((colour) => colour.name) : [""];
   const sizeKeys = sizes.length > 0 ? sizes.map((size) => size.label) : [""];
   const stock = colourKeys.flatMap((colourName) =>
@@ -281,6 +284,7 @@ export async function saveUnfinishedSession(gate: Gate, sessionId: string) {
       images,
       departments: [{ department: first.slug, category }],
       active: false,
+      variantAttributes: attributes,
     });
     const product = productInputSchema.safeParse({ ...input, industry: store.industry });
     if (!product.success) throw new GenerationActionError(product.error.issues[0]?.message ?? "Check the product details", 400);

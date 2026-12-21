@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { commerceSystemPrompt, detailFields, variantRules } from "@/lib/industries";
+import { commerceSystemPrompt, detailFields, variantRules, type VariantSelection } from "@/lib/industries";
 
 export const generationSchema = z.object({
   name: z.string().trim().min(1).max(160),
@@ -140,22 +140,23 @@ export function buildCommerceGenerationRequest(input: {
   currency?: string;
   brandAllowed?: boolean;
   seller?: { sku?: string; variations?: { colour: string; sizes: { size: string; quantity: number | null }[] }[] };
+  attributes?: VariantSelection;
   colourGroups?: { id: string; name: string; imageIds: string[] }[];
   photos?: { id: string; groupId: string; primary: boolean }[];
 }) {
   const notes = (input.additionalPrompt ?? "").trim();
   const colours = input.colours ?? [];
-  const groups = input.colourGroups ?? [];
+  const industry = input.industry ?? "apparel";
+  const rules = variantRules(industry, input.attributes);
+  const groups = rules.colour && rules.swatch ? input.colourGroups ?? [] : [];
   const photos = input.photos ?? [];
   const departments = input.departments ?? [];
   const categories = (input.categories ?? []).filter((entry) => entry.names.length > 0);
-  const industry = input.industry ?? "apparel";
   const currency = (input.currency ?? "KES").trim() || "KES";
   const brandAllowed = input.brandAllowed === true;
-  const rules = variantRules(industry);
   const detailKeys = detailFields(industry).map((field) => field.key);
   const existing = {
-    colours: groups.length > 0 ? groups.map((group) => ({ id: group.id, name: group.name })) : colours,
+    colours: !rules.colour ? [] : groups.length > 0 ? groups.map((group) => ({ id: group.id, name: group.name })) : colours,
     priceKes: input.priceKes ?? null,
     sku: input.seller?.sku?.trim() || null,
   };
@@ -182,7 +183,7 @@ export function buildCommerceGenerationRequest(input: {
       ? colours.length > 1
         ? "The seller already added several colours. Keep those colours."
         : "Return exactly one colour. Suggest it from the photograph when the seller did not name one. Do not return a second colour."
-      : "Return colours only when a shade, finish, or colour is named in the notes or obvious in the photograph. An empty colours array is allowed.",
+      : "Return an empty colours array. The seller is not using a colour, shade, storage, or finish variant for this product.",
     "Categories. Return one departments object for each category that fits, one or more, at most 5. Reuse a listed name when it fits that department. Otherwise write one new short category name:",
     categories.length > 0 ? categories.map((entry) => `${entry.department}: ${entry.names.join(", ")}`).join("\n") : "None",
     "",
@@ -190,8 +191,13 @@ export function buildCommerceGenerationRequest(input: {
       ? "Return one JSON object with keys: name, subtitle, description, category, gender, kids, membersOnly, departments, tags, colours, priceKes, compareAtKes, badge, details."
       : "Return one JSON object with keys: name, subtitle, description, category, membersOnly, departments, tags, colours, priceKes, compareAtKes, badge, details. Do not include gender or kids.",
     `details uses only these keys: ${detailKeys.join(", ")}.`,
+    rules.variants.length > 0
+    ? `Variant attributes (${rules.variants.map((axis) => rules.labels[axis]).join(", ")}) are chosen by the seller. Keep other specifications in details and do not turn them into variants.`
+    : "This product has no variants. Do not return colours, sizes or stock.",
     "Do not include sizes or stock.",
-    groups.length > 0
+    !rules.colour
+      ? "colours must be an empty array."
+      : groups.length > 0
       ? "colours is an array of objects with id, name, and hex. Copy each group id. Each hex must be sampled from the product in that group's photographs — fabric, paint, finish, or shade — never from the background, backdrop, or surrounding scene."
       : "colours is an array of objects with name and hex. Each hex must be sampled from the product itself — fabric, paint, finish, or shade — never from the background, backdrop, or surrounding scene.",
     "departments is an array of objects with department and category. category repeats the category from the first departments object.",
