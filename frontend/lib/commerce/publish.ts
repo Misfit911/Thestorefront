@@ -19,8 +19,7 @@ import { publishFacebook, publishInstagram, recordWebsitePost } from "@/lib/comm
 import { variantRules } from "@/lib/industries";
 import { kesToCents } from "@/lib/money";
 import { getStoreById } from "@/lib/db/queries";
-import { productPath, siteOrigin } from "@/lib/site";
-import { finalizeCaptionForPublish, socialCaptionText } from "@/lib/social-captions";
+import { siteOrigin } from "@/lib/site";
 
 type Gate = { studio: Extract<StudioContext, { kind: "store" }>; staff: StaffContext; slug: string };
 
@@ -91,14 +90,7 @@ export function resolveGenerationFailureMessage(
   return next?.generation?.errorMessage || freshJob?.errorMessage || fallbackJob?.errorMessage || "Generation did not return product details.";
 }
 
-export async function regenerateDraft(
-  gate: Gate,
-  sessionId: string,
-  scope: string,
-  keys: string[],
-  idempotencyKey: string,
-  options?: { overwriteCaptions?: boolean },
-) {
+export async function regenerateDraft(gate: Gate, sessionId: string, scope: string, keys: string[], idempotencyKey: string) {
   const session = await readUploadSession(sessionId);
   if (!session || !canReadSession(gate, session.storeId)) throw new GenerationActionError("Draft was not found", 404);
   const shop = await getStoreById(session.storeId);
@@ -128,13 +120,11 @@ export async function regenerateDraft(
     throw new GenerationActionError(resolveGenerationFailureMessage(next, freshJob, started.job), 502);
   }
   if (!previous || scope === "all") {
-    const merged = previous
-      ? mergeGeneratedDraft(previous, next.draft, "all", [], industry, options)
-      : next.draft;
+    const merged = previous ? mergeGeneratedDraft(previous, next.draft, "all", [], industry) : next.draft;
     if (previous) await editDraft(gate, started.job.id, merged);
     return { ...next, draft: merged };
   }
-  const merged = mergeGeneratedDraft(previous, next.draft, scope, keys, industry, options);
+  const merged = mergeGeneratedDraft(previous, next.draft, scope, keys, industry);
   await editDraft(gate, started.job.id, merged);
   return { ...next, draft: merged };
 }
@@ -157,9 +147,6 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
   const website = channel === "website" || channel === "all";
   const instagram = channel === "instagram" || channel === "all";
   const facebook = channel === "facebook" || channel === "all";
-  if ((instagram || facebook) && !website) {
-    throw new GenerationActionError("Publish this product to the shop first before posting to social channels.", 400);
-  }
   if (channel !== "draft" && draftNeedsAttention(draft, rules)) {
     throw new GenerationActionError("Review every field marked verify before publishing.", 400);
   }
@@ -237,7 +224,6 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
     seoTitle: draft.seoTitle,
     seoDescription: draft.seoDescription,
     marketing: draft.marketing || undefined,
-    socialCaptions: draft.socialCaptions,
     details: draft.details,
     imageLinks: draft.imageLinks ?? [],
     priceCents: kesToCents(draft.priceKes ?? 1),
@@ -248,50 +234,27 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
     },
     variantAttributes: effectiveAttributes(draft),
   });
-  if (saved.alreadySaved) return { productId: saved.productId, results: [{ channel: "Shop", provider: "website", ok: true, detail: "Already saved." }], alreadySaved: true };
+  if (saved.alreadySaved) return { productId: saved.productId, results: [{ channel: "Shop", ok: true, detail: "Already saved." }], alreadySaved: true };
   await recordWebsitePost(gate.studio.storeId, saved.productId, website ? "published" : "draft", "", `website:${jobId}`);
-  const results: { channel: string; provider: string; ok: boolean; skipped?: boolean; detail: string }[] = [
-    { channel: "Shop", provider: "website", ok: true, detail: website ? "Published on the shop." : "Saved as a draft." },
+  const results: { channel: string; ok: boolean; detail: string }[] = [
+    { channel: "Shop", ok: true, detail: website ? "Published on the shop." : "Saved as a draft." },
   ];
   if (instagram || facebook) {
     const images = await db.select({ image: productImages.image }).from(productImages).where(eq(productImages.productId, saved.productId));
     const imageKeys = images.map((row) => row.image).filter(Boolean);
-    const shopUrl = `${siteOrigin()}${productPath(gate.slug, saved.productId)}`;
-    const fallback = {
-      listingKind: "product" as const,
-      name: draft.name,
-      subtitle: draft.subtitle,
-      description: draft.description,
-      priceMajor: draft.priceKes && draft.priceKes > 0 ? draft.priceKes : null,
-      currency: shop?.currency || "KES",
-    };
+    const captionBase = (draft.marketing ?? "").trim() || [draft.name, draft.subtitle, draft.description, `KES ${(draft.priceKes ?? 0).toLocaleString("en-KE")}`].filter(Boolean).join("\n\n");
+    const caption = `${captionBase}\n\n${siteOrigin()}/${gate.slug}/p/${saved.productId}`;
     if (instagram) {
-      if (!imageKeys.length) {
-        results.push({ channel: "Instagram", provider: "instagram", ok: false, detail: "Instagram needs a photograph." });
-      } else {
-        const finalized = finalizeCaptionForPublish("instagram", socialCaptionText(draft.socialCaptions, "instagram"), shopUrl, fallback);
-        if (!finalized.ok) {
-          results.push({ channel: "Instagram", provider: "instagram", ok: false, detail: finalized.errors.join(" ") });
-        } else {
-          const posted = await publishInstagram({ storeId: gate.studio.storeId, productId: saved.productId, imageKeys, caption: finalized.caption, operationKey: `instagram:${jobId}` });
-          const skipped = "skipped" in posted && posted.skipped === true;
-          results.push({ channel: "Instagram", provider: "instagram", ok: posted.ok === true, ...(skipped ? { skipped: true } : {}), detail: "detail" in posted && posted.detail ? posted.detail : posted.ok ? "Posted to Instagram." : "Instagram is not connected." });
-        }
-      }
+      const posted = imageKeys.length
+        ? await publishInstagram({ storeId: gate.studio.storeId, productId: saved.productId, imageKeys, caption, operationKey: `instagram:${jobId}` })
+        : { ok: false as const, detail: "Instagram needs a photograph." };
+      results.push({ channel: "Instagram", ok: posted.ok === true, detail: "detail" in posted && posted.detail ? posted.detail : posted.ok ? "Posted to Instagram." : "Instagram is not connected." });
     }
     if (facebook) {
-      if (!imageKeys.length) {
-        results.push({ channel: "Facebook", provider: "facebook", ok: false, detail: "Facebook needs a photograph." });
-      } else {
-        const finalized = finalizeCaptionForPublish("facebook", socialCaptionText(draft.socialCaptions, "facebook"), shopUrl, fallback);
-        if (!finalized.ok) {
-          results.push({ channel: "Facebook", provider: "facebook", ok: false, detail: finalized.errors.join(" ") });
-        } else {
-          const posted = await publishFacebook({ storeId: gate.studio.storeId, productId: saved.productId, imageKeys, caption: finalized.caption, operationKey: `facebook:${jobId}` });
-          const skipped = "skipped" in posted && posted.skipped === true;
-          results.push({ channel: "Facebook", provider: "facebook", ok: posted.ok === true, ...(skipped ? { skipped: true } : {}), detail: "detail" in posted && posted.detail ? posted.detail : posted.ok ? "Posted to Facebook." : "Facebook is not connected." });
-        }
-      }
+      const posted = imageKeys.length
+        ? await publishFacebook({ storeId: gate.studio.storeId, productId: saved.productId, imageKeys, caption, operationKey: `facebook:${jobId}` })
+        : { ok: false as const, detail: "Facebook needs a photograph." };
+      results.push({ channel: "Facebook", ok: posted.ok === true, detail: "detail" in posted && posted.detail ? posted.detail : posted.ok ? "Posted to Facebook." : "Facebook is not connected." });
     }
   }
   return { productId: saved.productId, results };

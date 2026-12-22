@@ -26,7 +26,6 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     instagram?: boolean;
     channel?: "draft" | "website" | "instagram" | "facebook" | "all";
     idempotencyKey?: string;
-    overwriteCaptions?: boolean;
   } | null;
   try {
     if (body?.action === "edit" && body.jobId && body.draft) {
@@ -44,9 +43,7 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     if (body?.action === "regenerate" && body.sessionId) {
       const key = body.idempotencyKey?.trim() || request.headers.get("idempotency-key")?.trim();
       if (!key) return Response.json({ error: "This generation needs an idempotency key." }, { status: 400 });
-      const result = await regenerateDraft(access.gate, body.sessionId, body.scope ?? "all", body.keys ?? [], key, {
-        overwriteCaptions: body.overwriteCaptions === true,
-      });
+      const result = await regenerateDraft(access.gate, body.sessionId, body.scope ?? "all", body.keys ?? [], key);
       return Response.json({ draft: result.draft, result });
     }
     if (body?.action === "discard" && body.batchId && body.sessionId) {

@@ -1,5 +1,4 @@
 import type { BookingMeta, ServiceMeta } from "@/lib/services";
-import type { SocialCaptions } from "@/lib/social-captions";
 
 export type Department = string;
 
@@ -115,7 +114,6 @@ export type Product = {
   seoDescription?: string;
   listingKind?: "product" | "service";
   serviceMeta?: ServiceMeta;
-  socialCaptions?: SocialCaptions;
 };
 
 export type StorefrontPayload = {

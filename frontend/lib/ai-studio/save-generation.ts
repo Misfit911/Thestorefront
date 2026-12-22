@@ -25,7 +25,6 @@ import { variantRules, type VariantSelection } from "@/lib/industries";
 import { catalogueThumbKey, deleteObject, getObject, putObject, storageConfigured } from "@/lib/storage";
 import { CUSTOMS_SLUG, hasDepartmentRoom } from "@/lib/stores";
 import { productInputSchema } from "@/lib/validators";
-import type { SocialCaptions } from "@/lib/social-captions";
 
 type Gate = { studio: StudioContext; staff: StaffContext };
 
@@ -66,7 +65,6 @@ export async function saveGeneratedCatalogue(
     seoTitle?: string;
     seoDescription?: string;
     marketing?: string;
-    socialCaptions?: SocialCaptions;
     details?: Record<string, string>;
     imageLinks?: { colorName: string; links: string[] }[];
     variants?: {
@@ -150,7 +148,6 @@ export async function saveGeneratedCatalogue(
       seoTitle: body.seoTitle,
       seoDescription: body.seoDescription,
       marketing: body.marketing,
-      ...(body.socialCaptions !== undefined ? { socialCaptions: body.socialCaptions } : {}),
       ...(body.details !== undefined ? { details: sanitizeDetailsForIndustry(body.details, store.industry) } : {}),
       variantAttributes: body.variantAttributes,
     });

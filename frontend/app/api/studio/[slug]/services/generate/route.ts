@@ -1,14 +1,20 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { cookies } from "next/headers";
+import sharp from "sharp";
 import { z } from "zod";
 import { decryptSecret } from "@/lib/ai-studio/crypto";
 import { providerSequence } from "@/lib/ai-studio/fallback";
-import { loadOptionalStoreImage } from "@/lib/ai-studio/generate-captions";
-import { authorizeStoreEditor } from "@/lib/commerce/editor-auth";
+import { readStaffContext } from "@/lib/ai-studio/guard";
+import { canGenerate } from "@/lib/ai-studio/roles";
+import { ADMIN_COOKIE, readStoreSession, STORE_ADMIN_COOKIE, verifyPlatformSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { listProviders, providerSecret } from "@/lib/db/ai-studio";
-import { stores } from "@/lib/db/schema";
+import { getStoreBySlug } from "@/lib/db/queries";
+import { aiStorageLedger, productImages, products, stores } from "@/lib/db/schema";
+import { isSafeObjectKey } from "@/lib/images";
 import { buildServiceGenerationRequest, parseServiceAiOutput, SERVICE_AI_RESPONSE_SCHEMA } from "@/lib/services";
-import { SOCIAL_PLATFORM_IDS } from "@/lib/social-captions";
+import { getObject } from "@/lib/storage";
+import { CUSTOMS_SLUG } from "@/lib/stores";
 
 export const runtime = "nodejs";
 
@@ -17,9 +23,6 @@ const bodySchema = z.object({
   category: z.string().trim().min(1, "Select a category first").max(120),
   notes: z.string().trim().max(4000).optional().default(""),
   imageKey: z.string().trim().max(300).optional().nullable(),
-  priceMajor: z.number().finite().min(0).max(10_000_000).nullable().optional(),
-  currency: z.string().trim().max(12).optional(),
-  connectedPlatforms: z.array(z.enum(SOCIAL_PLATFORM_IDS)).max(SOCIAL_PLATFORM_IDS.length).optional(),
   existing: z
     .object({
       name: z.string().max(160).optional(),
@@ -36,6 +39,28 @@ const bodySchema = z.object({
     .optional(),
 });
 
+async function authorizeStoreEditor(slug: string) {
+  if (!slug || slug === CUSTOMS_SLUG) {
+    return { ok: false as const, status: 404, error: "This shop cannot generate service details" };
+  }
+  const store = await getStoreBySlug(slug);
+  if (!store) return { ok: false as const, status: 404, error: "Shop was not found" };
+
+  const jar = await cookies();
+  if (await verifyPlatformSession(jar.get(ADMIN_COOKIE)?.value)) {
+    return { ok: true as const, store };
+  }
+  const staff = await readStaffContext("either");
+  if (staff?.storeId === store.id && canGenerate(staff.role)) {
+    return { ok: true as const, store };
+  }
+  const session = await readStoreSession(jar.get(STORE_ADMIN_COOKIE)?.value);
+  if (session && session.storeId === store.id && store.adminAccessEnabled && store.slug === session.slug) {
+    return { ok: true as const, store };
+  }
+  return { ok: false as const, status: 401, error: "Sign in to this store to generate service details" };
+}
+
 function sanitizeErrorMessage(error: unknown, apiKey?: string): string {
   const raw = error instanceof Error ? error.message : String(error ?? "Provider request failed");
   let cleaned = raw.trim().slice(0, 400);
@@ -51,9 +76,41 @@ function geminiThinking(model: string, minimal: import("@google/genai").Thinking
   return {};
 }
 
+async function loadOptionalServiceImage(storeId: string, imageKey: string | null | undefined): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  if (!imageKey) return null;
+  const trimmed = imageKey.trim();
+  if (!trimmed || trimmed.startsWith("http") || trimmed.startsWith("/")) return null;
+  if (!isSafeObjectKey(trimmed)) return null;
+
+  const [ownedLedger] = await db
+    .select({ id: aiStorageLedger.id })
+    .from(aiStorageLedger)
+    .where(and(eq(aiStorageLedger.storeId, storeId), eq(aiStorageLedger.storageKey, trimmed)))
+    .limit(1);
+
+  const [ownedProductImage] = ownedLedger
+    ? [ownedLedger]
+    : await db
+        .select({ id: productImages.id })
+        .from(productImages)
+        .innerJoin(products, eq(products.id, productImages.productId))
+        .where(and(eq(products.storeId, storeId), eq(productImages.image, trimmed)))
+        .limit(1);
+
+  if (!ownedProductImage) return null;
+  const stored = await getObject(trimmed).catch(() => null);
+  if (!stored) return null;
+  const resized = await sharp(Buffer.from(stored.bytes))
+    .rotate()
+    .resize({ width: 1024, height: 1024, fit: "inside", withoutEnlargement: true })
+    .webp({ quality: 82 })
+    .toBuffer();
+  return { buffer: resized, mimeType: "image/webp" };
+}
+
 export async function POST(request: Request, context: { params: Promise<{ slug: string }> }) {
   const { slug } = await context.params;
-  const access = await authorizeStoreEditor(slug, "generate service details");
+  const access = await authorizeStoreEditor(slug);
   if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
 
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
@@ -75,7 +132,7 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     .from(stores)
     .where(eq(stores.id, access.store.id))
     .limit(1);
-  const image = await loadOptionalStoreImage(access.store.id, parsed.data.imageKey);
+  const image = await loadOptionalServiceImage(access.store.id, parsed.data.imageKey);
   const prompt = buildServiceGenerationRequest({
     industry: access.store.industry || "general-merchandise",
     department: parsed.data.department,
@@ -84,9 +141,6 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     storeName: access.store.companyName,
     storeDescription: access.store.description,
     storePrompt: promptRow?.storePrompt,
-    priceMajor: parsed.data.priceMajor,
-    currency: parsed.data.currency || access.store.currency,
-    connectedPlatforms: parsed.data.connectedPlatforms,
     existing: parsed.data.existing,
   });
 

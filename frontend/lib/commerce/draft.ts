@@ -12,13 +12,6 @@ import {
 } from "@/lib/industries";
 import { DEMO_DELIVERY_RETURNS } from "@/lib/policy";
 import { planOffer, productCap } from "@/lib/plans";
-import {
-  cleanGeneratedCaption,
-  mergeSocialCaptionsWithoutOverwrite,
-  SOCIAL_PLATFORM_IDS,
-  type SocialCaptions,
-  type SocialPlatform,
-} from "@/lib/social-captions";
 
 export type FieldSource = "provided" | "generated" | "verify" | "missing" | "approved" | "edited" | "defaulted";
 
@@ -63,7 +56,6 @@ export type CommerceDraft = {
   seoTitle: string;
   seoDescription: string;
   marketing: string;
-  socialCaptions?: SocialCaptions;
   details: Record<string, string>;
   detailSources?: Record<string, FieldSource>;
   imageLinks: { colorName: string; links: string[] }[];
@@ -507,13 +499,6 @@ const modelSchema = z.object({
   seoTitle: z.string().trim().max(160).optional().default(""),
   seoDescription: z.string().trim().max(300).optional().default(""),
   marketing: z.string().trim().max(2000).optional().default(""),
-  socialCaptions: z
-    .object({
-      instagram: z.string().trim().max(2200).optional(),
-      facebook: z.string().trim().max(63206).optional(),
-    })
-    .optional()
-    .default({}),
   details: z.record(z.string().trim().max(2000)).optional().default({}),
   barcode: z.string().trim().max(80).optional().default(""),
   weight: z.string().trim().max(40).optional().default(""),
@@ -720,22 +705,6 @@ function coerceModel(raw: unknown) {
   } else {
     record.details = {};
   }
-  if (record.socialCaptions && typeof record.socialCaptions === "object" && !Array.isArray(record.socialCaptions)) {
-    const cleanCaptions: Partial<Record<SocialPlatform, string>> = {};
-    const rawCaptions = record.socialCaptions as Record<string, unknown>;
-    for (const platform of SOCIAL_PLATFORM_IDS) {
-      const value = rawCaptions[platform];
-      if (typeof value === "string" && value.trim()) {
-        cleanCaptions[platform] = cleanGeneratedCaption(platform, value);
-      } else if (value && typeof value === "object" && "text" in value && typeof (value as { text?: unknown }).text === "string") {
-        const text = (value as { text: string }).text;
-        if (text.trim()) cleanCaptions[platform] = cleanGeneratedCaption(platform, text);
-      }
-    }
-    record.socialCaptions = cleanCaptions;
-  } else {
-    record.socialCaptions = {};
-  }
   const limits: Record<string, number> = { name: 160, subtitle: 160, description: 4000, category: 80, seoTitle: 160, seoDescription: 300, marketing: 2000, barcode: 80, weight: 40, sku: 80 };
   for (const [key, limit] of Object.entries(limits)) {
     if (typeof record[key] === "string") record[key] = record[key].trim().slice(0, limit);
@@ -769,7 +738,6 @@ export function draftFromModel(raw: unknown, seller: SellerInput, industry = "ap
         seoTitle: "",
         seoDescription: "",
         marketing: "",
-        socialCaptions: {},
         details: {},
         barcode: "",
         weight: "",
@@ -879,15 +847,6 @@ export function draftFromModel(raw: unknown, seller: SellerInput, industry = "ap
     marketing: text(model.marketing).length > 0 ? "generated" : "missing",
     details: hasSellerDetails ? "provided" : hasAnyDetails ? "generated" : "missing",
   };
-  const socialCaptions: SocialCaptions = {};
-  for (const platform of SOCIAL_PLATFORM_IDS) {
-    const captionText = model.socialCaptions?.[platform]?.trim();
-    if (captionText) {
-      socialCaptions[platform] = { text: cleanGeneratedCaption(platform, captionText), edited: false };
-    }
-  }
-  const hasSocialCaptions = Object.keys(socialCaptions).length > 0;
-  fields.socialCaptions = hasSocialCaptions ? "generated" : "missing";
   return {
     name: text(model.name),
     subtitle: text(model.subtitle),
@@ -910,7 +869,6 @@ export function draftFromModel(raw: unknown, seller: SellerInput, industry = "ap
     seoTitle: text(model.seoTitle),
     seoDescription: text(model.seoDescription),
     marketing: text(model.marketing),
-    ...(hasSocialCaptions ? { socialCaptions } : { socialCaptions: {} }),
     details,
     ...(hasAnyDetails ? { detailSources } : {}),
     imageLinks: [],
@@ -919,7 +877,7 @@ export function draftFromModel(raw: unknown, seller: SellerInput, industry = "ap
   };
 }
 
-const COPY_KEYS = ["name", "subtitle", "description", "seoTitle", "seoDescription", "marketing", "socialCaptions", "badge", "tags", "gender", "kids", "membersOnly", "departments", "compareAtKes", "barcode", "weight", "priceKes", "colours", "sizes", "stock", "sku", "details"] as const;
+const COPY_KEYS = ["name", "subtitle", "description", "seoTitle", "seoDescription", "marketing", "badge", "tags", "gender", "kids", "membersOnly", "departments", "compareAtKes", "barcode", "weight", "priceKes", "colours", "sizes", "stock", "sku", "details"] as const;
 
 function mergeColourRows(previous: CommerceDraft["colours"], incoming: CommerceDraft["colours"]) {
   const claimed = new Set<string>();
@@ -941,14 +899,7 @@ function isConfirmedSource(source: FieldSource | undefined) {
   return source === "provided" || source === "edited" || source === "approved";
 }
 
-export function mergeGeneratedDraft(
-  previous: CommerceDraft,
-  next: CommerceDraft,
-  scope: string,
-  keys: string[],
-  industry?: string,
-  options?: { overwriteCaptions?: boolean },
-) {
+export function mergeGeneratedDraft(previous: CommerceDraft, next: CommerceDraft, scope: string, keys: string[], industry?: string) {
   const requested = scope === "all" ? [...COPY_KEYS] : scope === "selected" ? keys : [scope === "description" ? "description" : scope];
   const draft: CommerceDraft = { ...previous, fields: { ...previous.fields } };
   const record = draft as unknown as Record<string, unknown>;
@@ -1013,21 +964,6 @@ export function mergeGeneratedDraft(
         : "missing";
       continue;
     }
-    if (key === "socialCaptions") {
-      const incomingCaptions: Partial<Record<SocialPlatform, string>> = {};
-      for (const platform of SOCIAL_PLATFORM_IDS) {
-        const entry = next.socialCaptions?.[platform];
-        if (entry?.text?.trim()) incomingCaptions[platform] = entry.text;
-      }
-      const merged = mergeSocialCaptionsWithoutOverwrite(previous.socialCaptions, incomingCaptions, {
-        overwriteEdited: options?.overwriteCaptions === true,
-      });
-      draft.socialCaptions = merged;
-      const hasAny = SOCIAL_PLATFORM_IDS.some((platform) => Boolean(merged[platform]?.text?.trim()));
-      const hasEdited = SOCIAL_PLATFORM_IDS.some((platform) => Boolean(merged[platform]?.edited && merged[platform]?.text?.trim()));
-      draft.fields.socialCaptions = hasEdited ? "edited" : hasAny ? "generated" : "missing";
-      continue;
-    }
     // Never erase an existing price with null on retry/regeneration.
     if (key === "priceKes" && previous.priceKes != null && next.priceKes == null) continue;
     // On full regeneration, protect any field the merchant already provided, edited, or approved.
@@ -1085,7 +1021,7 @@ export function extractModelJson(raw: string) {
   }
 }
 
-const OPTIONAL_FIELDS = new Set(["badge", "compareAtKes", "membersOnly", "barcode", "weight", "sku", "seoTitle", "seoDescription", "marketing", "socialCaptions", "tags", "deliveryReturns", "gender", "kids", "details"]);
+const OPTIONAL_FIELDS = new Set(["badge", "compareAtKes", "membersOnly", "barcode", "weight", "sku", "seoTitle", "seoDescription", "marketing", "tags", "deliveryReturns", "gender", "kids", "details"]);
 
 /**
  * Builds the complete colour × size stock payload expected by `productInputSchema`

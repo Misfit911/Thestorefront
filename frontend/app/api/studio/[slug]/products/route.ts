@@ -1,7 +1,7 @@
 import { revalidatePath, revalidateTag } from "next/cache";
 import { and, asc, eq } from "drizzle-orm";
-import { authorizeCommerceOrStoreAdmin } from "@/lib/commerce/editor-auth";
-import { publishSavedProduct, publishedChannelsForProduct, type PublishChannelResult } from "@/lib/commerce/instagram";
+import { requireCommerce, canPublish } from "@/lib/commerce/access";
+import { publishSavedProduct } from "@/lib/commerce/instagram";
 import { listStudioProducts } from "@/lib/commerce/product-list";
 import { withIdempotency } from "@/lib/commerce/idempotency";
 import { db } from "@/lib/db";
@@ -17,22 +17,21 @@ export const runtime = "nodejs";
 
 export async function GET(request: Request, context: { params: Promise<{ slug: string }> }) {
   const { slug } = await context.params;
-  const access = await authorizeCommerceOrStoreAdmin(slug);
+  const access = await requireCommerce(slug);
   if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
   const url = new URL(request.url);
   const id = url.searchParams.get("id");
   if (id) {
     const [product] = await db.select().from(products).where(and(eq(products.id, id), eq(products.storeId, access.store.id))).limit(1);
     if (!product) return Response.json({ error: "Product was not found" }, { status: 404 });
-    const [colors, sizes, stock, images, departments, publishedChannels] = await Promise.all([
+    const [colors, sizes, stock, images, departments] = await Promise.all([
       db.select().from(productColors).where(eq(productColors.productId, id)).orderBy(asc(productColors.sort)),
       db.select().from(productSizes).where(eq(productSizes.productId, id)).orderBy(asc(productSizes.sort)),
       db.select().from(productInventory).where(eq(productInventory.productId, id)),
       db.select().from(productImages).where(eq(productImages.productId, id)).orderBy(asc(productImages.sort)),
       db.select().from(productDepartments).where(eq(productDepartments.productId, id)),
-      publishedChannelsForProduct(access.store.id, id),
     ]);
-    return Response.json({ product, colors, sizes, stock, images, departments, publishedChannels, industry: access.store.industry });
+    return Response.json({ product, colors, sizes, stock, images, departments, industry: access.store.industry });
   }
   const list = await listStudioProducts(access.store.id, {
     q: url.searchParams.get("q") ?? "",
@@ -46,8 +45,9 @@ export async function GET(request: Request, context: { params: Promise<{ slug: s
 
 export async function POST(request: Request, context: { params: Promise<{ slug: string }> }) {
   const { slug } = await context.params;
-  const access = await authorizeCommerceOrStoreAdmin(slug, { requirePublish: true });
+  const access = await requireCommerce(slug);
   if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
+  if (!canPublish(access.gate.staff.role)) return Response.json({ error: "Only an owner or administrator can change products." }, { status: 403 });
   if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) {
     return storeProductPhoto(request);
   }
@@ -62,25 +62,13 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     idempotencyKey?: string;
     product?: unknown;
     channel?: string;
-    retryChannels?: string[];
-    confirmRepost?: boolean;
   } | null;
   if (!body?.action) return Response.json({ error: "Choose an action" }, { status: 400 });
   const key = body.idempotencyKey || request.headers.get("idempotency-key") || "";
-  const result = await withIdempotency<{
-    ok?: boolean;
-    error?: string;
-    id?: string;
-    priceKes?: number;
-    active?: boolean;
-    results?: PublishChannelResult[];
-    publishedChannels?: string[];
-    needsRepostConfirm?: boolean;
-    alreadyPublishedChannels?: string[];
-  }>({
+  const result = await withIdempotency<{ ok?: boolean; error?: string; id?: string; priceKes?: number; active?: boolean; results?: { channel: string; ok: boolean; detail: string }[] }>({
     key,
     storeId: access.store.id,
-    userId: access.actorId,
+    userId: access.gate.staff.userId,
     operation: `product.${body.action}`,
     payload: body,
     run: async () => {
@@ -107,62 +95,30 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
           const parsed = productInputSchema.safeParse({ ...(body.product as object), industry: access.store.industry });
           if (!parsed.success) return { status: 400, body: { error: parsed.error.issues[0]?.message ?? "Check the product" } };
           if (!parsed.data.id) return { status: 400, body: { error: "Product was not found" } };
-          const retryChannels = Array.isArray(body.retryChannels)
-            ? body.retryChannels.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
-            : undefined;
-          const retryWebsite = retryChannels?.some((item) => item === "website" || item === "shop") ?? false;
-          const website =
-            retryChannels && retryChannels.length > 0
-              ? retryWebsite
-              : publishChannel === "website" || publishChannel === "all";
+          const website = publishChannel === "website" || publishChannel === "all";
           const departments: { department: string; category: string }[] = [];
           for (const entry of parsed.data.departments) {
             departments.push({ department: entry.department, category: await ensureCategory(access.store.id, entry.department, entry.category) });
           }
-          const [existingRow] = await db
-            .select({ active: products.active })
-            .from(products)
-            .where(and(eq(products.id, parsed.data.id), eq(products.storeId, access.store.id)))
-            .limit(1);
-          const isCurrentlyLive = existingRow?.active === true;
-          const savedActive = body.action === "publish" ? (website || isCurrentlyLive || parsed.data.active) : parsed.data.active;
-          const saved = { ...parsed.data, departments, active: savedActive };
+          const saved = { ...parsed.data, departments, active: website || parsed.data.active };
           await upsertProduct(access.store.id, saved);
           if (body.action === "publish" && publishChannel) {
             const published = await publishSavedProduct({
               storeId: access.store.id,
               slug,
               productId: parsed.data.id,
-              listingKind: saved.listingKind === "service" ? "service" : "product",
-              active: savedActive,
-              currency: access.store.currency || "KES",
               name: saved.name,
               subtitle: saved.subtitle,
               description: saved.description,
               priceKes: saved.priceKes,
               marketing: saved.marketing ?? "",
-              socialCaptions: saved.socialCaptions,
               imageKeys: saved.images.map((image) => image.image),
               channel: publishChannel,
-              retryChannels,
-              confirmRepost: body.confirmRepost === true,
               operationKey: key,
             });
-            return {
-              status: 200,
-              body: {
-                ok: !published.needsRepostConfirm,
-                id: parsed.data.id,
-                active: published.active,
-                results: published.results,
-                publishedChannels: published.alreadyPublishedChannels ?? [],
-                ...(published.needsRepostConfirm
-                  ? { needsRepostConfirm: true, alreadyPublishedChannels: published.alreadyPublishedChannels ?? [] }
-                  : {}),
-              },
-            };
+            return { status: 200, body: { ok: true, id: parsed.data.id, active: published.active, results: published.results } };
           }
-          return { status: 200, body: { ok: true, id: parsed.data.id, active: savedActive, priceKes: shillingsFromCents(Math.round(parsed.data.priceKes * 100)) } };
+          return { status: 200, body: { ok: true, id: parsed.data.id, priceKes: shillingsFromCents(Math.round(parsed.data.priceKes * 100)) } };
         }
         return { status: 400, body: { error: "Choose an action" } };
       } catch (error) {

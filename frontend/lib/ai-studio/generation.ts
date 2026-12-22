@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { aiDetailFields, commerceSystemPrompt, detailFields, variantRules, type VariantSelection } from "@/lib/industries";
-import { buildSocialCaptionPromptRules, SOCIAL_PLATFORM_IDS } from "@/lib/social-captions";
 
 export const generationSchema = z.object({
   name: z.string().trim().min(1).max(160),
@@ -201,8 +200,8 @@ export function buildCommerceGenerationRequest(input: {
     "Return colours with id, name, hex (one per group; copy each id exactly).",
   ].filter(Boolean).join("\n");
   const keys = rules.colour && industry === "apparel"
-    ? "name, subtitle, description, category, gender, kids, departments, tags, colours, priceKes, seoTitle, seoDescription, details, socialCaptions"
-    : "name, subtitle, description, category, departments, tags, colours, priceKes, seoTitle, seoDescription, details, socialCaptions";
+    ? "name, subtitle, description, category, gender, kids, departments, tags, colours, priceKes, seoTitle, seoDescription, details"
+    : "name, subtitle, description, category, departments, tags, colours, priceKes, seoTitle, seoDescription, details";
   const sellerSizes = (input.seller?.sizes?.length ? input.seller.sizes : input.sizes).filter((s) => s.trim());
   const sellerFacts: string[] = [];
   if (input.seller?.sku?.trim()) sellerFacts.push(`SKU: ${input.seller.sku.trim()}`);
@@ -227,8 +226,6 @@ export function buildCommerceGenerationRequest(input: {
         : "Note at most one clearly visible colour observed in the photograph; do not treat it as the list of available variants."
       : "colours must be an empty array.",
     `Return JSON with keys: ${keys}.`,
-    `socialCaptions is an object with keys: ${SOCIAL_PLATFORM_IDS.join(", ")}.`,
-    buildSocialCaptionPromptRules("product", SOCIAL_PLATFORM_IDS, { priceMajor: input.priceKes, currency }),
     `Do not include sizes, stock, SKU, compare-at price, condition, expiry, warranty, dimensions, weight, capacity, pack quantity, contents, ingredients, or SPF.${rules.colour && industry === "apparel" ? "" : " Do not include gender or kids."}`,
   ].filter(Boolean).join("\n");
   const context = input.systemPrompt.trim();
@@ -258,7 +255,6 @@ export function buildCommerceResponseSchema(industry: string) {
       "seoTitle",
       "seoDescription",
       "details",
-      "socialCaptions",
     ],
     properties: {
       name: { type: "string" },
@@ -301,15 +297,6 @@ export function buildCommerceResponseSchema(industry: string) {
         additionalProperties: false,
         required: detailKeys,
         properties: detailProperties,
-      },
-      socialCaptions: {
-        type: "object",
-        additionalProperties: false,
-        required: [...SOCIAL_PLATFORM_IDS],
-        properties: {
-          instagram: { type: "string" },
-          facebook: { type: "string" },
-        },
       },
     },
   };

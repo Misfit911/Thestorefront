@@ -210,7 +210,6 @@ export const products = pgTable("products", {
   seoTitle: text("seo_title").notNull().default(""),
   seoDescription: text("seo_description").notNull().default(""),
   marketing: text("marketing").notNull().default(""),
-  socialCaptions: jsonb("social_captions").notNull().default(sql`'{}'::jsonb`),
   details: jsonb("details").notNull().default(sql`'{}'::jsonb`),
   listingKind: text("listing_kind").notNull().default("product"),
   serviceMeta: jsonb("service_meta").notNull().default(sql`'{}'::jsonb`),

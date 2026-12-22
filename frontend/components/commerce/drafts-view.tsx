@@ -11,12 +11,6 @@ import { useActionLocks } from "@/lib/commerce/lock";
 import type { StudioProductRow } from "@/lib/commerce/product-list";
 import { DEMO_DELIVERY_RETURNS } from "@/lib/policy";
 import { MAX_PRODUCT_IMAGES } from "@/lib/stores";
-import {
-  normalizeSocialCaptions,
-  SOCIAL_PLATFORM_IDS,
-  SOCIAL_PLATFORMS,
-  validateSocialCaption,
-} from "@/lib/social-captions";
 
 function media(image: string) {
   const trimmed = image.trim();
@@ -46,7 +40,6 @@ type Detail = {
     seoDescription: string;
     marketing: string;
     details?: Record<string, unknown> | null;
-    socialCaptions?: unknown;
   };
   colors: { id: string; name: string; hex: string }[];
   sizes: { label: string }[];
@@ -122,7 +115,6 @@ function fromDetail(detail: Detail): { draft: CommerceDraft; images: ReviewImage
     seoDescription: detail.product.seoDescription,
     marketing: detail.product.marketing,
     details: detailRecord(detail.product.details),
-    socialCaptions: normalizeSocialCaptions(detail.product.socialCaptions),
     imageLinks: [],
     fields: {
       name: mark(!detail.product.name.trim()),
@@ -140,7 +132,6 @@ function fromDetail(detail: Detail): { draft: CommerceDraft; images: ReviewImage
       sizes: mark(sizes.length === 0),
       stock: mark(stock.length === 0),
       details: mark(Object.values(detailRecord(detail.product.details)).every((value) => !value.trim())),
-      socialCaptions: mark(Object.keys(normalizeSocialCaptions(detail.product.socialCaptions)).length === 0),
     },
   };
   const images = detail.images.map((image, index) => ({
@@ -245,7 +236,6 @@ function productPayload(id: string, draft: CommerceDraft, images: ReviewImage[],
     seoDescription: kept.seoDescription,
     marketing: kept.marketing,
     details: draft.details ?? {},
-    socialCaptions: draft.socialCaptions ?? {},
     departments,
     colors: colours,
     sizes: sizeLabels.map((label) => ({ label })),
@@ -310,20 +300,10 @@ export function DraftsView({ slug, products, catalogue, memberPrices = true, cur
   }
   const channelState = (provider: string) => channels.find((c) => c.provider === provider);
   const destinations: { key: PublishChannel; label: string; disabled: boolean; hint?: string }[] = [
-    { key: "website", label: "Shop", disabled: false },
-    {
-      key: "instagram",
-      label: "Instagram",
-      disabled: true,
-      hint: !channelState("instagram")?.connected ? "Connect Instagram in Settings" : "Publish to the shop first",
-    },
-    {
-      key: "facebook",
-      label: "Facebook",
-      disabled: true,
-      hint: !channelState("facebook")?.connected ? "Connect Facebook in Settings" : "Publish to the shop first",
-    },
-    { key: "all", label: "All", disabled: false, hint: "Publishes to the shop first, then connected channels" },
+    { key: "website", label: "Website", disabled: false },
+    { key: "instagram", label: "Instagram", disabled: !channelState("instagram")?.connected, hint: !channelState("instagram")?.connected ? "Connect Instagram in Settings" : undefined },
+    { key: "facebook", label: "Facebook", disabled: !channelState("facebook")?.connected, hint: !channelState("facebook")?.connected ? "Connect Facebook in Settings" : undefined },
+    { key: "all", label: "All", disabled: false },
   ];
   return (
     <div className="space-y-3">
@@ -349,7 +329,6 @@ export function DraftsView({ slug, products, catalogue, memberPrices = true, cur
                 slug={slug}
                 id={product.id}
                 catalogue={catalogue}
-                channels={channels}
                 destinations={destinations}
                 onSaved={(next) => setRows((current) => current.map((row) => row.id === product.id ? { ...row, ...next } : row))}
                 memberPrices={memberPrices}
@@ -385,7 +364,6 @@ function DraftEditor({
   slug,
   id,
   catalogue,
-  channels,
   destinations,
   memberPrices = true,
   currency = "KES",
@@ -396,7 +374,6 @@ function DraftEditor({
   slug: string;
   id: string;
   catalogue: ReviewCatalogue[];
-  channels: ChannelRow[];
   destinations: { key: PublishChannel; label: string; disabled: boolean; hint?: string }[];
   memberPrices?: boolean;
   currency?: string;
@@ -531,20 +508,6 @@ function DraftEditor({
         setNote({ kind: "error", message: "Enter a stock quantity above 0 before publishing." });
         return;
       }
-      const shopUrlPreview = typeof window !== "undefined" ? `${window.location.origin}/${slug}/p/${id}` : undefined;
-      const captionPlatforms =
-        channel === "instagram" || channel === "facebook"
-          ? [channel]
-          : SOCIAL_PLATFORM_IDS.filter((platform) => channels.some((row) => row.provider === platform && row.connected));
-      for (const platform of captionPlatforms) {
-        const text = current.socialCaptions?.[platform]?.text ?? "";
-        if (!text.trim()) continue;
-        const check = validateSocialCaption(platform, text, { shopUrl: shopUrlPreview, forPublish: publish });
-        if (!check.valid) {
-          setNote({ kind: "error", message: `${SOCIAL_PLATFORMS[platform].label} caption: ${check.errors[0]}` });
-          return;
-        }
-      }
       setNote(null);
       const listed = channel === "website" || channel === "all";
       const product = productPayload(id, current, imagesRef.current, keptRef.current, catalogue, listed);
@@ -599,9 +562,6 @@ function DraftEditor({
         currency={currency}
         industry={industry}
         validationRequested={publishValidationRequested}
-        slug={slug}
-        connectedChannels={channels}
-        shopUrlPreview={typeof window !== "undefined" ? `${window.location.origin}/${slug}/p/${id}` : undefined}
         onRemovePhoto={async (imageId) => {
           const next = imagesRef.current.filter((image) => image.id !== imageId);
           if (next[0] && !next.some((image) => image.isBaseline)) next[0] = { ...next[0], isBaseline: true };

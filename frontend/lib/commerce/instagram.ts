@@ -3,14 +3,7 @@ import { decryptSecret, encryptSecret } from "@/lib/ai-studio/crypto";
 import { db } from "@/lib/db";
 import { channelPosts, platformNotices, productImages, products, socialAccounts, storeConnectionRequests, stores } from "@/lib/db/schema";
 import { getObject, publicObjectUrl, putPublicObject } from "@/lib/storage";
-import { productPath, siteOrigin } from "@/lib/site";
-import {
-  finalizeCaptionForPublish,
-  SOCIAL_PLATFORMS,
-  socialCaptionText,
-  type SocialCaptions,
-  type SocialListingKind,
-} from "@/lib/social-captions";
+import { siteOrigin } from "@/lib/site";
 
 export const CHANNELS = ["instagram", "facebook", "x"] as const;
 export type Channel = (typeof CHANNELS)[number];
@@ -101,14 +94,6 @@ async function recordPost(input: { storeId: string; productId: string; provider:
     }
   }
   await db.insert(channelPosts).values({ id: crypto.randomUUID(), storeId: input.storeId, productId: input.productId, provider: input.provider, status: input.status, detail: input.detail, operationKey: input.operationKey });
-}
-
-export async function publishedChannelsForProduct(storeId: string, productId: string): Promise<string[]> {
-  const rows = await db
-    .select({ provider: channelPosts.provider })
-    .from(channelPosts)
-    .where(and(eq(channelPosts.storeId, storeId), eq(channelPosts.productId, productId), eq(channelPosts.status, "published")));
-  return [...new Set(rows.map((row) => row.provider))];
 }
 
 export function sealInstagramUserId(value: string) {
@@ -339,12 +324,11 @@ export async function publishFacebook(input: { storeId: string; productId: strin
     const urls = (await Promise.all(input.imageKeys.map((key) => publicImageUrl(key)))).filter(Boolean);
     if (urls.length === 0) return { ok: false as const, detail: "Facebook needs a public photograph." };
     let postId = "";
-    const fbCaption = input.caption.slice(0, SOCIAL_PLATFORMS.facebook.maxChars);
     if (urls.length === 1) {
-      postId = await graphPost(`${pageId}/photos`, { url: urls[0], caption: fbCaption, access_token: token });
+      postId = await graphPost(`${pageId}/photos`, { url: urls[0], caption: input.caption.slice(0, 5000), access_token: token });
     } else {
       const attached = await Promise.all(urls.map(async (url) => ({ media_fbid: await graphPost(`${pageId}/photos`, { url, published: false, access_token: token }) })));
-      postId = await graphPost(`${pageId}/feed`, { message: fbCaption, attached_media: attached, access_token: token });
+      postId = await graphPost(`${pageId}/feed`, { message: input.caption.slice(0, 5000), attached_media: attached, access_token: token });
     }
     await recordPost({ storeId: input.storeId, productId: input.productId, provider: "facebook", status: "published", detail: postId, operationKey: input.operationKey });
     return { ok: true as const, detail: "Posted to Facebook." };
@@ -366,195 +350,59 @@ const CHANNEL_LABEL: Record<string, string> = {
   x: "X",
 };
 
-export type PublishChannelResult = {
-  channel: string;
-  provider: string;
-  ok: boolean;
-  skipped?: boolean;
-  detail: string;
-};
-
 export async function publishSavedProduct(input: {
   storeId: string;
   slug: string;
   productId: string;
-  listingKind?: SocialListingKind;
-  active?: boolean;
-  currency?: string;
   name: string;
   subtitle: string;
   description: string;
   priceKes: number;
   marketing: string;
-  socialCaptions?: SocialCaptions;
   imageKeys: string[];
   channel: "website" | "instagram" | "facebook" | "x" | "all";
-  retryChannels?: string[];
-  confirmRepost?: boolean;
   operationKey: string;
-}): Promise<{
-  active: boolean;
-  results: PublishChannelResult[];
-  alreadyPublishedChannels?: string[];
-  needsRepostConfirm?: boolean;
-}> {
-  const [channels, alreadyPublished] = await Promise.all([
-    listChannels(input.storeId),
-    publishedChannelsForProduct(input.storeId, input.productId),
-  ]);
+}) {
+  const channels = await listChannels(input.storeId);
   const connected = channels.filter((item) => item.connected).map((item) => item.provider);
-  const retrySet =
-    input.retryChannels && input.retryChannels.length > 0
-      ? new Set(input.retryChannels.map((item) => item.toLowerCase()))
-      : null;
-
-  const targetWebsite =
-    retrySet
-      ? retrySet.has("website") || retrySet.has("shop")
-      : input.channel === "website" || input.channel === "all";
-  const rawSocials: ("instagram" | "facebook" | "x")[] = retrySet
-    ? (["instagram", "facebook", "x"] as const).filter((provider) => retrySet.has(provider))
-    : input.channel === "all"
-    ? ["instagram", "facebook"]
-    : input.channel === "website"
-    ? []
-    : [input.channel];
-
-  const isLiveAfterWebsite = targetWebsite || input.active === true;
-
-  // Enforce "social posts need the item live in the shop, so publish there first".
-  if (!isLiveAfterWebsite && rawSocials.length > 0) {
-    return {
-      active: false,
-      alreadyPublishedChannels: alreadyPublished,
-      results: rawSocials.map((provider) => ({
-        channel: CHANNEL_LABEL[provider] ?? provider,
-        provider,
-        ok: false,
-        detail: "Publish this item to the shop first before posting to social channels.",
-      })),
-    };
+  const website = input.channel === "website" || input.channel === "all";
+  const socials = input.channel === "all"
+    ? connected.filter((provider) => provider === "instagram" || provider === "facebook")
+    : input.channel === "website" ? [] : [input.channel];
+  const results: { channel: string; ok: boolean; detail: string }[] = [];
+  if (website) {
+    await recordWebsitePost(input.storeId, input.productId, "published", "Published on the shop.", `website:${input.operationKey}`);
+    results.push({ channel: "Website", ok: true, detail: "Published on the shop." });
   }
-
-  // Warn before reposting to social channels that already have a published post.
-  const repostTargets = rawSocials.filter(
-    (provider) => connected.includes(provider) && alreadyPublished.includes(provider),
-  );
-  if (repostTargets.length > 0 && !input.confirmRepost && !retrySet) {
-    return {
-      active: Boolean(input.active),
-      needsRepostConfirm: true,
-      alreadyPublishedChannels: repostTargets,
-      results: [],
-    };
+  if (input.channel === "all") {
+    for (const provider of ["instagram", "facebook"] as const) {
+      if (!connected.includes(provider)) results.push({ channel: CHANNEL_LABEL[provider], ok: false, detail: `${CHANNEL_LABEL[provider]} was skipped because it is not connected.` });
+    }
   }
-
-  const results: PublishChannelResult[] = [];
-  if (targetWebsite) {
-    await recordWebsitePost(
-      input.storeId,
-      input.productId,
-      "published",
-      "Published on the shop.",
-      `website:${input.operationKey}`,
-    );
-    results.push({ channel: "Website", provider: "website", ok: true, detail: "Published on the shop." });
-  }
-
-  const listingKind: SocialListingKind = input.listingKind === "service" ? "service" : "product";
-  const shopUrl = `${siteOrigin()}${productPath(input.slug, input.productId)}`;
-  const fallback = {
-    listingKind,
-    name: input.name,
-    subtitle: input.subtitle,
-    description: input.description,
-    priceMajor: input.priceKes > 0 ? input.priceKes : null,
-    currency: input.currency || "KES",
-  };
-
-  for (const provider of rawSocials) {
+  const captionBase = input.marketing.trim() || [input.name, input.subtitle, input.description, `KES ${input.priceKes.toLocaleString("en-KE")}`].filter(Boolean).join("\n\n");
+  const caption = `${captionBase}\n\n${siteOrigin()}/${input.slug}/p/${input.productId}`;
+  for (const provider of socials) {
     const label = CHANNEL_LABEL[provider] ?? provider;
-    if (!connected.includes(provider) && (provider === "instagram" || provider === "facebook")) {
-      results.push({
-        channel: label,
-        provider,
-        ok: false,
-        skipped: true,
-        detail: `${label} was skipped because it is not connected.`,
-      });
-      continue;
-    }
-
-    if (provider === "instagram" || provider === "facebook") {
-      if (input.imageKeys.length === 0) {
-        results.push({
-          channel: label,
-          provider,
-          ok: false,
-          skipped: input.channel === "all",
-          detail: `${label} needs an image before posting.`,
-        });
-        continue;
-      }
-
-      const rawCaption = socialCaptionText(input.socialCaptions, provider);
-      const finalized = finalizeCaptionForPublish(provider, rawCaption, shopUrl, fallback);
-      if (!finalized.ok) {
-        const detail = finalized.errors.join(" ");
-        await recordPost({
-          storeId: input.storeId,
-          productId: input.productId,
-          provider,
-          status: "failed",
-          detail,
-          operationKey: `${provider}:${input.operationKey}`,
-        });
-        results.push({ channel: label, provider, ok: false, detail });
-        continue;
-      }
-
-      const posted =
-        provider === "instagram"
-          ? await publishInstagram({
-              storeId: input.storeId,
-              productId: input.productId,
-              imageKeys: input.imageKeys,
-              caption: finalized.caption,
-              operationKey: `instagram:${input.operationKey}`,
-            })
-          : await publishFacebook({
-              storeId: input.storeId,
-              productId: input.productId,
-              imageKeys: input.imageKeys,
-              caption: finalized.caption,
-              operationKey: `facebook:${input.operationKey}`,
-            });
-
+    if (provider === "instagram") {
+      const posted = input.imageKeys.length
+        ? await publishInstagram({ storeId: input.storeId, productId: input.productId, imageKeys: input.imageKeys, caption, operationKey: `instagram:${input.operationKey}` })
+        : { ok: false as const, detail: "Instagram needs a photograph." };
       const ok = "ok" in posted && posted.ok === true;
-      const skipped = "skipped" in posted && posted.skipped === true;
-      const detail =
-        "detail" in posted && posted.detail
-          ? posted.detail
-          : ok
-          ? `Posted to ${label}.`
-          : skipped
-          ? `${label} is not connected.`
-          : `${label} could not be posted.`;
-      results.push({ channel: label, provider, ok, ...(skipped ? { skipped: true } : {}), detail });
+      const detail = "detail" in posted && posted.detail ? posted.detail : ok ? "Posted to Instagram." : "skipped" in posted ? "Instagram is not connected." : "Instagram could not be posted.";
+      results.push({ channel: "Instagram", ok, detail });
       continue;
     }
-
-    await recordPost({
-      storeId: input.storeId,
-      productId: input.productId,
-      provider,
-      status: "failed",
-      detail: `${label} posting is not available yet.`,
-      operationKey: `${provider}:${input.operationKey}`,
-    });
-    results.push({ channel: label, provider, ok: false, detail: `${label} posting is not available yet.` });
+    if (provider === "facebook") {
+      const posted = input.imageKeys.length
+        ? await publishFacebook({ storeId: input.storeId, productId: input.productId, imageKeys: input.imageKeys, caption, operationKey: `facebook:${input.operationKey}` })
+        : { ok: false as const, detail: "Facebook needs a photograph." };
+      const ok = "ok" in posted && posted.ok === true;
+      const detail = "detail" in posted && posted.detail ? posted.detail : ok ? "Posted to Facebook." : "skipped" in posted ? "Facebook is not connected." : "Facebook could not be posted.";
+      results.push({ channel: "Facebook", ok, detail });
+      continue;
+    }
+    await recordPost({ storeId: input.storeId, productId: input.productId, provider, status: "failed", detail: `${label} posting is not available yet.`, operationKey: `${provider}:${input.operationKey}` });
+    results.push({ channel: label, ok: false, detail: `${label} posting is not available yet.` });
   }
-
-  const nextPublished = await publishedChannelsForProduct(input.storeId, input.productId);
-  return { active: isLiveAfterWebsite, results, alreadyPublishedChannels: nextPublished };
+  return { active: website, results };
 }
