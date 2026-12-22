@@ -143,18 +143,18 @@ export async function createStore(input: {
 
 export async function updateStoreRegistry(input: {
   id: string;
-  slug: string;
-  companyName: string;
-  logo: string;
-  description: string;
-  socialUrl: string;
+  slug?: string;
+  companyName?: string;
+  logo?: string;
+  description?: string;
+  socialUrl?: string;
   facebookPageLink?: string;
-  announcement: string;
-  pickupAddress: string;
-  deliveryFeeKes: number;
-  freeDeliveryThresholdKes: number;
-  subscriptionStatus: string;
-  adminAccessEnabled: boolean;
+  announcement?: string;
+  pickupAddress?: string;
+  deliveryFeeKes?: number;
+  freeDeliveryThresholdKes?: number;
+  subscriptionStatus?: string;
+  adminAccessEnabled?: boolean;
   password?: string;
   plan?: string;
   phone?: string;
@@ -171,50 +171,52 @@ export async function updateStoreRegistry(input: {
   facebookPageId?: string;
   facebookAccessToken?: string;
 }) {
-  if (!isValidStoreSlug(input.slug)) throw new StoreEditError("Use a path of letters, numbers, hyphens, or underscores");
   const [current] = await db.select().from(stores).where(eq(stores.id, input.id)).limit(1);
   if (!current) throw new StoreEditError("Store was not found");
-  if (input.slug !== current.slug) {
+  if (input.slug !== undefined && input.slug !== current.slug) {
+    if (!isValidStoreSlug(input.slug)) throw new StoreEditError("Use a path of letters, numbers, hyphens, or underscores");
     const [taken] = await db.select({ id: stores.id }).from(stores).where(eq(stores.slug, input.slug)).limit(1);
     if (taken) throw new StoreEditError("That path is already used");
   }
-  await db
-    .update(stores)
-    .set({
-      slug: input.slug,
-      companyName: input.companyName,
-      logo: input.logo,
-      description: input.description,
-      socialUrl: safeWebUrl(input.socialUrl),
-      ...(input.facebookPageLink !== undefined ? { fbPageLink: safeWebUrl(input.facebookPageLink) } : {}),
-      announcement: input.announcement,
-      pickupAddress: input.pickupAddress,
-      deliveryFeeCents: kesToCents(input.deliveryFeeKes),
-      freeDeliveryThresholdCents: kesToCents(input.freeDeliveryThresholdKes),
-      subscriptionStatus: input.subscriptionStatus,
-      adminAccessEnabled: input.adminAccessEnabled,
-      ...(input.password ? { passwordHash: await hashPassword(input.password) } : {}),
-      ...(input.plan ? { plan: input.plan } : {}),
-      ...(input.phone !== undefined ? { phone: input.phone } : {}),
-      ...(input.email !== undefined ? { email: input.email } : {}),
-      ...(input.location !== undefined ? { location: input.location } : {}),
-      ...(input.hoursDays !== undefined ? { hoursDays: input.hoursDays } : {}),
-      ...(input.hoursOpen !== undefined ? { hoursOpen: input.hoursOpen } : {}),
-      ...(input.hoursClose !== undefined ? { hoursClose: input.hoursClose } : {}),
-      ...(input.setupPaid !== undefined ? { setupPaid: input.setupPaid } : {}),
-      ...(input.industry ? { industry: input.industry } : {}),
-      ...(input.country ? { country: input.country, currency: marketFor(input.country).currency, timezone: marketFor(input.country).timezone } : {}),
-      ...(input.instagramUserId !== undefined ? sealInstagramUserId(input.instagramUserId) : {}),
-      ...(input.instagramAccessToken !== undefined ? (() => { const s = sealSecret(input.instagramAccessToken); return { igAccessCiphertext: s.ciphertext, igAccessIv: s.iv, igAccessAuthTag: s.authTag }; })() : {}),
-      ...(input.facebookAccessToken !== undefined ? (() => { const s = sealSecret(input.facebookAccessToken); return { fbAccessCiphertext: s.ciphertext, fbAccessIv: s.iv, fbAccessAuthTag: s.authTag }; })() : {}),
-      ...(input.facebookPageId !== undefined ? { fbPageId: input.facebookPageId.trim() } : {}),
-      ...(input.facebookPageLink !== undefined ? { fbPageLink: safeWebUrl(input.facebookPageLink) } : {}),
-    })
-    .where(eq(stores.id, input.id));
+  const set: Partial<typeof stores.$inferInsert> = {};
+  if (input.slug !== undefined) set.slug = input.slug;
+  if (input.companyName !== undefined) set.companyName = input.companyName;
+  if (input.logo !== undefined) set.logo = input.logo;
+  if (input.description !== undefined) set.description = input.description;
+  if (input.socialUrl !== undefined) set.socialUrl = safeWebUrl(input.socialUrl);
+  if (input.facebookPageLink !== undefined) set.fbPageLink = safeWebUrl(input.facebookPageLink);
+  if (input.announcement !== undefined) set.announcement = input.announcement;
+  if (input.pickupAddress !== undefined) set.pickupAddress = input.pickupAddress;
+  if (input.deliveryFeeKes !== undefined) set.deliveryFeeCents = kesToCents(input.deliveryFeeKes);
+  if (input.freeDeliveryThresholdKes !== undefined) set.freeDeliveryThresholdCents = kesToCents(input.freeDeliveryThresholdKes);
+  if (input.subscriptionStatus !== undefined) set.subscriptionStatus = input.subscriptionStatus;
+  if (input.adminAccessEnabled !== undefined) set.adminAccessEnabled = input.adminAccessEnabled;
+  if (input.password) set.passwordHash = await hashPassword(input.password);
+  if (input.plan !== undefined) set.plan = input.plan;
+  if (input.phone !== undefined) set.phone = input.phone;
+  if (input.email !== undefined) set.email = input.email;
+  if (input.location !== undefined) set.location = input.location;
+  if (input.hoursDays !== undefined) set.hoursDays = input.hoursDays;
+  if (input.hoursOpen !== undefined) set.hoursOpen = input.hoursOpen;
+  if (input.hoursClose !== undefined) set.hoursClose = input.hoursClose;
+  if (input.setupPaid !== undefined) set.setupPaid = input.setupPaid;
+  if (input.industry) set.industry = input.industry;
+  if (input.country) Object.assign(set, { country: input.country, currency: marketFor(input.country).currency, timezone: marketFor(input.country).timezone });
+  if (input.instagramUserId !== undefined) Object.assign(set, sealInstagramUserId(input.instagramUserId));
+  if (input.instagramAccessToken !== undefined) {
+    const s = sealSecret(input.instagramAccessToken);
+    Object.assign(set, { igAccessCiphertext: s.ciphertext, igAccessIv: s.iv, igAccessAuthTag: s.authTag });
+  }
+  if (input.facebookAccessToken !== undefined) {
+    const s = sealSecret(input.facebookAccessToken);
+    Object.assign(set, { fbAccessCiphertext: s.ciphertext, fbAccessIv: s.iv, fbAccessAuthTag: s.authTag });
+  }
+  if (input.facebookPageId !== undefined) set.fbPageId = input.facebookPageId.trim();
+  if (Object.keys(set).length > 0) await db.update(stores).set(set).where(eq(stores.id, input.id));
   if (input.instagramUserId?.trim()) {
     await db.delete(platformNotices).where(and(eq(platformNotices.storeId, input.id), eq(platformNotices.target, "instagram")));
   }
-  if (input.slug !== current.slug) await renameThemeFile(current.slug, input.slug);
+  if (input.slug !== undefined && input.slug !== current.slug) await renameThemeFile(current.slug, input.slug);
   return current.slug;
 }
 

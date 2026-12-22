@@ -458,9 +458,8 @@ function StoresPanel({ stores }: { stores: ManagedStore[] }) {
   );
 }
 
-function StoreRegistryForm({ store }: { store?: ManagedStore }) {
-  const router = useRouter();
-  const [form, setForm] = useState({
+function storeRegistryValues(store?: ManagedStore) {
+  return {
     slug: store?.slug ?? "",
     companyName: store?.companyName ?? "",
     logo: store?.logo ?? "",
@@ -485,31 +484,89 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
     location: store?.location ?? "",
     setupPaid: store?.setupPaid ?? false,
     password: "",
-  });
+  };
+}
+
+function StoreRegistryForm({ store }: { store?: ManagedStore }) {
+  const router = useRouter();
+  const baseline = storeRegistryValues(store);
+  const [form, setForm] = useState(() => baseline);
   const [message, setMessage] = useState<string | null>(null);
+  const [ok, setOk] = useState(false);
+  const [field, setField] = useState<string | null>(null);
+  function change<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+    setMessage(null);
+    setField(null);
+  }
+  function moneyField(key: "deliveryFeeKes" | "freeDeliveryThresholdKes") {
+    const raw = form[key].trim();
+    const amount = raw === "" ? 0 : Number(raw);
+    if (!Number.isFinite(amount) || amount < 0) {
+      setField(key);
+      setMessage(`${key === "deliveryFeeKes" ? "Delivery fee" : "Free delivery from"}: enter a number`);
+      setOk(false);
+      return null;
+    }
+    return amount;
+  }
   return (
     <form
       className="space-y-3 min-w-0 overflow-hidden rounded-2xl bg-white p-4 sm:p-5"
       onSubmit={async (event) => {
         event.preventDefault();
-        const payload = {
-          ...form,
-          deliveryFeeKes: Number(form.deliveryFeeKes),
-          freeDeliveryThresholdKes: Number(form.freeDeliveryThresholdKes),
-        };
-        const result = store ? await updateStoreAction({ ...payload, id: store.id }) : await createStoreAction(payload);
+        if (store) {
+          const changes: Record<string, unknown> = {};
+          for (const key of Object.keys(form) as (keyof typeof form)[]) {
+            if (key === "password") {
+              if (form.password) changes.password = form.password;
+              continue;
+            }
+            if (form[key] === baseline[key]) continue;
+            if (key === "deliveryFeeKes" || key === "freeDeliveryThresholdKes") {
+              const amount = moneyField(key);
+              if (amount === null) return;
+              changes[key] = amount;
+            } else {
+              changes[key] = form[key];
+            }
+          }
+          if (Object.keys(changes).length === 0) {
+            setMessage("No changes to save");
+            setOk(false);
+            return;
+          }
+          const result = await updateStoreAction({ ...changes, id: store.id });
+          setMessage(savedNote(result));
+          setOk("ok" in result);
+          setField("error" in result ? result.field ?? null : null);
+          if ("ok" in result) {
+            setForm((current) => ({ ...current, password: "" }));
+            router.refresh();
+          }
+          return;
+        }
+        const deliveryFeeKes = moneyField("deliveryFeeKes");
+        const freeDeliveryThresholdKes = moneyField("freeDeliveryThresholdKes");
+        if (deliveryFeeKes === null || freeDeliveryThresholdKes === null) return;
+        const result = await createStoreAction({ ...form, deliveryFeeKes, freeDeliveryThresholdKes });
         setMessage(savedNote(result));
-        if ("ok" in result) router.refresh();
+        setOk("ok" in result);
+        setField("error" in result ? result.field ?? null : null);
+        if ("ok" in result) {
+          setForm(storeRegistryValues());
+          router.refresh();
+        }
       }}
     >
       <h2 className="text-lg font-medium">{store ? store.companyName : "Register a store"}</h2>
-      <label className="block text-sm">Path<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.slug} onChange={(event) => setForm({ ...form, slug: event.target.value.toLowerCase() })} placeholder="new_store" /></label>
+      <label className="block text-sm">Path<input className={inputClass(field === "slug")} value={form.slug} required={!store} onChange={(event) => change("slug", event.target.value.toLowerCase())} placeholder="new_store" /></label>
       <p className="text-md text-muted">The shop opens at /{form.slug || "path"} and its studio at /{form.slug || "path"}/admin.</p>
-      <label className="block text-sm">Company name<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.companyName} onChange={(event) => setForm({ ...form, companyName: event.target.value })} /></label>
+      <label className="block text-sm">Company name<input className={inputClass(field === "companyName")} value={form.companyName} required={!store} onChange={(event) => change("companyName", event.target.value)} /></label>
       <div className="flex flex-wrap items-end gap-4">
         <label className="w-max text-sm">
           Choose your industry
-          <select className="mt-1 block w-full rounded-lg border border-line px-3 py-2" value={form.industry} onChange={(event) => setForm({ ...form, industry: event.target.value })}>
+          <select className="mt-1 block w-full rounded-lg border border-line px-3 py-2" value={form.industry} onChange={(event) => change("industry", event.target.value)}>
             <option value="apparel">Apparel and fashion</option>
             <option value="beauty-cosmetics">Beauty and cosmetics</option>
             <option value="furniture-hardware">Furniture and hardware</option>
@@ -519,37 +576,37 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
         </label>
         <label className="w-max text-sm">
           Country
-          <select className="mt-1 block w-full rounded-lg border border-line px-3 py-2" value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })}>
+          <select className="mt-1 block w-full rounded-lg border border-line px-3 py-2" value={form.country} onChange={(event) => change("country", event.target.value)}>
             <option value="KE">Kenya</option>
             <option value="GB">United Kingdom</option>
           </select>
         </label>
       </div>
-      <ImageField label="Logo" value={form.logo} onChange={(logo) => setForm({ ...form, logo })} />
-      <label className="block text-sm">Description<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
-      <label className="block text-sm">Instagram account link<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.socialUrl} onChange={(event) => setForm({ ...form, socialUrl: event.target.value })} placeholder="https://instagram.com/yourshop" /></label>
-      <label className="block text-sm">Facebook page link<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.facebookPageLink} onChange={(event) => setForm({ ...form, facebookPageLink: event.target.value })} placeholder="https://facebook.com/yourpage" /></label>
-      <label className="block text-sm">Instagram user id<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.instagramUserId} onChange={(event) => setForm({ ...form, instagramUserId: event.target.value })} placeholder="The numeric Instagram user id for this shop" /></label>
-      <label className="block text-sm">Instagram access token<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.instagramAccessToken} onChange={(event) => setForm({ ...form, instagramAccessToken: event.target.value })} placeholder="Instagram access token" /></label>
-      <label className="block text-sm">Facebook page id<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.facebookPageId} onChange={(event) => setForm({ ...form, facebookPageId: event.target.value })} placeholder="Facebook page id" /></label>
-      <label className="block text-sm">Facebook page access token<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.facebookAccessToken} onChange={(event) => setForm({ ...form, facebookAccessToken: event.target.value })} placeholder="Facebook page access token" /></label>
-      <label className="block text-sm">Announcement<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={form.announcement} onChange={(event) => setForm({ ...form, announcement: event.target.value })} /></label>
-      <label className="block text-sm">Pickup address<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={2} value={form.pickupAddress} onChange={(event) => setForm({ ...form, pickupAddress: event.target.value })} /></label>
-      <label className="block text-sm">Delivery fee ({form.country === "GB" ? "GBP" : "KES"})<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.deliveryFeeKes} onChange={(event) => setForm({ ...form, deliveryFeeKes: event.target.value })} /></label>
-      <label className="block text-sm">Free delivery from ({form.country === "GB" ? "GBP" : "KES"})<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.freeDeliveryThresholdKes} onChange={(event) => setForm({ ...form, freeDeliveryThresholdKes: event.target.value })} /></label>
+      <ImageField label="Logo" value={form.logo} onChange={(logo) => change("logo", logo)} />
+      <label className="block text-sm">Description<textarea className={inputClass(field === "description")} rows={3} value={form.description} onChange={(event) => change("description", event.target.value)} /></label>
+      <label className="block text-sm">Instagram account link<input className={inputClass(field === "socialUrl")} value={form.socialUrl} onChange={(event) => change("socialUrl", event.target.value)} placeholder="https://instagram.com/yourshop" /></label>
+      <label className="block text-sm">Facebook page link<input className={inputClass(field === "facebookPageLink")} value={form.facebookPageLink} onChange={(event) => change("facebookPageLink", event.target.value)} placeholder="https://facebook.com/yourpage" /></label>
+      <label className="block text-sm">Instagram user id<input className={inputClass(false)} value={form.instagramUserId} onChange={(event) => change("instagramUserId", event.target.value)} placeholder="The numeric Instagram user id for this shop" /></label>
+      <label className="block text-sm">Instagram access token<input className={inputClass(false)} value={form.instagramAccessToken} onChange={(event) => change("instagramAccessToken", event.target.value)} placeholder="Instagram access token" /></label>
+      <label className="block text-sm">Facebook page id<input className={inputClass(false)} value={form.facebookPageId} onChange={(event) => change("facebookPageId", event.target.value)} placeholder="Facebook page id" /></label>
+      <label className="block text-sm">Facebook page access token<input className={inputClass(false)} value={form.facebookAccessToken} onChange={(event) => change("facebookAccessToken", event.target.value)} placeholder="Facebook page access token" /></label>
+      <label className="block text-sm">Announcement<textarea className={inputClass(false)} rows={3} value={form.announcement} onChange={(event) => change("announcement", event.target.value)} /></label>
+      <label className="block text-sm">Pickup address<textarea className={inputClass(field === "pickupAddress")} rows={2} value={form.pickupAddress} onChange={(event) => change("pickupAddress", event.target.value)} /></label>
+      <label className="block text-sm">Delivery fee ({form.country === "GB" ? "GBP" : "KES"})<input className={inputClass(field === "deliveryFeeKes")} value={form.deliveryFeeKes} onChange={(event) => change("deliveryFeeKes", event.target.value)} /></label>
+      <label className="block text-sm">Free delivery from ({form.country === "GB" ? "GBP" : "KES"})<input className={inputClass(field === "freeDeliveryThresholdKes")} value={form.freeDeliveryThresholdKes} onChange={(event) => change("freeDeliveryThresholdKes", event.target.value)} /></label>
       <label className="block text-sm">Package
-        <select className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.plan} onChange={(event) => setForm({ ...form, plan: event.target.value })}>
+        <select className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.plan} onChange={(event) => change("plan", event.target.value)}>
           <option value="link">Link</option>
           <option value="growth">Growth</option>
           <option value="custom">Custom Brand</option>
         </select>
       </label>
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={form.setupPaid} onChange={(event) => setForm({ ...form, setupPaid: event.target.checked })} />
+        <input type="checkbox" checked={form.setupPaid} onChange={(event) => change("setupPaid", event.target.checked)} />
         Setup fee paid
       </label>
       <label className="block text-sm">Subscription
-        <select className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.subscriptionStatus} onChange={(event) => setForm({ ...form, subscriptionStatus: event.target.value })}>
+        <select className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.subscriptionStatus} onChange={(event) => change("subscriptionStatus", event.target.value)}>
           <option value="trial">Trial</option>
           <option value="active">Active</option>
           <option value="past_due">Past due</option>
@@ -557,10 +614,10 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
         </select>
       </label>
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={form.adminAccessEnabled} onChange={(event) => setForm({ ...form, adminAccessEnabled: event.target.checked })} />
+        <input type="checkbox" checked={form.adminAccessEnabled} onChange={(event) => change("adminAccessEnabled", event.target.checked)} />
         Admin access enabled
       </label>
-      <label className="block text-sm">{store ? "New password" : "Studio password"}<input type="password" className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label>
+      <label className="block text-sm">{store ? "New password" : "Studio password"}<input type="password" className={inputClass(field === "password")} value={form.password} required={!store} onChange={(event) => change("password", event.target.value)} /></label>
       <div className="flex flex-wrap gap-3">
         <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">{store ? "Save store" : "Register store"}</button>
         {store ? (
@@ -571,6 +628,7 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
               if (!window.confirm(`Delete ${store.companyName} and everything saved for this store?`)) return;
               const result = await deleteStoreAction(store.id);
               setMessage(savedNote(result));
+              setOk("ok" in result);
               if ("ok" in result) router.push("/admin");
             }}
           >
@@ -578,7 +636,7 @@ function StoreRegistryForm({ store }: { store?: ManagedStore }) {
           </button>
         ) : null}
       </div>
-      <Notice message={message} />
+      <Notice message={message} kind={ok ? "success" : "error"} />
     </form>
   );
 }

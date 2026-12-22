@@ -180,7 +180,7 @@ export async function savePlatformAction(input: unknown) {
 export async function createStoreAction(input: unknown) {
   await requirePlatform();
   const parsed = storeCreateSchema.safeParse(input);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the store details" };
+  if (!parsed.success) return zodResult(parsed.error, "Check the store details");
   try {
     const storeId = await createStore(parsed.data);
     await db.insert(platformNotices).values({
@@ -200,14 +200,14 @@ export async function createStoreAction(input: unknown) {
 export async function updateStoreAction(input: unknown) {
   await requirePlatform();
   const parsed = storeUpdateSchema.safeParse(input);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the store details" };
+  if (!parsed.success) return zodResult(parsed.error, "Check the store details");
   try {
     const previous = await updateStoreRegistry({
       ...parsed.data,
       password: parsed.data.password || undefined,
     });
     refresh(previous);
-    refresh(parsed.data.slug);
+    refresh(parsed.data.slug ?? previous);
     return { ok: true as const };
   } catch (error) {
     return editError(error, "The store could not be saved");

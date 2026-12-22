@@ -72,7 +72,16 @@ function isAvailabilityError(error: unknown) {
 
 const primaryPool =
   globalForDb.primaryPool ??
-  new Pool({ connectionString: primaryConnectionString(), ssl: { rejectUnauthorized: false } });
+  new Pool({
+    connectionString: primaryConnectionString(),
+    ssl: { rejectUnauthorized: false },
+    // Supabase session pooler allows a small number of backend sessions per project.
+    // Keep this low because Next dev/build can run multiple Node processes.
+    max: 2,
+    idleTimeoutMillis: 20_000,
+    connectionTimeoutMillis: 10_000,
+    allowExitOnIdle: true,
+  });
 
 const fallbackUrl = fallbackConnectionString();
 const fallbackPool =
@@ -82,6 +91,9 @@ const fallbackPool =
         connectionString: fallbackUrl,
         // Hard guard: even if a write somehow reaches the fallback pool, Neon rejects it.
         options: "-c default_transaction_read_only=on",
+        max: 2,
+        idleTimeoutMillis: 30_000,
+        connectionTimeoutMillis: 10_000,
       })
     : undefined);
 

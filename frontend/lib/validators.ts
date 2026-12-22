@@ -288,16 +288,16 @@ export const platformInputSchema = z.object({
 const storeFields = {
   slug: z.string().trim().min(2).max(40),
   companyName: z.string().trim().min(1).max(80),
-  logo: z.string().trim().min(1).max(500),
-  description: z.string().trim().max(500),
-  socialUrl: z.string().trim().max(500),
+  logo: z.string().trim().max(500).default(""),
+  description: z.string().trim().max(500).default(""),
+  socialUrl: z.string().trim().max(500).default(""),
   facebookPageLink: z.string().trim().max(500).default(""),
-  announcement: z.string().trim().min(1).max(400),
-  pickupAddress: z.string().trim().min(1).max(400),
-  deliveryFeeKes: z.number().min(0).max(100_000),
-  freeDeliveryThresholdKes: z.number().min(0).max(10_000_000),
-  subscriptionStatus: z.enum(["trial", "active", "past_due", "cancelled"]),
-  adminAccessEnabled: z.boolean(),
+  announcement: z.string().trim().max(400).default(""),
+  pickupAddress: z.string().trim().max(400).default(""),
+  deliveryFeeKes: z.number().min(0).max(100_000).default(0),
+  freeDeliveryThresholdKes: z.number().min(0).max(10_000_000).default(0),
+  subscriptionStatus: z.enum(["trial", "active", "past_due", "cancelled"]).default("trial"),
+  adminAccessEnabled: z.boolean().default(true),
   plan: z.enum(["link", "growth", "custom"]).default("link"),
   phone: z.string().trim().max(30).default(""),
   email: z.string().trim().max(200).default(""),
@@ -314,41 +314,35 @@ const storeFields = {
   facebookAccessToken: z.string().trim().max(500).default(""),
 };
 
+function refineStore(value: { slug?: string; socialUrl?: string; facebookPageLink?: string; password?: string }, context: z.RefinementCtx) {
+  if (value.slug !== undefined && !isValidStoreSlug(value.slug)) {
+    context.addIssue({ code: "custom", path: ["slug"], message: "Use a path of letters, numbers, hyphens, or underscores" });
+  }
+  if (value.socialUrl && !safeWebUrl(value.socialUrl)) {
+    context.addIssue({ code: "custom", path: ["socialUrl"], message: "Enter a web address" });
+  }
+  if (value.facebookPageLink && !isFacebookUrl(value.facebookPageLink)) {
+    context.addIssue({ code: "custom", path: ["facebookPageLink"], message: "Enter a facebook.com link" });
+  }
+}
+
 export const storeCreateSchema = z
   .object({
     ...storeFields,
     password: z.string().min(8, "Use at least 8 characters").max(200),
   })
-  .superRefine((value, context) => {
-    if (!isValidStoreSlug(value.slug)) {
-      context.addIssue({ code: "custom", path: ["slug"], message: "Use a path of letters, numbers, hyphens, or underscores" });
-    }
-    if (value.socialUrl && !safeWebUrl(value.socialUrl)) {
-      context.addIssue({ code: "custom", path: ["socialUrl"], message: "Enter a web address" });
-    }
-    if (value.facebookPageLink && !isFacebookUrl(value.facebookPageLink)) {
-      context.addIssue({ code: "custom", path: ["facebookPageLink"], message: "Enter a facebook.com link" });
-    }
-  });
+  .superRefine(refineStore);
 
 export const storeUpdateSchema = z
   .object({
     id: z.string().min(1),
-    ...storeFields,
+    ...z.object(storeFields).partial().shape,
     password: z.string().max(200).optional().or(z.literal("")),
   })
   .superRefine((value, context) => {
-    if (!isValidStoreSlug(value.slug)) {
-      context.addIssue({ code: "custom", path: ["slug"], message: "Use a path of letters, numbers, hyphens, or underscores" });
-    }
+    refineStore(value, context);
     if (value.password && value.password.length < 8) {
       context.addIssue({ code: "custom", path: ["password"], message: "Use at least 8 characters" });
-    }
-    if (value.socialUrl && !safeWebUrl(value.socialUrl)) {
-      context.addIssue({ code: "custom", path: ["socialUrl"], message: "Enter a web address" });
-    }
-    if (value.facebookPageLink && !isFacebookUrl(value.facebookPageLink)) {
-      context.addIssue({ code: "custom", path: ["facebookPageLink"], message: "Enter a facebook.com link" });
     }
   });
 
