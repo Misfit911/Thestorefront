@@ -44,6 +44,7 @@ export function nextStatuses(status: string, fulfillment: string) {
   return [];
 }
 
-export function isOpenFulfilment(status: string) {
+export function isOpenFulfilment(status: string, orderKind?: string) {
+  if (orderKind === "service" && status === "pending") return true;
   return status === "placed" || status === "received" || status === "paid" || status === "packing" || status === "ready" || status === "out_for_delivery";
 }

@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import imageCompression from "browser-image-compression";
 import { Camera, ImagePlus, RefreshCw, Trash2, X } from "lucide-react";

@@ -25,6 +25,7 @@ import { shopMethods } from "@/lib/shop-methods";
 import { ensureCustomsStore } from "@/lib/db/customs-store";
 import { ensureCustomsContent, ensureStoreContent, loadFooter, loadHelp } from "@/lib/db/store-content";
 import { CUSTOMS_SLUG, isPublicSubscription } from "@/lib/stores";
+import { readServiceMeta } from "@/lib/services";
 import type { Gender, Product, StorefrontPayload, StoreSettings } from "@/lib/types";
 
 export type ManagedStore = {
@@ -347,6 +348,7 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
     seoTitle: product.seoTitle || undefined,
     seoDescription: product.seoDescription || undefined,
     listingKind: product.listingKind === "service" ? "service" : "product",
+    serviceMeta: product.listingKind === "service" ? readServiceMeta(product.serviceMeta) : undefined,
     priceCents: product.priceCents,
     compareAtPriceCents: product.compareAtPriceCents,
     membersOnly: linkPlan ? false : product.membersOnly,
@@ -504,13 +506,14 @@ export async function countPlacedOrders(storeId?: string | null) {
 
 export async function storeOrderStats(storeId: string) {
   const rows = await db
-    .select({ status: orders.status, totalCents: orders.totalCents, createdAt: orders.createdAt })
+    .select({ status: orders.status, orderKind: orders.orderKind, totalCents: orders.totalCents, createdAt: orders.createdAt })
     .from(orders)
     .where(eq(orders.storeId, storeId));
   const today = nairobiDate();
   let todayCents = 0;
   let placedCents = 0;
   for (const row of rows) {
+    if (row.orderKind === "service") continue;
     if (row.status !== "cancelled" && nairobiDate(row.createdAt) === today) todayCents += row.totalCents;
     if (row.status === "placed") placedCents += row.totalCents;
   }

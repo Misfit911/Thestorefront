@@ -6,6 +6,7 @@ import { listOrdersAction, reconcilePaymentsAction, updateOrderStatusAction } fr
 import type { AdminOrder } from "@/lib/admin-orders";
 import { formatMoney } from "@/lib/money";
 import { isOpenFulfilment, nextStatuses, orderStatusLabel } from "@/lib/order-status";
+import { bookingStatusLabel, nextBookingActions } from "@/lib/services";
 import type { PaymentReadiness, ReconcileAction } from "@/lib/reconcile";
 
 type Filter = "fulfil" | "pending" | "all";
@@ -60,11 +61,17 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
 
   const needle = search.trim().toLowerCase();
   const visible = orders.filter((order) => {
-    if (filter === "fulfil" && !isOpenFulfilment(order.status)) return false;
+    if (filter === "fulfil" && !isOpenFulfilment(order.status, order.orderKind)) return false;
     if (filter === "pending" && order.status !== "pending") return false;
     if (!needle) return true;
     const haystack = [
       order.orderNumber,
+      order.orderKind === "service" ? "service booking" : "",
+      order.bookingMeta?.serviceName,
+      order.bookingMeta?.preferredDate,
+      order.bookingMeta?.preferredTime,
+      order.bookingMeta?.specialRequests,
+      ...(order.bookingMeta?.intakeAnswers ?? []).flatMap((ans) => [ans.label, ans.value]),
       showStore ? order.storeName : "",
       order.fullName,
       order.email,
@@ -140,7 +147,7 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
             {(
               [
                 ["fulfil", "To fulfil"],
-                ["pending", "Unpaid"],
+                ["pending", "Pending"],
                 ["all", "All"],
               ] as const
             ).map(([id, label]) => (
@@ -180,66 +187,151 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
           <p className="mt-4 text-sm text-muted">{needle ? "No orders match this search." : "No orders in this list."}</p>
         ) : null}
         <div className="mt-4 space-y-4">
-          {visible.map((order) => (
-            <article key={order.id} className="border-t border-line pt-4 text-sm leading-6">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className="flex items-center gap-2 font-medium">
-                  {order.status === "placed" ? <span className="inline-block h-2.5 w-2.5 rounded-full bg-sale" aria-label="New order" /> : null}
-                  {order.orderNumber}{showStore ? ` · ${order.storeName}` : ""}
-                </p>
-                <p>{orderStatusLabel(order.status)}</p>
-              </div>
-              <p className="text-muted">{new Date(order.createdAt).toLocaleString("en-KE", { timeZone: "Africa/Nairobi" })}</p>
-              {order.statusDetail ? <p className="text-muted">{order.statusDetail}</p> : null}
-              <p className="mt-2">{order.fullName}</p>
-              <p>{order.phone}</p>
-              <p>{order.email}</p>
-              <p>
-                {order.fulfillment === "pickup"
-                  ? `Pickup · ${order.pickupAddress ?? "Store"}`
-                  : order.fulfillment === "mtaani"
-                    ? `Pickup Mtaani · ${[order.area, order.street].filter(Boolean).join(", ")}`
-                    : order.fulfillment === "details"
-                      ? `Delivery details · ${[order.area, order.street].filter(Boolean).join(", ")}`
-                      : `Delivery · ${[order.area, order.street].filter(Boolean).join(", ")}`}
-              </p>
-              {order.note ? <p>Note: {order.note}</p> : null}
-              <ul className="mt-2 space-y-1">
-                {order.items.map((item, index) => (
-                  <li key={`${item.name}-${index}`}>
-                    {item.name} × {item.quantity}
-                    {[item.color, item.size].filter(Boolean).length > 0 ? ` · ${[item.color, item.size].filter(Boolean).join(" / ")}` : ""}
-                    {" · "}
-                    {formatMoney(item.unitPriceCents * item.quantity, order.currency)}
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-2 font-medium">
-                {formatMoney(order.totalCents, order.currency)} · {order.paymentMethod === "mpesa" ? "M-Pesa" : order.paymentMethod === "card" ? "Card" : "Unpaid"}
-                {order.deliveryFeeCents > 0 ? ` · delivery ${formatMoney(order.deliveryFeeCents, order.currency)}` : ""}
-              </p>
-              {order.mpesaReceipt ? <p>M-Pesa receipt {order.mpesaReceipt}</p> : null}
-              {order.stripePaymentIntentId ? <p className="break-all text-muted">Card reference {order.stripePaymentIntentId}</p> : null}
-              <div className="mt-3 flex flex-wrap gap-2">
-                {nextStatuses(order.status, order.fulfillment).map((status) => (
-                  <button
-                    key={status}
-                    type="button"
-                    className="rounded-full border border-line px-3 py-1.5"
-                    onClick={async () => {
-                      if (status === "cancelled" && !window.confirm(`Cancel ${order.orderNumber} and return the stock?`)) return;
-                      const result = await updateOrderStatusAction(order.id, status);
-                      setMessage("error" in result ? result.error ?? "Could not update the order" : `${order.orderNumber} is now ${orderStatusLabel(status).toLowerCase()}.`);
-                      await load();
-                      router.refresh();
-                    }}
-                  >
-                    {status === "cancelled" ? "Cancel order" : status === "received" ? "Mark as received" : `Mark ${orderStatusLabel(status).toLowerCase()}`}
-                  </button>
-                ))}
-              </div>
-            </article>
-          ))}
+          {visible.map((order) => {
+            const isService = order.orderKind === "service";
+            const booking = order.bookingMeta;
+            const statusText = isService
+              ? bookingStatusLabel(booking?.bookingStatus ?? order.status)
+              : orderStatusLabel(order.status);
+            return (
+              <article key={order.id} className="border-t border-line pt-4 text-sm leading-6">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="flex flex-wrap items-center gap-2 font-medium">
+                    {order.status === "placed" || (isService && order.status === "pending") ? (
+                      <span className="inline-block h-2.5 w-2.5 rounded-full bg-sale" aria-label={isService ? "Pending booking" : "New order"} />
+                    ) : null}
+                    {order.orderNumber}
+                    {isService ? (
+                      <span className="rounded-full bg-canvas px-2 py-0.5 text-xs font-normal text-ink">Service</span>
+                    ) : null}
+                    {showStore ? ` · ${order.storeName}` : ""}
+                  </p>
+                  <p>{statusText}</p>
+                </div>
+                <p className="text-muted">{new Date(order.createdAt).toLocaleString("en-KE", { timeZone: "Africa/Nairobi" })}</p>
+                {order.statusDetail ? <p className="text-muted">{order.statusDetail}</p> : null}
+                <p className="mt-2">{order.fullName}</p>
+                <p>{order.phone}</p>
+                <p>{order.email}</p>
+
+                {isService ? (
+                  <div className="mt-2 space-y-1 rounded-xl bg-canvas p-3">
+                    <p className="font-medium">{booking?.serviceName || order.items[0]?.name || "Service booking"}</p>
+                    {booking?.preferredDate || booking?.preferredTime ? (
+                      <p>
+                        Preferred slot: {[booking.preferredDate, booking.preferredTime].filter(Boolean).join(" at ")}
+                      </p>
+                    ) : null}
+                    {booking?.intakeAnswers && booking.intakeAnswers.length > 0 ? (
+                      <ul className="space-y-0.5 pt-1">
+                        {booking.intakeAnswers.map((answer, idx) => (
+                          <li key={`${answer.key}-${idx}`}>
+                            <span className="text-muted">{answer.label}:</span> {answer.value}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {booking?.specialRequests ? (
+                      <p>
+                        <span className="text-muted">Special requests:</span> {booking.specialRequests}
+                      </p>
+                    ) : null}
+                    {booking?.estimateCents && booking.estimateCents > 0 ? (
+                      <p className="text-muted">
+                        Estimate (not charged): {formatMoney(booking.estimateCents, booking.currency)}
+                      </p>
+                    ) : (
+                      <p className="text-muted">Booking request (not charged)</p>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <p>
+                      {order.fulfillment === "pickup"
+                        ? `Pickup · ${order.pickupAddress ?? "Store"}`
+                        : order.fulfillment === "mtaani"
+                          ? `Pickup Mtaani · ${[order.area, order.street].filter(Boolean).join(", ")}`
+                          : order.fulfillment === "details"
+                            ? `Delivery details · ${[order.area, order.street].filter(Boolean).join(", ")}`
+                            : `Delivery · ${[order.area, order.street].filter(Boolean).join(", ")}`}
+                    </p>
+                    {order.note ? <p>Note: {order.note}</p> : null}
+                    <ul className="mt-2 space-y-1">
+                      {order.items.map((item, index) => (
+                        <li key={`${item.name}-${index}`}>
+                          {item.name} × {item.quantity}
+                          {[item.color, item.size].filter(Boolean).length > 0 ? ` · ${[item.color, item.size].filter(Boolean).join(" / ")}` : ""}
+                          {" · "}
+                          {formatMoney(item.unitPriceCents * item.quantity, order.currency)}
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-2 font-medium">
+                      {formatMoney(order.totalCents, order.currency)} · {order.paymentMethod === "mpesa" ? "M-Pesa" : order.paymentMethod === "card" ? "Card" : "Unpaid"}
+                      {order.deliveryFeeCents > 0 ? ` · delivery ${formatMoney(order.deliveryFeeCents, order.currency)}` : ""}
+                    </p>
+                    {order.mpesaReceipt ? <p>M-Pesa receipt {order.mpesaReceipt}</p> : null}
+                    {order.stripePaymentIntentId ? <p className="break-all text-muted">Card reference {order.stripePaymentIntentId}</p> : null}
+                  </>
+                )}
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {isService
+                    ? nextBookingActions(order.status, booking?.bookingStatus).map((action) => {
+                        const label =
+                          action === "accepted"
+                            ? "Accept booking"
+                            : action === "rejected"
+                              ? "Reject booking"
+                              : action === "cancelled"
+                                ? "Cancel booking"
+                                : "Mark completed";
+                        return (
+                          <button
+                            key={action}
+                            type="button"
+                            className="rounded-full border border-line px-3 py-1.5"
+                            onClick={async () => {
+                              if (
+                                (action === "rejected" || action === "cancelled") &&
+                                !window.confirm(`${action === "rejected" ? "Reject" : "Cancel"} booking ${order.orderNumber}?`)
+                              ) {
+                                return;
+                              }
+                              const result = await updateOrderStatusAction(order.id, action);
+                              setMessage(
+                                "error" in result
+                                  ? result.error ?? "Could not update the booking"
+                                  : `${order.orderNumber} is now ${bookingStatusLabel(action).toLowerCase()}.`,
+                              );
+                              await load();
+                              router.refresh();
+                            }}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })
+                    : nextStatuses(order.status, order.fulfillment).map((status) => (
+                        <button
+                          key={status}
+                          type="button"
+                          className="rounded-full border border-line px-3 py-1.5"
+                          onClick={async () => {
+                            if (status === "cancelled" && !window.confirm(`Cancel ${order.orderNumber} and return the stock?`)) return;
+                            const result = await updateOrderStatusAction(order.id, status);
+                            setMessage("error" in result ? result.error ?? "Could not update the order" : `${order.orderNumber} is now ${orderStatusLabel(status).toLowerCase()}.`);
+                            await load();
+                            router.refresh();
+                          }}
+                        >
+                          {status === "cancelled" ? "Cancel order" : status === "received" ? "Mark as received" : `Mark ${orderStatusLabel(status).toLowerCase()}`}
+                        </button>
+                      ))}
+                </div>
+              </article>
+            );
+          })}
         </div>
       </section>
     </div>

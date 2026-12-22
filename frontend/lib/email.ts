@@ -1,4 +1,14 @@
-import { enquiryEmail, orderReceiptEmail, orderStatusEmail, placedOrderNotificationEmail, staffAccessEmail, welcomeEmail } from "@/lib/email-templates";
+import {
+  bookingNotificationEmail,
+  bookingStatusEmail,
+  bookingSubmittedEmail,
+  enquiryEmail,
+  orderReceiptEmail,
+  orderStatusEmail,
+  placedOrderNotificationEmail,
+  staffAccessEmail,
+  welcomeEmail,
+} from "@/lib/email-templates";
 import type { OrderReceipt } from "@/lib/types";
 
 export async function sendMail(input: { to: string; subject: string; text: string; html: string; from?: string }) {
@@ -77,4 +87,53 @@ export async function sendPlacedOrderNotification(input: {
 export async function sendStaffAccessEmail(input: { to: string; fullName: string; link: string }) {
   const message = staffAccessEmail(input);
   await sendMail({ to: input.to, ...message });
+}
+
+export async function sendBookingSubmittedEmail(input: {
+  to: string;
+  bookingNumber: string;
+  storeName: string;
+  fullName: string;
+  serviceName: string;
+  preferredDate: string;
+  preferredTime: string;
+  intakeAnswers: { label: string; value: string }[];
+  specialRequests?: string;
+}) {
+  if (!input.to.trim()) return false;
+  const message = bookingSubmittedEmail(input);
+  return sendMail({ to: input.to.trim(), ...message });
+}
+
+export async function sendBookingNotificationEmail(input: {
+  to: string;
+  bookingNumber: string;
+  storeName: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  serviceName: string;
+  preferredDate: string;
+  preferredTime: string;
+  intakeAnswers: { label: string; value: string }[];
+  specialRequests?: string;
+}) {
+  if (!input.to.trim()) return false;
+  const message = bookingNotificationEmail(input);
+  return sendMail({ to: input.to.trim(), ...message });
+}
+
+export async function sendBookingStatusEmail(input: {
+  to: string;
+  fullName: string;
+  orderNumber: string;
+  bookingStatus: "accepted" | "rejected" | "cancelled" | "completed" | "pending";
+  serviceName: string;
+  preferredDate?: string;
+  preferredTime?: string;
+  storeName?: string;
+}) {
+  if (!input.to.trim()) return false;
+  const message = bookingStatusEmail(input);
+  return sendMail({ to: input.to.trim(), ...message });
 }

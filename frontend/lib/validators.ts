@@ -4,6 +4,7 @@ import { normalizeGbPhone, normalizeKePhone } from "@/lib/phone";
 import { variantLabels, variantRules } from "@/lib/industries";
 import { validateDetailValue } from "@/lib/commerce/draft";
 import { isValidStoreSlug, MAX_PRODUCT_IMAGES } from "@/lib/stores";
+import { serviceMetaSchema } from "@/lib/services";
 import { safeWebUrl } from "@/lib/web-url";
 
 export const bagLineSchema = z.object({
@@ -60,6 +61,7 @@ export const productInputSchema = z.object({
   marketing: z.string().trim().max(2000).optional(),
   details: z.record(z.string().trim().max(2000)).optional(),
   listingKind: z.enum(["product", "service"]).default("product"),
+  serviceMeta: serviceMetaSchema.optional(),
   industry: z.string().trim().optional(),
   variantAttributes: z.object({ colour: z.boolean(), size: z.boolean() }).optional(),
   departments: z

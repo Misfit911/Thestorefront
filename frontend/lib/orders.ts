@@ -4,7 +4,7 @@ import { orderItems, orders, products, productColors, productImages, productSize
 import { ensureStock, releaseStock, takeStock } from "@/lib/inventory";
 import { recordNewOrder, recordSoldOut } from "@/lib/alerts";
 import { sendOrderPush } from "@/lib/alerts";
-import { sendOrderReceipt, sendOrderStatusEmail, sendPlacedOrderNotification } from "@/lib/email";
+import { sendBookingStatusEmail, sendOrderReceipt, sendOrderStatusEmail, sendPlacedOrderNotification } from "@/lib/email";
 import { deliveryFeeFor, shillingsFromCents } from "@/lib/money";
 import { pickupLines, shopLocationText } from "@/lib/place";
 import { unitPriceCents } from "@/lib/pricing";
@@ -15,6 +15,13 @@ import { decideMpesa, decideStripe, type StripeView } from "@/lib/reconcile";
 import { getStripe } from "@/lib/stripe";
 import { pickupChoices, readProviders } from "@/lib/commerce/fulfilment";
 import { mpesaAccount } from "@/lib/shop-methods";
+import {
+  bookingStatusLabel,
+  mapBookingActionToOrderStatus,
+  nextBookingActions,
+  readBookingMeta,
+  type BookingStatus,
+} from "@/lib/services";
 import { CUSTOMS_SLUG, isPublicSubscription } from "@/lib/stores";
 import type { CheckoutInput } from "@/lib/validators";
 import type { OrderReceipt } from "@/lib/types";
@@ -58,6 +65,9 @@ export async function priceCheckout(input: CheckoutInput, member = false) {
   for (const item of input.items) {
     const [product] = await db.select().from(products).where(eq(products.id, item.productId));
     if (!product || !product.active) throw new OrderError("A product in your bag is no longer available");
+    if (product.listingKind === "service") {
+      throw new OrderError("Services are booked separately and cannot be checked out");
+    }
     let owner = settings;
     if (aggregator) {
       if (product.storeId === settings.id) throw new OrderError("A product in your bag is no longer available");
@@ -316,6 +326,8 @@ export async function toReceipt(orderId: string): Promise<OrderReceipt | null> {
     paymentMethod: order.paymentMethod,
     mpesaReceipt: order.mpesaReceipt,
     currency: shop?.currency === "GBP" ? "GBP" : "KES",
+    orderKind: order.orderKind === "service" ? "service" : "product",
+    bookingMeta: order.orderKind === "service" ? readBookingMeta(order.bookingMeta) : null,
     createdAt: order.createdAt.toISOString(),
     items: items.map((item) => ({
       name: item.name,
@@ -516,6 +528,62 @@ export async function updateOrderStatus(orderId: string, next: string) {
   const notice = await db.transaction(async (tx) => {
     const [current] = await tx.select().from(orders).where(eq(orders.id, orderId)).for("update");
     if (!current) throw new OrderError("Order not found", 404);
+    if (current.orderKind === "service") {
+      const currentBooking = readBookingMeta(current.bookingMeta);
+      const allowed = nextBookingActions(current.status, currentBooking?.bookingStatus);
+      const normalizedAction: BookingStatus | null =
+        next === "accepted" || next === "received"
+          ? "accepted"
+          : next === "rejected"
+            ? "rejected"
+            : next === "cancelled"
+              ? "cancelled"
+              : next === "completed"
+                ? "completed"
+                : null;
+      if (!normalizedAction || !allowed.includes(normalizedAction)) {
+        throw new OrderError("That booking status change is not available");
+      }
+      const mapped = mapBookingActionToOrderStatus(normalizedAction);
+      const updatedBooking = {
+        ...(currentBooking ?? {
+          serviceId: "",
+          serviceName: "Service",
+          preferredDate: "",
+          preferredTime: "",
+          specialRequests: "",
+          intakeAnswers: [],
+          estimateCents: null,
+          currency: "GBP" as const,
+        }),
+        bookingStatus: mapped.bookingStatus,
+        decidedAt: new Date().toISOString(),
+      };
+      await tx
+        .update(orders)
+        .set({
+          status: mapped.orderStatus,
+          statusDetail: mapped.statusDetail,
+          bookingMeta: updatedBooking,
+          inventoryHeld: false,
+        })
+        .where(eq(orders.id, orderId));
+      return {
+        isBooking: true as const,
+        bookingStatus: mapped.bookingStatus,
+        serviceName: updatedBooking.serviceName,
+        preferredDate: updatedBooking.preferredDate,
+        preferredTime: updatedBooking.preferredTime,
+        storeId: current.storeId,
+        email: current.email,
+        fullName: current.fullName,
+        orderNumber: current.orderNumber,
+        fulfillment: current.fulfillment,
+        totalCents: current.totalCents,
+        items: [],
+        zeroed: [],
+      };
+    }
     if (!nextStatuses(current.status, current.fulfillment).includes(next)) {
       throw new OrderError("That status change is not available");
     }
@@ -546,6 +614,7 @@ export async function updateOrderStatus(orderId: string, next: string) {
       })
       .where(eq(orders.id, orderId));
     return {
+      isBooking: false as const,
       storeId: current.storeId,
       email: current.email,
       fullName: current.fullName,
@@ -556,6 +625,31 @@ export async function updateOrderStatus(orderId: string, next: string) {
       zeroed,
     };
   });
+  if (notice.isBooking) {
+    const [shop] = await db
+      .select({ companyName: stores.companyName, plan: stores.plan, slug: stores.slug })
+      .from(stores)
+      .where(eq(stores.id, notice.storeId))
+      .limit(1);
+    if (shop?.plan === "link") return;
+    await sendBookingStatusEmail({
+      to: notice.email,
+      fullName: notice.fullName,
+      orderNumber: notice.orderNumber,
+      bookingStatus: notice.bookingStatus,
+      serviceName: notice.serviceName,
+      preferredDate: notice.preferredDate,
+      preferredTime: notice.preferredTime,
+      storeName: shop?.companyName,
+    });
+    await sendOrderPush(orderId, {
+      title: "Booking update",
+      body: `${notice.orderNumber} is now ${bookingStatusLabel(notice.bookingStatus).toLowerCase()}`,
+      url: shop?.slug ? `/${shop.slug}` : "/",
+      storeId: notice.storeId,
+    }).catch((error) => console.error("Booking push failed", error));
+    return;
+  }
   try {
     for (const row of notice.zeroed) {
       const line = notice.items.find((item) => item.productId === row.productId);

@@ -12,7 +12,7 @@ export function helpGuide(settings: Pick<StoreSettings, "companyName" | "pickupA
   const store = settings.companyName;
   const pickup = settings.pickupAddress;
 
-  const welcome = `Welcome to ${store}. Whether you are choosing a size, paying with M-Pesa or card, or checking where an order is, start here. These answers match how checkout, delivery, pickup, and returns work on this shop.`;
+  const welcome = `Welcome to ${store}. Whether you are choosing a size, paying electronically or with cash, or checking where an order is, start here. These answers match how checkout, delivery, pickup, and returns work on this shop.`;
 
   const items: HelpItem[] = [
     {

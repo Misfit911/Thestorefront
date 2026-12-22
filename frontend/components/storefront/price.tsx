@@ -1,5 +1,6 @@
 import { formatMoney } from "@/lib/money";
 import { isMembersOnly, unitPriceCents, type PricedProduct } from "@/lib/pricing";
+import { shouldHideServicePrice } from "@/lib/services";
 import { useStore } from "@/components/storefront/context";
 
 export function ProductPrice({
@@ -8,13 +9,14 @@ export function ProductPrice({
   quantity = 1,
   tone = "plain",
 }: {
-  product: PricedProduct;
+  product: PricedProduct & { listingKind?: string | null };
   member: boolean;
   quantity?: number;
   tone?: "card" | "sheet" | "plain";
 }) {
   const currency = useStore().data.settings.currency;
   const memberPrices = useStore().data.settings.plan !== "link";
+  if (shouldHideServicePrice(product)) return null;
   const priced = memberPrices ? product : { ...product, membersOnly: false };
   const guestDeal = isMembersOnly(priced) && !member;
   const pay = unitPriceCents(priced, member) * quantity;

@@ -11,7 +11,12 @@ import { sortSizes } from "@/lib/sizes";
 import { selectionQuantity, variantQuantity } from "@/lib/stock";
 import { shopDepartments } from "@/lib/catalog";
 import { placeOf } from "@/lib/place";
-import { serviceFieldsFor } from "@/lib/electronics-catalogue";
+import {
+  defaultServiceIntakeFields,
+  validateServiceIntakeAnswers,
+  visibleServiceAttributes,
+  type ServiceIntakeFieldDef,
+} from "@/lib/services";
 import { populatedDetailGroups } from "@/lib/industries";
 import { departmentLabel, type FilterChip, type OrderReceipt, type Product } from "@/lib/types";
 import { MediaImage } from "@/components/media-image";
@@ -206,6 +211,25 @@ function LocationAccordion({ product }: { product: Product }) {
 
 function ProductDescription({ product }: { product: Product }) {
   const { data } = useStore();
+  if (product.listingKind === "service") {
+    const attributes = visibleServiceAttributes(product.serviceMeta, data.settings.industry);
+    return (
+      <div className="px-5 pt-6 text-sm leading-6">
+        <h3 className="text-base font-medium">Description</h3>
+        <p className="mt-2 whitespace-pre-line">{product.description}</p>
+        {attributes.length > 0 ? (
+          <dl className="mt-6 space-y-2.5 border-t border-line pt-5 text-sm">
+            {attributes.map((item) => (
+              <div key={item.key} className="grid grid-cols-1 gap-0.5 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)] sm:gap-3">
+                <dt className="font-medium text-muted">{item.label}</dt>
+                <dd className="whitespace-pre-line text-ink">{item.value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+      </div>
+    );
+  }
   const detailGroups = populatedDetailGroups(product.details, data.settings.industry);
   const showGroupHeadings = detailGroups.length > 1;
   return (
@@ -343,71 +367,409 @@ function ShareProduct({ slug, productId, name }: { slug: string; productId: stri
   );
 }
 
-function ServiceEnquiry({ product }: { product: Product }) {
+function IntakeFieldControl({
+  field,
+  value,
+  onChange,
+}: {
+  field: ServiceIntakeFieldDef;
+  value: string | number | boolean | string[] | undefined;
+  onChange: (next: string | number | boolean | string[]) => void;
+}) {
+  if (field.type === "boolean") {
+    return (
+      <fieldset className="space-y-1 text-sm">
+        <legend className="font-medium">
+          {field.label}
+          {field.required ? " *" : ""}
+        </legend>
+        <div className="flex gap-2">
+          {[
+            { label: "Yes", val: true },
+            { label: "No", val: false },
+          ].map((option) => (
+            <button
+              key={option.label}
+              type="button"
+              onClick={() => onChange(option.val)}
+              className={`rounded-full border px-4 py-1.5 text-sm ${
+                value === option.val ? "border-ink bg-ink text-canvas" : "border-line"
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+    );
+  }
+  if (field.type === "select") {
+    return (
+      <label className="block text-sm">
+        <span className="font-medium">
+          {field.label}
+          {field.required ? " *" : ""}
+        </span>
+        <select
+          className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 text-ink"
+          value={typeof value === "string" ? value : ""}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          <option value="">Select an option</option>
+          {(field.options ?? []).map((opt) => (
+            <option key={opt} value={opt}>
+              {opt}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  if (field.type === "multi-select") {
+    const selected = Array.isArray(value) ? value : [];
+    return (
+      <fieldset className="space-y-1.5 text-sm">
+        <legend className="font-medium">
+          {field.label}
+          {field.required ? " *" : ""}
+        </legend>
+        <div className="flex flex-wrap gap-2">
+          {(field.options ?? []).map((opt) => {
+            const active = selected.includes(opt);
+            return (
+              <label
+                key={opt}
+                className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${
+                  active ? "border-ink bg-ink text-canvas" : "border-line"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  className="sr-only"
+                  checked={active}
+                  onChange={(event) =>
+                    onChange(
+                      event.target.checked
+                        ? [...selected, opt]
+                        : selected.filter((item) => item !== opt),
+                    )
+                  }
+                />
+                {opt}
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
+    );
+  }
+  if (field.type === "multiline") {
+    return (
+      <label className="block text-sm">
+        <span className="font-medium">
+          {field.label}
+          {field.required ? " *" : ""}
+        </span>
+        <textarea
+          className="mt-1 w-full rounded-lg border border-line px-3 py-2"
+          rows={3}
+          placeholder={field.placeholder}
+          value={typeof value === "string" ? value : ""}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </label>
+    );
+  }
+  if (field.type === "number") {
+    return (
+      <label className="block text-sm">
+        <span className="font-medium">
+          {field.label}
+          {field.required ? " *" : ""}
+        </span>
+        <input
+          type="number"
+          className="mt-1 w-full rounded-lg border border-line px-3 py-2"
+          placeholder={field.placeholder}
+          value={value == null ? "" : String(value)}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </label>
+    );
+  }
+  return (
+    <label className="block text-sm">
+      <span className="font-medium">
+        {field.label}
+        {field.required ? " *" : ""}
+      </span>
+      <input
+        type="text"
+        className="mt-1 w-full rounded-lg border border-line px-3 py-2"
+        placeholder={field.placeholder}
+        value={typeof value === "string" ? value : ""}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+function ServiceBookingFlow({ product }: { product: Product }) {
   const { data } = useStore();
-  const department = data.departments.find((entry) => product.departments.some((item) => item.department === entry.slug));
-  const fields = serviceFieldsFor(department?.sourceId ?? "");
-  const [values, setValues] = useState<Record<string, string>>({});
+  const configuredFields =
+    product.serviceMeta?.intakeFields && product.serviceMeta.intakeFields.length > 0
+      ? [...product.serviceMeta.intakeFields].sort((a, b) => a.order - b.order)
+      : defaultServiceIntakeFields(data.settings.industry);
+
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [intakeAnswers, setIntakeAnswers] = useState<Record<string, string | number | boolean | string[]>>({});
+  const [preferredDate, setPreferredDate] = useState("");
+  const [preferredTime, setPreferredTime] = useState("");
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  const [specialRequests, setSpecialRequests] = useState("");
   const [status, setStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [bookingRef, setBookingRef] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const inFlightRef = useRef(false);
+  const idempotencyKeyRef = useRef<string>("");
 
-  async function submit() {
-    if (status === "sending") return;
-    const missing = fields.find((field) => !field.photos && !values[field.key]?.trim());
-    if (!fullName.trim() || !phone.trim() || missing) {
-      setError(missing ? `${missing.label}: enter a value` : "Name and phone: enter both");
+  function ensureIdempotencyKey() {
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+    return idempotencyKeyRef.current;
+  }
+
+  function nextFromStep1() {
+    const missing = validateServiceIntakeAnswers(configuredFields, intakeAnswers);
+    if (missing) {
+      setError(missing);
       return;
     }
+    setError("");
+    setStep(2);
+  }
+
+  function nextFromStep2() {
+    if (!preferredDate) {
+      setError("Choose a preferred date");
+      return;
+    }
+    if (!preferredTime) {
+      setError("Choose a preferred time");
+      return;
+    }
+    setError("");
+    setStep(3);
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (inFlightRef.current || status === "sending" || status === "sent") return;
+    if (!fullName.trim()) {
+      setError("Enter your full name");
+      return;
+    }
+    if (!phone.trim()) {
+      setError("Enter your phone number");
+      return;
+    }
+    if (!email.trim() || !email.includes("@")) {
+      setError("Enter a valid email address");
+      return;
+    }
+    inFlightRef.current = true;
     setStatus("sending");
     setError("");
     try {
-      const response = await fetch("/api/enquire", {
+      const response = await fetch("/api/bookings", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           storeSlug: data.settings.slug,
-          productId: product.id,
-          message: fields.map((field) => `${field.label}: ${values[field.key] ?? ""}`).join("\n"),
-          fullName,
-          phone,
-          email,
-          fields: values,
+          serviceId: product.id,
+          preferredDate,
+          preferredTime,
+          fullName: fullName.trim(),
+          phone: phone.trim(),
+          email: email.trim(),
+          specialRequests: specialRequests.trim(),
+          intakeAnswers,
+          idempotencyKey: ensureIdempotencyKey(),
         }),
       });
-      const json = (await response.json().catch(() => null)) as { error?: string } | null;
+      const json = (await response.json().catch(() => null)) as { orderNumber?: string; error?: string } | null;
       if (!response.ok) {
         setStatus("error");
-        setError(json?.error || "The enquiry could not be sent.");
+        setError(json?.error || "Your booking request could not be submitted.");
+        inFlightRef.current = false;
         return;
       }
+      setBookingRef(json?.orderNumber ?? null);
       setStatus("sent");
     } catch {
       setStatus("error");
-      setError("The enquiry could not be sent.");
+      setError("Your booking request could not be submitted.");
+      inFlightRef.current = false;
     }
   }
 
-  if (status === "sent") return <p className="text-sm leading-6">Your enquiry has been sent. The shop will reply with a quote.</p>;
+  if (status === "sent") {
+    return (
+      <div className="rounded-xl border border-line bg-canvas p-4 text-sm leading-6">
+        <p className="font-medium">Booking request sent</p>
+        {bookingRef ? <p className="mt-1">Reference: {bookingRef}</p> : null}
+        <p className="mt-1 text-muted">
+          Your request for {preferredDate} at {preferredTime} is pending confirmation from the store. We have sent a summary to {email}.
+        </p>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-3">
-      {fields.map((field) => (
-        <label key={field.key} className="block text-sm">{field.label}
-          {field.photos ? <input type="file" accept="image/*" multiple className="mt-1 block w-full text-sm" onChange={(event) => setValues({ ...values, [field.key]: `${event.target.files?.length ?? 0} photo${event.target.files?.length === 1 ? "" : "s"} selected` })} /> : field.multiline ? (
-            <textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={values[field.key] ?? ""} onChange={(event) => setValues({ ...values, [field.key]: event.target.value })} />
-          ) : (
-            <input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={values[field.key] ?? ""} onChange={(event) => setValues({ ...values, [field.key]: event.target.value })} />
-          )}
-        </label>
-      ))}
-      <label className="block text-sm">Name<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={fullName} onChange={(event) => setFullName(event.target.value)} /></label>
-      <label className="block text-sm">Phone<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={phone} onChange={(event) => setPhone(event.target.value)} /></label>
-      <label className="block text-sm">Email<input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-      {error ? <p className="text-sm text-sale">{error}</p> : null}
-      <button type="button" disabled={status === "sending"} onClick={() => void submit()} className="w-full rounded-full bg-ink py-3.5 text-canvas">Send enquiry</button>
-    </div>
+    <form onSubmit={(event) => void submit(event)} className="space-y-4">
+      <div className="flex items-center justify-between text-xs text-muted">
+        <span className="font-medium text-ink">Step {step} of 3</span>
+        <span>
+          {step === 1 ? "Service details" : step === 2 ? "Preferred date & time" : "Your details"}
+        </span>
+      </div>
+
+      {step === 1 ? (
+        <div className="space-y-3">
+          {configuredFields.map((field) => (
+            <IntakeFieldControl
+              key={field.id}
+              field={field}
+              value={intakeAnswers[field.key]}
+              onChange={(next) =>
+                setIntakeAnswers((current) => ({ ...current, [field.key]: next }))
+              }
+            />
+          ))}
+          {error ? <p className="text-sm text-sale">{error}</p> : null}
+          <button
+            type="button"
+            onClick={nextFromStep1}
+            className="w-full rounded-full bg-ink py-3.5 text-sm font-medium text-canvas"
+          >
+            Continue
+          </button>
+        </div>
+      ) : null}
+
+      {step === 2 ? (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block min-w-0 text-sm">
+              <span className="font-medium">Preferred date *</span>
+              <input
+                type="date"
+                className="mt-1 w-full min-w-0 rounded-lg border border-line px-3 py-2"
+                value={preferredDate}
+                onChange={(event) => setPreferredDate(event.target.value)}
+              />
+            </label>
+            <label className="block min-w-0 text-sm">
+              <span className="font-medium">Preferred time *</span>
+              <input
+                type="time"
+                className="mt-1 w-full min-w-0 rounded-lg border border-line px-3 py-2"
+                value={preferredTime}
+                onChange={(event) => setPreferredTime(event.target.value)}
+              />
+            </label>
+          </div>
+          {error ? <p className="text-sm text-sale">{error}</p> : null}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setError("");
+                setStep(1);
+              }}
+              className="rounded-full border border-line px-5 py-3.5 text-sm"
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              onClick={nextFromStep2}
+              className="flex-1 rounded-full bg-ink py-3.5 text-sm font-medium text-canvas"
+            >
+              Continue
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {step === 3 ? (
+        <div className="space-y-3">
+          <label className="block text-sm">
+            <span className="font-medium">Name *</span>
+            <input
+              type="text"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2"
+              value={fullName}
+              onChange={(event) => setFullName(event.target.value)}
+            />
+          </label>
+          <label className="block text-sm">
+            <span className="font-medium">Phone *</span>
+            <input
+              type="tel"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2"
+              value={phone}
+              onChange={(event) => setPhone(event.target.value)}
+            />
+          </label>
+          <label className="block text-sm">
+            <span className="font-medium">Email *</span>
+            <input
+              type="email"
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </label>
+          <label className="block text-sm">
+            <span className="font-medium">Special requests</span>
+            <textarea
+              className="mt-1 w-full rounded-lg border border-line px-3 py-2"
+              rows={3}
+              value={specialRequests}
+              onChange={(event) => setSpecialRequests(event.target.value)}
+            />
+          </label>
+          {error ? <p className="text-sm text-sale">{error}</p> : null}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={status === "sending"}
+              onClick={() => {
+                setError("");
+                setStep(2);
+              }}
+              className="rounded-full border border-line px-5 py-3.5 text-sm disabled:opacity-50"
+            >
+              Back
+            </button>
+            <button
+              type="submit"
+              disabled={status === "sending"}
+              className="flex-1 rounded-full bg-ink py-3.5 text-sm font-medium text-canvas disabled:opacity-50"
+            >
+              {status === "sending" ? "Booking…" : "Book service"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </form>
   );
 }
 
@@ -542,6 +904,7 @@ function ProductSheet({ productId }: { productId: string }) {
         ))}
       </div>
     ) : null}
+    {product.listingKind === "service" ? null : (
     <div className="px-5 pt-5">
       <div className="flex items-center justify-between gap-3">
         {product.sizes.length > 0 ? <p className="text-base font-medium">Select Size</p> : <span />}
@@ -582,11 +945,12 @@ function ProductSheet({ productId }: { productId: string }) {
         </div>
       ) : null}
     </div>
+    )}
     <ProductDescription product={product} />
     <LocationAccordion product={product} />
     <div className="px-5 pt-4">
       {product.listingKind === "service" ? (
-        <ServiceEnquiry product={product} />
+        <ServiceBookingFlow product={product} />
       ) : (
         <button type="button" onClick={add} className="w-full rounded-full bg-ink py-3.5 text-canvas">
           Add to Bag

@@ -218,7 +218,7 @@ export async function updateStoreRegistry(input: {
   return current.slug;
 }
 
-async function releaseStorageKeys(storeId: string, keys: string[]) {
+export async function releaseStorageKeys(storeId: string, keys: string[]) {
   const unique = [...new Set(keys.map((key) => key.trim()).filter((key) => key.length > 0 && !key.startsWith("http") && !key.startsWith("/")))];
   if (unique.length === 0) return;
   await db
@@ -520,7 +520,7 @@ export async function chooseCatalogueEntry(
   const childKind = builtin.listing === "service" ? "service-category" : "category";
   const parents = catalogueCopies(rows, parentKind, builtin.id, builtin.name);
   const children = builtin.categories.flatMap((entry) => catalogueCopies(rows, childKind, entry.id, entry.name));
-  const target = category ? catalogueCopies(rows, "category", category.id, category.name) : parents;
+  const target = category ? catalogueCopies(rows, childKind, category.id, category.name) : parents;
   const removing = input.selected ? (category ? parents : children).filter((row) => !target.some((kept) => kept.id === row.id)) : target;
   const adding = input.selected && target.length === 0 ? 1 : 0;
   const nextCount = rows.length - removing.length + adding;
@@ -795,6 +795,11 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
     }
   }
   if (input.active) await assertProductRoom(ownerId, id);
+  const isService = input.listingKind === "service";
+  const previousImages =
+    existing && existing.listingKind === "service"
+      ? await db.select({ image: productImages.image }).from(productImages).where(eq(productImages.productId, id))
+      : [];
   await db.transaction(async (tx) => {
     const values = {
       name: input.name,
@@ -816,6 +821,7 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
       ...(input.seoDescription !== undefined ? { seoDescription: input.seoDescription } : {}),
       ...(input.marketing !== undefined ? { marketing: input.marketing } : {}),
       ...(input.details !== undefined ? { details: mergeProductDetails(existing?.details, input.details, ownerIndustry) } : {}),
+      ...(isService || input.serviceMeta !== undefined ? { serviceMeta: input.serviceMeta ?? {} } : {}),
       listingKind: input.listingKind,
       updatedAt: new Date(),
     };
@@ -864,23 +870,25 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
         })),
       );
     }
-    const inventoryColors = input.colors.length > 0 ? input.colors.map((color) => color.name) : [""];
-    const inventorySizes = input.sizes.length > 0 ? input.sizes.map((size) => size.label) : [""];
-    await tx.insert(productInventory).values(
-      inventoryColors.flatMap((colorName) =>
-        inventorySizes.map((sizeLabel) => {
-          const meta = stockMeta(colorName, sizeLabel);
-          return {
-            id: crypto.randomUUID(),
-            productId: id,
-            colorName,
-            sizeLabel,
-            quantity: meta.quantity,
-            hidden: meta.hidden,
-          };
-        }),
-      ),
-    );
+    if (!isService) {
+      const inventoryColors = input.colors.length > 0 ? input.colors.map((color) => color.name) : [""];
+      const inventorySizes = input.sizes.length > 0 ? input.sizes.map((size) => size.label) : [""];
+      await tx.insert(productInventory).values(
+        inventoryColors.flatMap((colorName) =>
+          inventorySizes.map((sizeLabel) => {
+            const meta = stockMeta(colorName, sizeLabel);
+            return {
+              id: crypto.randomUUID(),
+              productId: id,
+              colorName,
+              sizeLabel,
+              quantity: meta.quantity,
+              hidden: meta.hidden,
+            };
+          }),
+        ),
+      );
+    }
     const assigned = new Map<string, { department: string; category: string }>();
     for (const entry of input.departments) {
       const category = entry.category.trim();
@@ -909,6 +917,13 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
       );
     }
   });
+  if (previousImages.length > 0) {
+    const keptKeys = new Set(input.images.map((image) => image.image));
+    const removedKeys = previousImages.map((row) => row.image).filter((key) => key && !keptKeys.has(key));
+    if (removedKeys.length > 0) {
+      await releaseStorageKeys(ownerId, removedKeys);
+    }
+  }
   await ensureCustomsStore();
   return { storeId: ownerId, id };
 }

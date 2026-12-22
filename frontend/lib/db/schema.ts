@@ -212,6 +212,7 @@ export const products = pgTable("products", {
   marketing: text("marketing").notNull().default(""),
   details: jsonb("details").notNull().default(sql`'{}'::jsonb`),
   listingKind: text("listing_kind").notNull().default("product"),
+  serviceMeta: jsonb("service_meta").notNull().default(sql`'{}'::jsonb`),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index("products_store_idx").on(table.storeId)]);
@@ -313,9 +314,11 @@ export const orders = pgTable("orders", {
   mpesaMerchantRequestId: text("mpesa_merchant_request_id"),
   mpesaReceipt: text("mpesa_receipt"),
   inventoryHeld: boolean("inventory_held").notNull().default(false),
+  orderKind: text("order_kind").notNull().default("product"),
+  bookingMeta: jsonb("booking_meta"),
   remindedOn: text("reminded_on"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (table) => [index("orders_store_kind_idx").on(table.storeId, table.orderKind)]);
 
 export const members = pgTable(
   "members",

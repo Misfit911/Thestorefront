@@ -1,4 +1,5 @@
 import { ELECTRONICS_DEPARTMENTS } from "@/lib/electronics-catalogue";
+import { SERVICE_DEPARTMENT_PRESETS } from "@/lib/services";
 
 export const INDUSTRIES = ["apparel", "beauty-cosmetics", "furniture-hardware", "general-merchandise", "electronics-gadgets"] as const;
 export type Industry = (typeof INDUSTRIES)[number];
@@ -200,6 +201,7 @@ export const DEPARTMENT_CATALOGUE: Record<Industry, CatalogueDepartment[]> = {
     catalogueDepartment("apparel-bags", "Bags & Luggage", ["Handbags", "Backpacks", "Purses", "Travel bags"]),
     catalogueDepartment("apparel-accessories", "Fashion Accessories", ["Belts", "Hats", "Scarves", "Ties", "Sunglasses", "Wallets"]),
     catalogueDepartment("apparel-jewellery", "Jewellery & Watches", ["Necklaces", "Rings", "Bracelets", "Earrings", "Watches"]),
+    ...SERVICE_DEPARTMENT_PRESETS.apparel,
   ],
   "beauty-cosmetics": [
     catalogueDepartment("beauty-skincare", "Skincare", ["Cleansers", "Moisturisers", "Serums", "Toners"]),
@@ -217,6 +219,7 @@ export const DEPARTMENT_CATALOGUE: Record<Industry, CatalogueDepartment[]> = {
     catalogueDepartment("beauty-grooming", "Men's Grooming & Shaving", ["Razors", "Shaving creams", "Beard oils", "Grooming kits"]),
     catalogueDepartment("beauty-oral", "Oral Care & Hygiene", ["Toothbrushes", "Toothpaste", "Mouthwash"]),
     catalogueDepartment("beauty-tools", "Beauty Tools & Accessories", ["Makeup brushes", "Sponges", "Facial rollers", "Beauty devices"]),
+    ...SERVICE_DEPARTMENT_PRESETS["beauty-cosmetics"],
   ],
   "furniture-hardware": [
     catalogueDepartment("furniture-living", "Living Room Furniture", ["Sofas", "Couches", "Coffee tables", "TV stands"]),
@@ -234,6 +237,7 @@ export const DEPARTMENT_CATALOGUE: Record<Industry, CatalogueDepartment[]> = {
     catalogueDepartment("furniture-doors", "Doors, Windows & Fittings", ["Doors", "Locks", "Hinges", "Handles", "Window fittings"]),
     catalogueDepartment("furniture-plumbing", "Plumbing & Bathroom", ["Pipes", "Taps", "Sinks", "Toilets", "Showers"]),
     catalogueDepartment("furniture-finishes", "Tiles, Flooring & Finishes", ["Tiles", "Flooring", "Paint", "Adhesives", "Sealants"]),
+    ...SERVICE_DEPARTMENT_PRESETS["furniture-hardware"],
   ],
   "general-merchandise": [
     catalogueDepartment("general-household", "Household Essentials", ["Cleaning products", "Detergents", "Household supplies"]),
@@ -259,8 +263,12 @@ export const DEPARTMENT_CATALOGUE: Record<Industry, CatalogueDepartment[]> = {
     catalogueDepartment("general-garden", "Garden & Outdoor Supplies", ["Gardening products", "Outdoor equipment"]),
     catalogueDepartment("general-tools", "Tools & Hardware", ["Basic tools", "Fixings", "Repair accessories"]),
     catalogueDepartment("general-health", "Health & Wellness", ["General wellness and personal health products"]),
+    ...SERVICE_DEPARTMENT_PRESETS["general-merchandise"],
   ],
-  "electronics-gadgets": ELECTRONICS_DEPARTMENTS,
+  "electronics-gadgets": [
+    ...ELECTRONICS_DEPARTMENTS.filter((department) => department.listing !== "service"),
+    ...SERVICE_DEPARTMENT_PRESETS["electronics-gadgets"],
+  ],
 };
 
 export function departmentCatalogue(industry: string) {

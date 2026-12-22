@@ -3,7 +3,7 @@ import { orderStatusLabel } from "@/lib/order-status";
 import type { OrderReceipt } from "@/lib/types";
 
 function money(cents: number, currency?: string) {
-  return money(cents, currency === "GBP" ? "GBP" : "KES");
+  return formatMoney(cents, currency === "GBP" ? "GBP" : "KES");
 }
 
 function escapeHtml(value: string) {
@@ -354,4 +354,164 @@ export function staffAccessEmail(input: { fullName: string; link: string }) {
     ].join(""),
   );
   return { subject, html, text };
+}
+
+function bookingDetailsLines(input: {
+  serviceName: string;
+  preferredDate?: string;
+  preferredTime?: string;
+  intakeAnswers?: { label: string; value: string }[];
+  specialRequests?: string;
+}) {
+  const lines: string[] = [`Service: ${input.serviceName}`];
+  if (input.preferredDate || input.preferredTime) {
+    lines.push(`Preferred time: ${[input.preferredDate, input.preferredTime].filter(Boolean).join(" at ")}`);
+  }
+  for (const answer of input.intakeAnswers ?? []) {
+    if (answer.label && answer.value) lines.push(`${answer.label}: ${answer.value}`);
+  }
+  if (input.specialRequests?.trim()) lines.push(`Special requests: ${input.specialRequests.trim()}`);
+  return lines;
+}
+
+export function bookingSubmittedEmail(input: {
+  bookingNumber: string;
+  storeName: string;
+  fullName: string;
+  serviceName: string;
+  preferredDate: string;
+  preferredTime: string;
+  intakeAnswers: { label: string; value: string }[];
+  specialRequests?: string;
+}) {
+  const subject = `Booking request ${input.bookingNumber} received`;
+  const first = input.fullName.trim().split(/\s+/)[0] || "there";
+  const details = bookingDetailsLines(input);
+  const html = wrapEmail(
+    subject,
+    [
+      heading("Booking request received"),
+      paragraph(`Hi ${escapeHtml(first)},`),
+      paragraph(
+        `Your booking request <strong>${escapeHtml(input.bookingNumber)}</strong> for ${escapeHtml(input.storeName)} is pending confirmation. You will receive an email once the shop reviews your request.`,
+      ),
+      `<ul style="margin:0 0 16px;padding-left:18px;font-size:14px;line-height:1.6;">${details.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,
+      paragraph("No payment has been taken for this booking request."),
+      button(siteUrl(), "View booking status"),
+    ].join(""),
+    `Booking reference ${escapeHtml(input.bookingNumber)} · ${escapeHtml(input.storeName)}`,
+  );
+  const text = [
+    `Hi ${input.fullName},`,
+    "",
+    `Your booking request ${input.bookingNumber} for ${input.storeName} is pending confirmation.`,
+    "",
+    ...details,
+    "",
+    "No payment has been taken for this booking request.",
+    "",
+    input.storeName,
+  ].join("\n");
+  return { subject, html, text };
+}
+
+export function bookingNotificationEmail(input: {
+  bookingNumber: string;
+  storeName: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  serviceName: string;
+  preferredDate: string;
+  preferredTime: string;
+  intakeAnswers: { label: string; value: string }[];
+  specialRequests?: string;
+}) {
+  const subject = `New booking ${input.bookingNumber} · ${input.serviceName}`;
+  const details = bookingDetailsLines(input);
+  const html = wrapEmail(
+    subject,
+    [
+      heading(`New service booking · ${input.storeName}`),
+      paragraph(`Booking <strong>${escapeHtml(input.bookingNumber)}</strong> (Pending)`),
+      paragraph(`${escapeHtml(input.fullName)}<br />${escapeHtml(input.phone)}<br />${escapeHtml(input.email)}`),
+      `<ul style="margin:0 0 16px;padding-left:18px;font-size:14px;line-height:1.6;">${details.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,
+    ].join(""),
+    escapeHtml(input.storeName),
+  );
+  const text = [
+    `New service booking for ${input.storeName}`,
+    `Booking ${input.bookingNumber} (Pending)`,
+    input.fullName,
+    input.phone,
+    input.email,
+    "",
+    ...details,
+  ].join("\n");
+  return { subject, html, text };
+}
+
+export function bookingStatusEmail(input: {
+  fullName: string;
+  orderNumber: string;
+  bookingStatus: "accepted" | "rejected" | "cancelled" | "completed" | "pending";
+  serviceName: string;
+  preferredDate?: string;
+  preferredTime?: string;
+  storeName?: string;
+}) {
+  const first = input.fullName.trim().split(/\s+/)[0] || "there";
+  const copy =
+    input.bookingStatus === "accepted"
+      ? {
+          subject: `Booking ${input.orderNumber} accepted`,
+          title: "Your booking is accepted",
+          body: `Your booking request for ${input.serviceName} has been accepted.`,
+        }
+      : input.bookingStatus === "rejected"
+        ? {
+            subject: `Booking ${input.orderNumber} could not be accepted`,
+            title: "Booking update",
+            body: `Unfortunately ${input.storeName || "the shop"} could not accept your booking request for ${input.serviceName}.`,
+          }
+        : input.bookingStatus === "cancelled"
+          ? {
+              subject: `Booking ${input.orderNumber} cancelled`,
+              title: "Booking cancelled",
+              body: `Your booking for ${input.serviceName} has been cancelled.`,
+            }
+          : input.bookingStatus === "completed"
+            ? {
+                subject: `Booking ${input.orderNumber} completed`,
+                title: "Booking complete",
+                body: `Your booking for ${input.serviceName} is complete. Thank you for booking with ${input.storeName || "us"}.`,
+              }
+            : {
+                subject: `Booking ${input.orderNumber} is pending`,
+                title: "Booking pending",
+                body: `Your booking request for ${input.serviceName} is awaiting confirmation.`,
+              };
+  const when = [input.preferredDate, input.preferredTime].filter(Boolean).join(" at ");
+  const html = wrapEmail(
+    copy.subject,
+    [
+      heading(copy.title),
+      paragraph(`Hi ${escapeHtml(first)},`),
+      paragraph(`Booking <strong>${escapeHtml(input.orderNumber)}</strong>: ${escapeHtml(copy.body)}`),
+      when ? paragraph(`Requested date and time: ${escapeHtml(when)}`) : "",
+      button(siteUrl(), "View booking status"),
+    ].join(""),
+    input.storeName ? escapeHtml(input.storeName) : undefined,
+  );
+  const text = [
+    `Hi ${input.fullName},`,
+    "",
+    `Booking ${input.orderNumber}: ${copy.body}`,
+    when ? `Requested date and time: ${when}` : "",
+    "",
+    input.storeName || "",
+  ]
+    .filter((line, index, lines) => line !== "" || lines[index - 1] !== "")
+    .join("\n");
+  return { subject: copy.subject, html, text };
 }

@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { products, serviceEnquiries, stores } from "@/lib/db/schema";
+import { products, stores } from "@/lib/db/schema";
 import { sendEnquiryEmail } from "@/lib/email";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { absoluteUrl, productPath } from "@/lib/site";
@@ -36,19 +36,10 @@ export async function POST(request: Request) {
   }
   const [owner] = await db.select().from(stores).where(eq(stores.id, product.storeId)).limit(1);
   if (product.listingKind === "service") {
-    if (!parsed.data.fullName || !parsed.data.phone) {
-      return Response.json({ error: "Name and phone: enter both" }, { status: 400 });
-    }
-    await db.insert(serviceEnquiries).values({
-      id: crypto.randomUUID(),
-      storeId: product.storeId,
-      productId: product.id,
-      serviceName: product.name,
-      fullName: parsed.data.fullName,
-      phone: parsed.data.phone,
-      email: parsed.data.email ?? "",
-      fields: parsed.data.fields ?? {},
-    });
+    return Response.json(
+      { error: "Services are booked through the booking flow. Please submit your booking request using Book service." },
+      { status: 400 },
+    );
   }
   await sendEnquiryEmail({
     productName: product.name,

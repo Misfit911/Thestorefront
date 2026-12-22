@@ -1,0 +1,572 @@
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\app\admin\studio.tsx
+  1131:5  error  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\app\admin\studio.tsx:1131:5
+  1129 |   const [query, setQuery] = useState("");
+  1130 |   useEffect(() => {
+> 1131 |     setCatalog(data.products);
+       |     ^^^^^^^^^^ Avoid calling setState() directly within an effect
+  1132 |   }, [data.products]);
+  1133 |   const needle = query.trim().toLowerCase();
+  1134 |   const products = needle ? catalog.filter((product) => product.name.toLowerCase().includes(needle)) : catalog;  react-hooks/set-state-in-effect
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\IntroSplash.tsx
+  131:7  error  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\IntroSplash.tsx:131:7
+  129 |     } catch {}
+  130 |     if (reduce || seen) {
+> 131 |       setActive(false);
+      |       ^^^^^^^^^ Avoid calling setState() directly within an effect
+  132 |       return;
+  133 |     }
+  134 |  react-hooks/set-state-in-effect
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\admin\ai-studio-create.tsx
+  208:6   warning  React Hook useEffect has a missing dependency: 'session'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  react-hooks/exhaustive-deps
+  227:6   warning  React Hook useEffect has missing dependencies: 'job' and 'session?.colours'. Either include them or remove the dependency array. You can also replace multiple useState variables with useReducer if 'setDraft' needs the current value of 'session.colours'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                react-hooks/exhaustive-deps
+  753:19  error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\admin\ai-studio-create.tsx:753:19
+  751 |   const [text, setText] = useState(displayColour(value));
+  752 |   const [open, setOpen] = useState(false);
+> 753 |   useEffect(() => setText(displayColour(value)), [value]);
+      |                   ^^^^^^^ Avoid calling setState() directly within an effect
+  754 |   const query = text.trim().toLowerCase();
+  755 |   const matches = choices.filter((name) => name.includes(query)).slice(0, 8);
+  756 |   return (  react-hooks/set-state-in-effect
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\admin\ai-studio-panel.tsx
+   78:35  error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\admin\ai-studio-panel.tsx:78:35
+  76 |     const params = new URLSearchParams(window.location.search);
+  77 |     const staffError = params.get("staffError");
+> 78 |     if (staffError === "unknown") setError("That Google account is not a studio user. An owner has to create the email first.");
+     |                                   ^^^^^^^^ Avoid calling setState() directly within an effect
+  79 |     else if (staffError === "denied") setError("This account cannot be used in this studio.");
+  80 |     else if (staffError) setError("Google sign-in did not finish. Sign in to Studio and try again.");
+  81 |     void load().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Studio could not be opened"));  react-hooks/set-state-in-effect
+   87:7   error    Do not use an `<a>` element to navigate to `/studio/`. Use `<Link />` from `next/link` instead. See: https://nextjs.org/docs/messages/no-html-link-for-pages                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          @next/next/no-html-link-for-pages
+   87:7   error    Do not use an `<a>` element to navigate to `/studio/`. Use `<Link />` from `next/link` instead. See: https://nextjs.org/docs/messages/no-html-link-for-pages                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          @next/next/no-html-link-for-pages
+  207:5   error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\admin\ai-studio-panel.tsx:207:5
+  205 |   useEffect(() => {
+  206 |     const params = window.location.search || "?tab=ai-studio";
+> 207 |     setGoogleHref(`/api/auth/staff/google?return=${encodeURIComponent(`${window.location.pathname}${params}`)}`);
+      |     ^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  208 |   }, []);
+  209 |   return (
+  210 |     <form                                                                                                                                                                                                                                                                                                                                                                      react-hooks/set-state-in-effect
+  342:10  error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\admin\ai-studio-panel.tsx:342:10
+  340 |
+  341 |   useEffect(() => {
+> 342 |     void reload().catch((reason: unknown) => onError(reason instanceof Error ? reason.message : "Settings could not be loaded"));
+      |          ^^^^^^ Avoid calling setState() directly within an effect
+  343 |   }, [onError]);
+  344 |
+  345 |   return (                                                                                                                                                                                                                                                                                                                                                                                                                         react-hooks/set-state-in-effect
+  343:6   warning  React Hook useEffect has a missing dependency: 'reload'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             react-hooks/exhaustive-deps
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\admin\studio-extra.tsx
+  222:36  warning  React Hook useEffect has a missing dependency: 'onSeen'. Either include it or remove the dependency array. If 'onSeen' changes too often, find the parent component that defines it and wrap that definition in useCallback  react-hooks/exhaustive-deps
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\auth-screen.tsx
+   26:39  error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\auth-screen.tsx:26:39
+  24 |   useEffect(() => {
+  25 |     const params = new URLSearchParams(window.location.search);
+> 26 |     if (params.get("create") === "1") setMode("create");
+     |                                       ^^^^^^^ Avoid calling setState() directly within an effect
+  27 |     const chosen = params.get("plan");
+  28 |     if (chosen === "link" || chosen === "growth" || chosen === "custom") setPlan(chosen);
+  29 |     const staffError = params.get("staffError");  react-hooks/set-state-in-effect
+  129:5   warning  Do not use `window.location.href` to navigate to internal Next.js pages. Use `redirect()` in the render phase, or `useRouter().push()` in Client Components' event handlers instead. See: https://nextjs.org/docs/messages/no-location-assign-relative-destination                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               @next/next/no-location-assign-relative-destination
+  137:13  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          @next/next/no-img-element
+  160:11  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          @next/next/no-img-element
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\department-catalogue.tsx
+  390:59  error  `'` can be escaped with `&apos;`, `&lsquo;`, `&#39;`, `&rsquo;`  react/no-unescaped-entities
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\drafts-view.tsx
+  317:32  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   @next/next/no-img-element
+  399:5   error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\drafts-view.tsx:399:5
+  397 |   useEffect(() => {
+  398 |     let cancel = false;
+> 399 |     setDraft(null);
+      |     ^^^^^^^^ Avoid calling setState() directly within an effect
+  400 |     setError(null);
+  401 |     void fetch(`/api/studio/${slug}/products?id=${encodeURIComponent(id)}`)
+  402 |       .then(async (response) => {  react-hooks/set-state-in-effect
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\product-review.tsx
+   63:5   error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\product-review.tsx:63:5
+  61 |   useEffect(() => {
+  62 |     let cancel = false;
+> 63 |     setDetail(null);
+     |     ^^^^^^^^^ Avoid calling setState() directly within an effect
+  64 |     setError(null);
+  65 |     void fetch(`/api/studio/${slug}/products?id=${encodeURIComponent(id)}`)
+  66 |       .then(async (response) => {  react-hooks/set-state-in-effect
+  140:15  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                @next/next/no-img-element
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\review-fields.tsx
+  517:23  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element  @next/next/no-img-element
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\shell.tsx
+   63:5   error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\shell.tsx:63:5
+  61 |
+  62 |   useEffect(() => {
+> 63 |     setLight(window.localStorage.getItem("studio-theme") === "light");
+     |     ^^^^^^^^ Avoid calling setState() directly within an effect
+  64 |     const cached = window.localStorage.getItem(`commerce-studio:${slug}`);
+  65 |     if (cached) {
+  66 |       try {  react-hooks/set-state-in-effect
+  166:6   warning  React Hook useEffect has a missing dependency: 'message'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    react-hooks/exhaustive-deps
+  211:9   warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       @next/next/no-img-element
+  266:11  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       @next/next/no-img-element
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\variations.tsx
+  19:43  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element  @next/next/no-img-element
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\views.tsx
+  123:6   warning  React Hook useEffect has a missing dependency: 'reload'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               react-hooks/exhaustive-deps
+  202:28  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 @next/next/no-img-element
+  259:26  error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\views.tsx:259:26
+  257 |     setData(await load(`/api/studio/${slug}/inventory?${params}`));
+  258 |   }
+> 259 |   useEffect(() => { void reload(1).catch(() => undefined); }, [slug, query, status, category, sort]);
+      |                          ^^^^^^ Avoid calling setState() directly within an effect
+  260 |   async function updateStock(row: Row, quantity: number) {
+  261 |     const response = await fetch(`/api/studio/${slug}/products`, {
+  262 |       method: "POST",  react-hooks/set-state-in-effect
+  259:63  warning  React Hook useEffect has a missing dependency: 'reload'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               react-hooks/exhaustive-deps
+  314:26  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 @next/next/no-img-element
+  354:26  error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\views.tsx:354:26
+  352 |     setData(await load(`/api/studio/${slug}/channels?${params}`));
+  353 |   }
+> 354 |   useEffect(() => { void reload(1).catch(() => undefined); }, [slug, query, provider, status]);
+      |                          ^^^^^^ Avoid calling setState() directly within an effect
+  355 |   async function connect(target: "instagram" | "facebook") {
+  356 |     setError(null); setNotice(null); setSending(target);
+  357 |     try {                             react-hooks/set-state-in-effect
+  354:63  warning  React Hook useEffect has a missing dependency: 'reload'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               react-hooks/exhaustive-deps
+  408:27  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 @next/next/no-img-element
+  434:26  error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\views.tsx:434:26
+  432 |     setData(await load(`/api/studio/${slug}/activity?${params}`));
+  433 |   }
+> 434 |   useEffect(() => { void reload(1).catch(() => undefined); }, [slug, query, type, status]);
+      |                          ^^^^^^ Avoid calling setState() directly within an effect
+  435 |   if (!data) return <p className="text-sm text-muted">Loading activity…</p>;
+  436 |   return (
+  437 |     <div className="space-y-3">                                         react-hooks/set-state-in-effect
+  434:63  warning  React Hook useEffect has a missing dependency: 'reload'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               react-hooks/exhaustive-deps
+  458:26  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 @next/next/no-img-element
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\wizard.tsx
+   100:3   error    Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\wizard.tsx:100:3
+   98 |   const lockPendingRef = useRef<string | null>(null);
+   99 |   const editEpochRef = useRef<Record<string, number>>({});
+> 100 |   batchRef.current = batch;
+      |   ^^^^^^^^^^^^^^^^ Cannot update ref during render
+  101 |   stepRef.current = step;
+  102 |   openRef.current = open;
+  103 |   bulkActionRef.current = bulkAction;                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     react-hooks/refs
+   101:3   error    Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\wizard.tsx:101:3
+   99 |   const editEpochRef = useRef<Record<string, number>>({});
+  100 |   batchRef.current = batch;
+> 101 |   stepRef.current = step;
+      |   ^^^^^^^^^^^^^^^ Cannot update ref during render
+  102 |   openRef.current = open;
+  103 |   bulkActionRef.current = bulkAction;
+  104 |   publishQueueRef.current = publishQueue;                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  react-hooks/refs
+   102:3   error    Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\wizard.tsx:102:3
+  100 |   batchRef.current = batch;
+  101 |   stepRef.current = step;
+> 102 |   openRef.current = open;
+      |   ^^^^^^^^^^^^^^^ Cannot update ref during render
+  103 |   bulkActionRef.current = bulkAction;
+  104 |   publishQueueRef.current = publishQueue;
+  105 |   itemActionStateRef.current = itemActionState;                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             react-hooks/refs
+   103:3   error    Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\wizard.tsx:103:3
+  101 |   stepRef.current = step;
+  102 |   openRef.current = open;
+> 103 |   bulkActionRef.current = bulkAction;
+      |   ^^^^^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  104 |   publishQueueRef.current = publishQueue;
+  105 |   itemActionStateRef.current = itemActionState;
+  106 |   lockPendingRef.current = locks.pending;                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         react-hooks/refs
+   104:3   error    Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\wizard.tsx:104:3
+  102 |   openRef.current = open;
+  103 |   bulkActionRef.current = bulkAction;
+> 104 |   publishQueueRef.current = publishQueue;
+      |   ^^^^^^^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  105 |   itemActionStateRef.current = itemActionState;
+  106 |   lockPendingRef.current = locks.pending;
+  107 |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 react-hooks/refs
+   105:3   error    Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\wizard.tsx:105:3
+  103 |   bulkActionRef.current = bulkAction;
+  104 |   publishQueueRef.current = publishQueue;
+> 105 |   itemActionStateRef.current = itemActionState;
+      |   ^^^^^^^^^^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  106 |   lockPendingRef.current = locks.pending;
+  107 |
+  108 |   async function refresh(id: string) {                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 react-hooks/refs
+   106:3   error    Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\wizard.tsx:106:3
+  104 |   publishQueueRef.current = publishQueue;
+  105 |   itemActionStateRef.current = itemActionState;
+> 106 |   lockPendingRef.current = locks.pending;
+      |   ^^^^^^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  107 |
+  108 |   async function refresh(id: string) {
+  109 |     const json = await send<{ batch: Batch }>(`/api/studio/${slug}/batches/${id}`);                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       react-hooks/refs
+   131:53  error    Error: Cannot access variable before it is declared
+
+`dropEmptyExtraProducts` is accessed before it is declared, which prevents the earlier access from updating when this value changes over time.
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\wizard.tsx:131:53
+  129 |         const json = await send<{ batch: Batch }>(`/api/studio/${slug}/batches/${created.id}`);
+  130 |         let next = json.batch;
+> 131 |         if (next.status === "pending") next = await dropEmptyExtraProducts(next);
+      |                                                     ^^^^^^^^^^^^^^^^^^^^^^ `dropEmptyExtraProducts` accessed before it is declared
+  132 |         if (stop) return;
+  133 |         setBatch(next);
+  134 |         if (next.status === "ready") setStep("review");
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\commerce\wizard.tsx:294:3
+  292 |   }
+  293 |
+> 294 |   async function dropEmptyExtraProducts(current: Batch) {
+      |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 295 |     const extras = current.items.slice(1).filter((item) => item.images.length === 0);
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 296 |     if (!extras.length) return current;
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 297 |     let latest = current;
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 298 |     for (const item of extras) {
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 299 |       const json = await draftRequest({ action: "discard", batchId: current.id, sessionId: item.sessionId });
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 300 |       if (json.batch) latest = json.batch;
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 301 |     }
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 302 |     return latest;
+      | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+> 303 |   }
+      | ^^^^ `dropEmptyExtraProducts` is declared here
+  304 |
+  305 |   async function addProduct() {
+  306 |     if (!batch) return;  react-hooks/immutability
+   160:6   warning  React Hook useEffect has missing dependencies: 'batch' and 'refresh'. Either include them or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          react-hooks/exhaustive-deps
+  1026:25  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           @next/next/no-img-element
+  1094:30  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           @next/next/no-img-element
+  1125:15  warning  The attribute aria-invalid is not supported by the role article. This role is implicit on the element article                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     jsx-a11y/role-supports-aria-props
+  1140:23  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           @next/next/no-img-element
+  1345:44  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           @next/next/no-img-element
+  1354:30  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           @next/next/no-img-element
+  1355:13  warning  The attribute aria-invalid is not supported by the role heading. This role is implicit on the element h2                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          jsx-a11y/role-supports-aria-props
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\cookie-bar.tsx
+  16:7  error  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\cookie-bar.tsx:16:7
+  14 |   useEffect(() => {
+  15 |     try {
+> 16 |       setChoice(window.localStorage.getItem(KEY));
+     |       ^^^^^^^^^ Avoid calling setState() directly within an effect
+  17 |     } catch {
+  18 |       // Storage is blocked by browser settings; fall back to "necessary" so the banner closes cleanly
+  19 |       setChoice("necessary");  react-hooks/set-state-in-effect
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\media-image.tsx
+  17:10  warning  Using `<img>` could result in slower LCP and higher bandwidth. Consider using `<Image />` from `next/image` or a custom image loader to automatically optimize images. This may incur additional usage or cost from your provider. See: https://nextjs.org/docs/messages/no-img-element  @next/next/no-img-element
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\storefront\checkout.tsx
+  455:76  error  `'` can be escaped with `&apos;`, `&lsquo;`, `&#39;`, `&rsquo;`  react/no-unescaped-entities
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\storefront\context.tsx
+  128:7  error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\storefront\context.tsx:128:7
+  126 |   useEffect(() => {
+  127 |     try {
+> 128 |       setBag(JSON.parse(localStorage.getItem(`nn-bag:${data.settings.slug}`) || "[]"));
+      |       ^^^^^^ Avoid calling setState() directly within an effect
+  129 |       setFavourites(JSON.parse(localStorage.getItem(`nn-favourites:${data.settings.slug}`) || "[]"));
+  130 |       setKnownOrders(JSON.parse(localStorage.getItem(`nn-orders:${data.settings.slug}`) || "[]"));
+  131 |     } catch {  react-hooks/set-state-in-effect
+  136:6  warning  React Hook useEffect has a missing dependency: 'data.settings.slug'. Either include it or remove the dependency array. If 'setBag' needs the current value of 'data.settings.slug', you can also switch to useReducer instead of useState and read 'data.settings.slug' in the reducer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             react-hooks/exhaustive-deps
+  141:6  warning  React Hook useEffect has a missing dependency: 'data.settings.slug'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              react-hooks/exhaustive-deps
+  146:6  warning  React Hook useEffect has a missing dependency: 'data.settings.slug'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              react-hooks/exhaustive-deps
+  151:6  warning  React Hook useEffect has a missing dependency: 'data.settings.slug'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              react-hooks/exhaustive-deps
+  168:6  warning  React Hook useEffect has a missing dependency: 'data.settings.slug'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              react-hooks/exhaustive-deps
+  364:6  warning  React Hook useMemo has a missing dependency: 'router'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            react-hooks/exhaustive-deps
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\storefront\overlays.tsx
+  415:5  error  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\storefront\overlays.tsx:415:5
+  413 |
+  414 |   useEffect(() => {
+> 415 |     setSize(null);
+      |     ^^^^^^^ Avoid calling setState() directly within an effect
+  416 |     setColor(product?.colors[0]?.name ?? null);
+  417 |     setImageIndex(0);
+  418 |     setSizeError(false);                                                                                                                                                                                                                                                                                                    react-hooks/set-state-in-effect
+  423:5  error  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\storefront\overlays.tsx:423:5
+  421 |
+  422 |   useEffect(() => {
+> 423 |     setImageIndex(0);
+      |     ^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  424 |   }, [color, productId]);
+  425 |
+  426 |   if (!product) {                                                                                                                                                                                                                                                                                                                                              react-hooks/set-state-in-effect
+  752:5  error  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\storefront\overlays.tsx:752:5
+  750 |   useEffect(() => {
+  751 |     const standalone = window.matchMedia("(display-mode: standalone)").matches || ("standalone" in navigator && Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
+> 752 |     setInstalled(standalone);
+      |     ^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  753 |     function onPrompt(event: Event) {
+  754 |       event.preventDefault();
+  755 |       (window as Window & { deferredInstall?: InstallPromptEvent }).deferredInstall = event as InstallPromptEvent;  react-hooks/set-state-in-effect
+  826:3  error  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\storefront\overlays.tsx:826:3
+  824 |   const [looking, setLooking] = useState(false);
+  825 |   const foundRef = useRef(found);
+> 826 |   foundRef.current = found;
+      |   ^^^^^^^^^^^^^^^^ Cannot update ref during render
+  827 |
+  828 |   useEffect(() => {
+  829 |     let cancelled = false;                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      react-hooks/refs
+  914:7  error  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\storefront\overlays.tsx:914:7
+  912 |     if (!seen) {
+  913 |       window.localStorage.setItem(key, receipt.status);
+> 914 |       setUnseen(false);
+      |       ^^^^^^^^^ Avoid calling setState() directly within an effect
+  915 |       return;
+  916 |     }
+  917 |     setUnseen(seen !== receipt.status);                                                                                                                                                                                                                                                                         react-hooks/set-state-in-effect
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\storefront\sheet.tsx
+  36:3  error  Error: Cannot access refs during render
+
+React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected (https://react.dev/reference/react/useRef).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\storefront\sheet.tsx:36:3
+  34 |   const panelRef = useRef<HTMLDivElement>(null);
+  35 |   const onBackRef = useRef(onBack);
+> 36 |   onBackRef.current = onBack;
+     |   ^^^^^^^^^^^^^^^^^ Cannot update ref during render
+  37 |
+  38 |   useEffect(() => {
+  39 |     if (!active) return;  react-hooks/refs
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\storefront\storefront.tsx
+   81:6  warning  React Hook useLayoutEffect has a missing dependency: 'store'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       react-hooks/exhaustive-deps
+  110:5  error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\storefront\storefront.tsx:110:5
+  108 |   useEffect(() => {
+  109 |     if (messages.length === 0) return;
+> 110 |     setSlideSmooth(false);
+      |     ^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  111 |     setSlideShift(100);
+  112 |     let enterFrame = 0;
+  113 |     const start = requestAnimationFrame(() => {  react-hooks/set-state-in-effect
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\theme-toggle.tsx
+  9:5  error  Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+C:\Users\Hp\Desktop\APPS\1 week APPS\Deals\Thestorefront\frontend\components\theme-toggle.tsx:9:5
+   7 |   const [dark, setDark] = useState(false);
+   8 |   useEffect(() => {
+>  9 |     setDark(document.documentElement.classList.contains("dark"));
+     |     ^^^^^^^ Avoid calling setState() directly within an effect
+  10 |   }, []);
+  11 |   function toggle() {
+  12 |     const next = !document.documentElement.classList.contains("dark");  react-hooks/set-state-in-effect
+
+✖ 73 problems (35 errors, 38 warnings)
+

@@ -42,6 +42,7 @@ import { ServiceForm } from "@/components/commerce/service-form";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { uploadImageFile } from "@/components/image-field";
 import { formatMoney } from "@/lib/money";
+import { shouldHideServicePrice } from "@/lib/services";
 import type { StockAlert } from "@/lib/types";
 import { ImageField } from "@/components/image-field";
 import { MediaImage } from "@/components/media-image";
@@ -1124,7 +1125,6 @@ export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; 
   const [editing, setEditing] = useState<ProductDraft | null>(null);
   const [editingService, setEditingService] = useState<Product | null>(null);
   const [addingService, setAddingService] = useState(false);
-  const electronics = data.settings.industry === "electronics-gadgets";
   const [visibility, setVisibility] = useState<Record<string, boolean>>({});
   const [visibilityError, setVisibilityError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -1186,7 +1186,7 @@ export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; 
         <h1 className="text-lg font-medium">Products</h1>
         {data.settings.slug === CUSTOMS_SLUG ? null : (
           <div className="flex gap-2">
-            <button type="button" className="rounded-full border border-line px-4 py-2 text-xs" onClick={electronics ? () => setAddingService(true) : onStudio}>{electronics ? "Add a service" : "Use AI Product Studio"}</button>
+            <button type="button" className="rounded-full border border-line px-4 py-2 text-xs" onClick={() => setAddingService(true)}>Add a service</button>
             <button type="button" className="rounded-full bg-ink px-4 py-2 text-xs text-canvas" onClick={() => setEditing(blankProduct(data))}>
               Add product
             </button>
@@ -1231,7 +1231,11 @@ export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; 
                   />
                   Visible on the storefront
                 </label>
-                <p className="text-muted">{data.settings.plan !== "link" && product.membersOnly ? "Members only · " : ""}{formatMoney(product.priceCents, data.settings.currency)}</p>
+                {shouldHideServicePrice(product) ? (
+                  data.settings.plan !== "link" && product.membersOnly ? <p className="text-muted">Members only</p> : null
+                ) : (
+                  <p className="text-muted">{data.settings.plan !== "link" && product.membersOnly ? "Members only · " : ""}{product.listingKind === "service" ? "Estimate: " : ""}{formatMoney(product.priceCents, data.settings.currency)}</p>
+                )}
                 {data.settings.slug === CUSTOMS_SLUG ? (
                   <p className="text-muted">Shop: {product.sourceShop.name}{product.sourceShop.location ? ` · ${product.sourceShop.location}` : ""}</p>
                 ) : null}
@@ -1265,7 +1269,7 @@ export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; 
                 </button>
               </div>
               </div>
-              <StockEditor data={data} product={product} />
+              {product.listingKind === "service" ? null : <StockEditor data={data} product={product} />}
             </li>
           );
         })}

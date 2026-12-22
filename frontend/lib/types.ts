@@ -1,3 +1,5 @@
+import type { BookingMeta, ServiceMeta } from "@/lib/services";
+
 export type Department = string;
 
 export const GENDERS = ["men", "women", "unisex"] as const;
@@ -111,6 +113,7 @@ export type Product = {
   seoTitle?: string;
   seoDescription?: string;
   listingKind?: "product" | "service";
+  serviceMeta?: ServiceMeta;
 };
 
 export type StorefrontPayload = {
@@ -194,6 +197,8 @@ export type OrderReceipt = {
   mpesaReceipt: string | null;
   currency: "KES" | "GBP";
   createdAt: string;
+  orderKind?: "product" | "service";
+  bookingMeta?: BookingMeta | null;
   items: OrderReceiptItem[];
 };
 

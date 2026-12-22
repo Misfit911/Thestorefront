@@ -2,6 +2,7 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db/index";
 import { orderItems, orders, stores } from "@/lib/db/schema";
 import { readPaymentReadiness } from "@/lib/reconcile";
+import { readBookingMeta, type BookingMeta } from "@/lib/services";
 
 export type AdminOrderItem = {
   name: string;
@@ -34,6 +35,8 @@ export type AdminOrder = {
   createdAt: string;
   storeName: string;
   currency: "KES" | "GBP";
+  orderKind: "product" | "service";
+  bookingMeta: BookingMeta | null;
   items: AdminOrderItem[];
 };
 
@@ -68,6 +71,8 @@ export async function listAdminOrders(storeId?: string | null): Promise<AdminOrd
     createdAt: order.createdAt.toISOString(),
     storeName: names.get(order.storeId) ?? "Store",
     currency: currencies.get(order.storeId) ?? "KES",
+    orderKind: order.orderKind === "service" ? "service" : "product",
+    bookingMeta: order.orderKind === "service" ? readBookingMeta(order.bookingMeta) : null,
     items: itemRows
       .filter((item) => item.orderId === order.id)
       .map((item) => ({

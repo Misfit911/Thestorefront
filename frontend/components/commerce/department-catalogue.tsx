@@ -368,7 +368,7 @@ export function DepartmentCatalogue({ data, presets, onDone }: Props) {
         )}
 
         <div className="space-y-6 pt-4">
-          <form onSubmit={(event) => { event.preventDefault(); void addMain(mainName, data.settings.industry === "electronics-gadgets" ? listing : "product"); }} className="space-y-2">
+          <form onSubmit={(event) => { event.preventDefault(); void addMain(mainName, listing); }} className="space-y-2">
             <h3 className="font-medium">Add a main category</h3>
             {presets.length > 0 ? (
               <div className="flex flex-wrap gap-2">
@@ -378,12 +378,10 @@ export function DepartmentCatalogue({ data, presets, onDone }: Props) {
               </div>
             ) : null}
             <div className="flex flex-wrap gap-2">
-              {data.settings.industry === "electronics-gadgets" ? (
-                <select aria-label="Type" className={field} value={listing} onChange={(event) => setListing(event.target.value === "service" ? "service" : "product")}>
-                  <option value="product">Product</option>
-                  <option value="service">Service</option>
-                </select>
-              ) : null}
+              <select aria-label="Type" className={field} value={listing} onChange={(event) => setListing(event.target.value === "service" ? "service" : "product")}>
+                <option value="product">Product</option>
+                <option value="service">Service</option>
+              </select>
               <input aria-label="Main category name" className={`${field} flex-1`} value={mainName} onChange={(event) => setMainName(event.target.value)} placeholder="Main category name" disabled={atCap} />
               <button type="submit" disabled={atCap || busy || !mainName.trim()} className={`min-h-11 rounded-full bg-emerald-600 px-5 text-sm font-medium text-white disabled:opacity-40 ${focusRing}`}>Add</button>
             </div>
