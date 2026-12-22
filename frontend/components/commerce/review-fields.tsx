@@ -6,6 +6,8 @@ import { stockIsSellable, stockMatrix, effectiveAttributes, type CommerceDraft, 
 import { variantLabels, variantRules } from "@/lib/industries";
 import { MAX_PRODUCT_IMAGES } from "@/lib/stores";
 import { ProductDetailsFields } from "@/components/commerce/product-details-fields";
+import { SocialCaptionsSection, type SocialChannelState } from "@/components/commerce/social-captions-section";
+import type { SocialListingKind } from "@/lib/social-captions";
 
 const COLOUR_NAMES = ["Black", "White", "Navy", "Blue", "Grey", "Beige", "Brown", "Red", "Green", "Pink", "Yellow", "Orange", "Purple", "Cream", "Olive", "Khaki", "Burgundy"];
 const MAX_ASSIGNMENTS = 10;
@@ -32,7 +34,7 @@ function catalogueDepartment(catalogue: ReviewCatalogue[], value: string) {
   return catalogue.find((item) => item.slug.toLowerCase() === key || item.name.toLowerCase() === key);
 }
 
-const OPTIONAL_MARKS = new Set(["compareAtKes", "tags", "badge", "membersOnly", "barcode", "weight", "sku", "seoTitle", "seoDescription", "marketing", "gender", "kids"]);
+const OPTIONAL_MARKS = new Set(["compareAtKes", "tags", "badge", "membersOnly", "barcode", "weight", "sku", "seoTitle", "seoDescription", "marketing", "socialCaptions", "gender", "kids"]);
 const REQUIRED_MARKS = new Set(["name", "subtitle", "description", "priceKes", "sizes", "stock", "colours", "departments"]);
 
 export type PublishValidationField = "name" | "subtitle" | "description" | "priceKes" | "departments" | "colours" | "sizes" | "stock";
@@ -111,6 +113,10 @@ export function ReviewFields({
   currency = "KES",
   industry = "apparel",
   validationRequested = false,
+  slug,
+  connectedChannels = [],
+  shopUrlPreview,
+  listingKind = "product",
 }: {
   draft: CommerceDraft;
   catalogue: ReviewCatalogue[];
@@ -127,6 +133,10 @@ export function ReviewFields({
   currency?: string;
   industry?: string;
   validationRequested?: boolean;
+  slug?: string;
+  connectedChannels?: SocialChannelState[];
+  shopUrlPreview?: string;
+  listingKind?: SocialListingKind;
 }) {
   const [local, setLocal] = useState(draft);
   const localRef = useRef(draft);
@@ -584,6 +594,28 @@ export function ReviewFields({
           );
         })}
       </div>
+      {slug ? (
+        <SocialCaptionsSection
+          slug={slug}
+          listingKind={listingKind}
+          value={local.socialCaptions ?? {}}
+          onChange={(socialCaptions) => stage({ socialCaptions }, "socialCaptions")}
+          onBlur={() => commit()}
+          onCommit={(socialCaptions) => void commit({ socialCaptions }, "socialCaptions")}
+          connectedChannels={connectedChannels}
+          shopUrlPreview={shopUrlPreview}
+          disabled={busy}
+          context={{
+            name: local.name,
+            subtitle: local.subtitle,
+            description: local.description,
+            details: local.details ?? {},
+            priceMajor: local.priceKes && local.priceKes > 0 ? local.priceKes : null,
+            currency,
+            imageKey: images.find((image) => image.isBaseline)?.thumbKey ?? images[0]?.thumbKey ?? null,
+          }}
+        />
+      ) : null}
       {["priceKes", "sizes", "colours", "stock"].some((key) => local.fields[key] === "verify") ? (
         <button type="button" className="h-11 rounded-full border border-line px-4 text-sm" onClick={() => {
           const fields = { ...local.fields };

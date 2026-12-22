@@ -820,6 +820,7 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
       ...(input.seoTitle !== undefined ? { seoTitle: input.seoTitle } : {}),
       ...(input.seoDescription !== undefined ? { seoDescription: input.seoDescription } : {}),
       ...(input.marketing !== undefined ? { marketing: input.marketing } : {}),
+      ...(input.socialCaptions !== undefined ? { socialCaptions: input.socialCaptions } : {}),
       ...(input.details !== undefined ? { details: mergeProductDetails(existing?.details, input.details, ownerIndustry) } : {}),
       ...(isService || input.serviceMeta !== undefined ? { serviceMeta: input.serviceMeta ?? {} } : {}),
       listingKind: input.listingKind,

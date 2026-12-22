@@ -1,9 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
-import { addCategoryAction, addDepartmentAction, chooseCatalogueAction, saveProductAction } from "@/app/admin/actions";
+import { addCategoryAction, addDepartmentAction, chooseCatalogueAction, deleteProductAction, saveProductAction } from "@/app/admin/actions";
+import { PublishActionsPanel, type ChannelPublishResult, type PublishTarget } from "@/components/commerce/publish-actions-panel";
+import { SocialCaptionsSection } from "@/components/commerce/social-captions-section";
 import { uploadImageFile } from "@/components/image-field";
 import { MediaImage } from "@/components/media-image";
 import {
@@ -18,6 +20,15 @@ import {
   type ServiceIntakeFieldDef,
   type ServiceMeta,
 } from "@/lib/services";
+import {
+  mergeSocialCaptionsWithoutOverwrite,
+  normalizeSocialCaptions,
+  SOCIAL_PLATFORM_IDS,
+  SOCIAL_PLATFORMS,
+  validateSocialCaption,
+  type SocialCaptions,
+  type SocialPlatform,
+} from "@/lib/social-captions";
 import { departmentLabel, type MainCategory, type Product, type StorefrontPayload } from "@/lib/types";
 
 const SERVICE_NOTICE = "Customers request a booking for this service. It is not checked out from the bag.";
@@ -33,7 +44,7 @@ const FIELD_TYPE_LABELS: Record<ServiceFieldType, string> = {
 
 const CORE_ATTR_KEYS = new Set(["duration", "techniques", "preparation", "aftercare", "inclusions"]);
 
-export function ServiceForm({ data, initial, onDone }: { data: StorefrontPayload; initial?: Product; onDone: (product?: Product) => void }) {
+export function ServiceForm({ data, initial, onDone }: { data: StorefrontPayload; initial?: Product; onDone: (product?: Product | null) => void }) {
   const router = useRouter();
   const industry = data.settings.industry || "general-merchandise";
   const presets = serviceDepartmentPresets(industry);
@@ -128,8 +139,43 @@ export function ServiceForm({ data, initial, onDone }: { data: StorefrontPayload
   const [newIntakeRequired, setNewIntakeRequired] = useState(false);
   const [newIntakePlaceholder, setNewIntakePlaceholder] = useState("");
 
+  const [serviceId, setServiceId] = useState<string | undefined>(initial?.id);
+  const [isLive, setIsLive] = useState<boolean>(initial?.active ?? false);
+  const [socialCaptions, setSocialCaptions] = useState<SocialCaptions>(() => normalizeSocialCaptions(initial?.socialCaptions));
+  const [channels, setChannels] = useState<{ provider: string; connected: boolean; connectable?: boolean }[]>([]);
+  const [publishedChannels, setPublishedChannels] = useState<string[]>([]);
+  const [publishResults, setPublishResults] = useState<ChannelPublishResult[]>([]);
+  const [pendingRepost, setPendingRepost] = useState<{ channel: PublishTarget; alreadyPublished: string[] } | null>(null);
+  const [pendingGeneratedCaptions, setPendingGeneratedCaptions] = useState<Partial<Record<SocialPlatform, string>> | null>(null);
+  const [publishing, setPublishing] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
   const [message, setMessage] = useState<string | null>(null);
+  const [messageKind, setMessageKind] = useState<"error" | "success">("error");
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    void fetch(`/api/studio/${encodeURIComponent(data.settings.slug)}/channels`)
+      .then((response) => (response.ok ? response.json() : { channels: [] }))
+      .then((json: { channels?: { provider: string; connected: boolean; connectable?: boolean }[] }) => {
+        setChannels(json.channels ?? []);
+      })
+      .catch(() => undefined);
+  }, [data.settings.slug]);
+
+  useEffect(() => {
+    if (!serviceId) return;
+    void fetch(`/api/studio/${encodeURIComponent(data.settings.slug)}/products?id=${encodeURIComponent(serviceId)}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((json: { publishedChannels?: string[] } | null) => {
+        if (json?.publishedChannels) setPublishedChannels(json.publishedChannels);
+      })
+      .catch(() => undefined);
+  }, [data.settings.slug, serviceId]);
+
+  const channelConnected = (provider: string) => channels.some((channel) => channel.provider === provider && channel.connected);
+  const connectedPlatformIds = SOCIAL_PLATFORM_IDS.filter((platform) => channelConnected(platform));
+  const shopUrlPreview = serviceId && typeof window !== "undefined" ? `${window.location.origin}/${data.settings.slug}/p/${serviceId}` : undefined;
 
   const categories = storeCategories.filter((entry) => entry.department === department);
   const selectedDeptObj = departmentOptions.find((entry) => entry.slug === department);
@@ -248,6 +294,9 @@ export function ServiceForm({ data, initial, onDone }: { data: StorefrontPayload
       .split(",")
       .map((tag) => tag.trim())
       .filter(Boolean);
+    const estimateNumber = price.trim() ? Number(price) : null;
+    const priceMajor =
+      estimateNumber != null && Number.isFinite(estimateNumber) && estimateNumber > 0 ? estimateNumber : null;
     try {
       const response = await fetch(`/api/studio/${encodeURIComponent(data.settings.slug)}/services/generate`, {
         method: "POST",
@@ -257,6 +306,9 @@ export function ServiceForm({ data, initial, onDone }: { data: StorefrontPayload
           category,
           notes,
           imageKey: imageKey || null,
+          priceMajor,
+          currency: currencyCode,
+          connectedPlatforms: connectedPlatformIds,
           existing: {
             name,
             description,
@@ -272,7 +324,9 @@ export function ServiceForm({ data, initial, onDone }: { data: StorefrontPayload
         }),
       });
       const json = (await response.json().catch(() => null)) as {
-        generated?: Parameters<typeof mergeServiceAiWithoutOverwrite>[1];
+        generated?: Parameters<typeof mergeServiceAiWithoutOverwrite>[1] & {
+          socialCaptions?: Partial<Record<SocialPlatform, string>>;
+        };
         error?: string;
         provider?: string;
       } | null;
@@ -305,9 +359,28 @@ export function ServiceForm({ data, initial, onDone }: { data: StorefrontPayload
       setTagsText(merged.tags.join(", "));
       setDuration(merged.duration);
       setInclusions(merged.inclusions);
-      setAiSuccess(
-       `Draft details added using AI Assistant. Existing fields were kept unchanged.`
+      const incomingCaptions = json.generated.socialCaptions ?? {};
+      const editedConflicts = connectedPlatformIds.filter(
+        (platform) => Boolean(incomingCaptions[platform]?.trim() && socialCaptions[platform]?.edited && socialCaptions[platform]?.text?.trim()),
       );
+      if (editedConflicts.length > 0) {
+        // Fill any non-edited platforms immediately, and ask before overwriting edited ones.
+        setSocialCaptions((current) =>
+          mergeSocialCaptionsWithoutOverwrite(current, incomingCaptions, { overwriteEdited: false }),
+        );
+        const conflicting: Partial<Record<SocialPlatform, string>> = {};
+        for (const platform of editedConflicts) conflicting[platform] = incomingCaptions[platform];
+        setPendingGeneratedCaptions(conflicting);
+        setAiSuccess(
+          `Draft details added. Your edited ${editedConflicts.map((id) => SOCIAL_PLATFORMS[id].label).join(" and ")} caption${editedConflicts.length === 1 ? " was" : "s were"} kept unchanged.`,
+        );
+      } else {
+        setPendingGeneratedCaptions(null);
+        setSocialCaptions((current) =>
+          mergeSocialCaptionsWithoutOverwrite(current, incomingCaptions, { overwriteEdited: false }),
+        );
+        setAiSuccess("Draft details added. Existing fields and edited captions were kept unchanged.");
+      }
     } catch (error) {
       setAiError(error instanceof Error ? error.message : "Could not reach the AI generation service.");
     } finally {
@@ -401,25 +474,28 @@ export function ServiceForm({ data, initial, onDone }: { data: StorefrontPayload
     onDone();
   }
 
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!department || !category) {
-      setMessage("Department and category are both required.");
-      return;
+  function validateCaptions(forPublishChannel?: PublishTarget | string[]) {
+    const targets = Array.isArray(forPublishChannel)
+      ? SOCIAL_PLATFORM_IDS.filter((id) => forPublishChannel.includes(id))
+      : forPublishChannel === "instagram" || forPublishChannel === "facebook"
+      ? [forPublishChannel]
+      : connectedPlatformIds;
+    for (const platform of targets) {
+      const text = socialCaptions[platform]?.text ?? "";
+      if (!text.trim()) continue;
+      const check = validateSocialCaption(platform, text, {
+        shopUrl: shopUrlPreview,
+        forPublish: Boolean(forPublishChannel),
+      });
+      if (!check.valid) {
+        return `${SOCIAL_PLATFORMS[platform].label} caption: ${check.errors[0]}`;
+      }
     }
+    return null;
+  }
+
+  function buildServicePayload(activeValue: boolean, idOverride?: string) {
     const estimate = price.trim() ? Number(price) : 0;
-    if (price.trim() && (!Number.isFinite(estimate) || estimate < 0)) {
-      setMessage("Estimate: enter a valid non-negative number.");
-      return;
-    }
-    if (!name.trim()) {
-      setMessage("Name is required.");
-      return;
-    }
-    if (!description.trim()) {
-      setMessage("Description is required.");
-      return;
-    }
     const tags = tagsText
       .split(",")
       .map((tag) => tag.trim())
@@ -458,10 +534,8 @@ export function ServiceForm({ data, initial, onDone }: { data: StorefrontPayload
       ? [{ image: imageKey.trim(), alt: name.trim(), colorName: "" }]
       : [];
 
-    setSaving(true);
-    setMessage(null);
-    const result = await saveProductAction(data.storeId, {
-      id: initial?.id,
+    return {
+      id: idOverride ?? serviceId,
       name: name.trim(),
       subtitle: "Service",
       description: description.trim(),
@@ -470,87 +544,189 @@ export function ServiceForm({ data, initial, onDone }: { data: StorefrontPayload
       compareAtKes: null,
       membersOnly: false,
       badge: "",
-      gender: "unisex",
+      gender: "unisex" as const,
       kids: false,
-      active: initial?.active ?? true,
+      active: activeValue,
       tags,
       seoTitle: seoTitle.trim(),
       seoDescription: seoDescription.trim(),
-      listingKind: "service",
+      listingKind: "service" as const,
       departments: [{ department, category }],
       colors: [],
       sizes: [],
       stock: [],
       images,
       details: initial?.details ?? {},
-      serviceMeta,
-    });
-    setSaving(false);
-    if ("error" in result) {
-      setMessage(result.error ?? "The service could not be saved");
-      return;
-    }
-
-    // Mark the saved key as committed; clean up any other unsaved keys uploaded during this session
-    if (imageKey) unsavedUploadedKeysRef.current.delete(imageKey);
-    await Promise.all([...unsavedUploadedKeysRef.current].map((key) => cleanupUnsavedKey(key)));
-
-    const savedId = "id" in result && typeof result.id === "string" ? result.id : (initial?.id ?? crypto.randomUUID());
-    router.refresh();
-    const base: Product = initial ?? {
-      id: savedId,
-      name: name.trim(),
-      subtitle: "Service",
-      description: description.trim(),
-      deliveryReturns: SERVICE_NOTICE,
-      priceCents: Math.round((Number.isFinite(estimate) ? estimate : 0) * 100),
-      compareAtPriceCents: null,
-      badge: null,
-      gender: "unisex",
-      kids: false,
-      active: true,
-      membersOnly: false,
-      departments: [{ department, category }],
-      colors: [],
-      sizes: [],
-      stock: [],
-      images: images.map((img, idx) => ({ id: `${savedId}-img-${idx}`, image: img.image, alt: img.alt, colorId: null, sort: idx })),
-      tags,
-      seoTitle: seoTitle.trim() || undefined,
-      seoDescription: seoDescription.trim() || undefined,
-      sourceShop: {
-        id: data.storeId,
-        slug: data.settings.slug,
-        name: data.settings.companyName,
-        location: data.settings.location,
-        locationUrl: data.settings.locationUrl,
-        pickupAddress: data.settings.pickupAddress,
-      },
-      details: {},
-      listingKind: "service",
+      socialCaptions,
       serviceMeta,
     };
-    onDone({
-      ...base,
-      id: savedId,
-      name: name.trim(),
-      subtitle: "Service",
-      description: description.trim(),
-      priceCents: Math.round((Number.isFinite(estimate) ? estimate : 0) * 100),
-      departments: [{ department, category }],
-      images: images.map((img, idx) => ({ id: `${savedId}-img-${idx}`, image: img.image, alt: img.alt, colorId: null, sort: idx })),
-      tags,
-      seoTitle: seoTitle.trim() || undefined,
-      seoDescription: seoDescription.trim() || undefined,
-      listingKind: "service",
-      serviceMeta,
-    });
+  }
+
+  function validateBaseFields(): string | null {
+    if (!department || !category) return "Department and category are both required.";
+    const estimate = price.trim() ? Number(price) : 0;
+    if (price.trim() && (!Number.isFinite(estimate) || estimate < 0)) {
+      return "Estimate: enter a valid non-negative number.";
+    }
+    if (!name.trim()) return "Name is required.";
+    if (!description.trim()) return "Description is required.";
+    return null;
+  }
+
+  async function saveService() {
+    if (saving || publishing || deleting) return;
+    const baseError = validateBaseFields();
+    if (baseError) {
+      setMessageKind("error");
+      setMessage(baseError);
+      return;
+    }
+    const captionError = validateCaptions();
+    if (captionError) {
+      setMessageKind("error");
+      setMessage(captionError);
+      return;
+    }
+    // Save changes NEVER publishes: new services stay draft (false), existing services keep their current live state.
+    const payload = buildServicePayload(isLive);
+    setSaving(true);
+    setMessage(null);
+    try {
+      const result = await saveProductAction(data.storeId, payload);
+      if ("error" in result) {
+        setMessageKind("error");
+        setMessage(result.error ?? "The service could not be saved");
+        return;
+      }
+
+      if (imageKey) unsavedUploadedKeysRef.current.delete(imageKey);
+      await Promise.all([...unsavedUploadedKeysRef.current].map((key) => cleanupUnsavedKey(key)));
+
+      const savedId = "id" in result && typeof result.id === "string" ? result.id : (serviceId ?? crypto.randomUUID());
+      setServiceId(savedId);
+      setMessageKind("success");
+      setMessage(serviceId ? "Changes saved to the shop database." : "Service saved as a draft. Use Publish shop when ready.");
+      router.refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function publishService(
+    channel: PublishTarget,
+    options?: { retryChannels?: string[]; confirmRepost?: boolean },
+  ) {
+    if (publishing || saving || deleting) return;
+    const baseError = validateBaseFields();
+    if (baseError) {
+      setMessageKind("error");
+      setMessage(baseError);
+      return;
+    }
+    const captionError = validateCaptions(options?.retryChannels ?? channel);
+    if (captionError) {
+      setMessageKind("error");
+      setMessage(captionError);
+      return;
+    }
+    const targetSocials = options?.retryChannels
+      ? options.retryChannels.filter((id) => id === "instagram" || id === "facebook")
+      : channel === "all"
+      ? ["instagram", "facebook"]
+      : channel === "website"
+      ? []
+      : [channel];
+    if (!options?.confirmRepost && !options?.retryChannels) {
+      const already = targetSocials.filter((id) => channelConnected(id) && publishedChannels.includes(id));
+      if (already.length > 0) {
+        setPendingRepost({ channel, alreadyPublished: already });
+        return;
+      }
+    }
+    setPendingRepost(null);
+    const id = serviceId || crypto.randomUUID();
+    const product = buildServicePayload(isLive, id);
+    setPublishing(options?.retryChannels ? "retry" : channel);
+    setMessage(null);
+    try {
+      const response = await fetch(`/api/studio/${encodeURIComponent(data.settings.slug)}/products`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
+        body: JSON.stringify({
+          action: "publish",
+          channel,
+          product,
+          retryChannels: options?.retryChannels,
+          confirmRepost: options?.confirmRepost === true,
+        }),
+      });
+      const json = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        id?: string;
+        active?: boolean;
+        results?: ChannelPublishResult[];
+        publishedChannels?: string[];
+        needsRepostConfirm?: boolean;
+        alreadyPublishedChannels?: string[];
+      };
+      if (json.needsRepostConfirm && json.alreadyPublishedChannels?.length) {
+        setPendingRepost({ channel, alreadyPublished: json.alreadyPublishedChannels });
+        return;
+      }
+      if (!response.ok || (!json.ok && !json.results?.length)) {
+        setMessageKind("error");
+        setMessage(json.error || "The service could not be published");
+        return;
+      }
+      if (imageKey) unsavedUploadedKeysRef.current.delete(imageKey);
+      await Promise.all([...unsavedUploadedKeysRef.current].map((key) => cleanupUnsavedKey(key)));
+
+      const nextResults = json.results ?? [];
+      setPublishResults((current) => {
+        if (!options?.retryChannels) return nextResults;
+        const replaced = new Map(nextResults.map((item) => [(item.provider || item.channel).toLowerCase(), item]));
+        const kept = current.filter((item) => !replaced.has((item.provider || item.channel).toLowerCase()));
+        return [...kept, ...nextResults];
+      });
+      if (json.publishedChannels) setPublishedChannels(json.publishedChannels);
+      const savedId = json.id || id;
+      setServiceId(savedId);
+      if (typeof json.active === "boolean") setIsLive(json.active);
+      const hasFailed = nextResults.some((r) => !r.ok && !r.skipped);
+      setMessageKind(hasFailed ? "error" : "success");
+      setMessage(hasFailed ? "Some channels failed. Retry only the failed channels below." : "Published.");
+      router.refresh();
+    } finally {
+      setPublishing(null);
+    }
+  }
+
+  async function deleteService() {
+    if (!serviceId || deleting || saving || publishing) return;
+    setDeleting(true);
+    setMessage(null);
+    try {
+      const result = await deleteProductAction(data.storeId, serviceId);
+      if (result && "error" in result && result.error) {
+        setMessageKind("error");
+        setMessage(String(result.error));
+        return;
+      }
+      const unsaved = [...unsavedUploadedKeysRef.current];
+      await Promise.all(unsaved.map((key) => cleanupUnsavedKey(key)));
+      router.refresh();
+      onDone(null);
+    } finally {
+      setDeleting(false);
+    }
   }
 
   return (
-    <form className="space-y-5 rounded-2xl bg-white p-4 sm:p-6" onSubmit={handleSubmit}>
+    <form className="space-y-5 rounded-2xl bg-white p-4 sm:p-6" onSubmit={(event) => { event.preventDefault(); void saveService(); }}>
+      <button type="button" className="text-sm underline" onClick={() => void handleCancel()}>Back to products</button>
       <div>
-        <h2 className="text-lg font-medium">{initial ? "Edit service" : "Add a service"}</h2>
+        <h2 className="text-lg font-medium">{serviceId ? "Edit service" : "Add a service"}</h2>
         <p className="mt-1 text-sm text-muted">
           Customers submit a booking request into Orders. Services never touch stock or checkout.
         </p>
@@ -785,6 +961,39 @@ export function ServiceForm({ data, initial, onDone }: { data: StorefrontPayload
         </span>
         {aiError ? <p className="w-full text-sm text-sale">{aiError}</p> : null}
         {aiSuccess ? <p className="w-full text-sm text-emerald-700">{aiSuccess}</p> : null}
+        {pendingGeneratedCaptions ? (
+          <div className="w-full space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+            <p className="font-medium text-ink">
+              New social captions were generated for{" "}
+              {Object.keys(pendingGeneratedCaptions)
+                .map((id) => SOCIAL_PLATFORMS[id as SocialPlatform].label)
+                .join(" and ")}
+              . Overwrite your edited captions?
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="rounded-full border border-line bg-white px-3 py-1.5 text-xs"
+                onClick={() => setPendingGeneratedCaptions(null)}
+              >
+                Keep my edited captions
+              </button>
+              <button
+                type="button"
+                className="rounded-full bg-ink px-3 py-1.5 text-xs text-canvas"
+                onClick={() => {
+                  const nextIncoming = pendingGeneratedCaptions;
+                  setPendingGeneratedCaptions(null);
+                  setSocialCaptions((current) =>
+                    mergeSocialCaptionsWithoutOverwrite(current, nextIncoming, { overwriteEdited: true }),
+                  );
+                }}
+              >
+                Overwrite edited captions
+              </button>
+            </div>
+          </div>
+        ) : null}
       </section>
 
       {/* 5. Editable generated fields */}
@@ -1273,20 +1482,58 @@ export function ServiceForm({ data, initial, onDone }: { data: StorefrontPayload
         </div>
       </section>
 
-      {message ? <p className="text-sm text-sale">{message}</p> : null}
+      <SocialCaptionsSection
+        slug={data.settings.slug}
+        listingKind="service"
+        value={socialCaptions}
+        onChange={setSocialCaptions}
+        connectedChannels={channels}
+        shopUrlPreview={shopUrlPreview}
+        disabled={saving || publishing !== null || deleting || uploadingImage}
+        context={{
+          name,
+          subtitle: "Service",
+          description,
+          details: {
+            duration: duration.trim(),
+            techniques: techniques.trim(),
+            preparation: preparation.trim(),
+            aftercare: aftercare.trim(),
+            inclusions: inclusions.trim(),
+          },
+          notes,
+          priceMajor: price.trim() && Number.isFinite(Number(price)) && Number(price) > 0 ? Number(price) : null,
+          currency: currencyCode,
+          imageKey: imageKey || null,
+        }}
+      />
 
-      <div className="flex gap-2 border-t border-line pt-4">
-        <button
-          className="rounded-full bg-ink px-5 py-2 text-sm text-canvas disabled:opacity-50"
-          type="submit"
-          disabled={saving || uploadingImage}
-        >
-          {saving ? "Saving…" : initial ? "Save" : "Save"}
-        </button>
-        <button className="rounded-full border border-line px-5 py-2 text-sm" type="button" onClick={() => void handleCancel()}>
-          Cancel
-        </button>
-      </div>
+      {message ? <p className={`text-sm ${messageKind === "success" ? "text-emerald-700" : "text-sale"}`}>{message}</p> : null}
+
+      <PublishActionsPanel
+        listingKind="service"
+        hasId={Boolean(serviceId)}
+        isLive={isLive}
+        hasImage={Boolean(imageKey.trim())}
+        instagramConnected={channelConnected("instagram")}
+        facebookConnected={channelConnected("facebook")}
+        publishedChannels={publishedChannels}
+        saving={saving || uploadingImage}
+        publishing={publishing}
+        deleting={deleting}
+        results={publishResults}
+        pendingRepost={pendingRepost}
+        onSave={() => void saveService()}
+        onPublish={(channel) => void publishService(channel)}
+        onConfirmRepost={() => {
+          if (!pendingRepost) return;
+          void publishService(pendingRepost.channel, { confirmRepost: true });
+        }}
+        onCancelRepost={() => setPendingRepost(null)}
+        onRetryFailed={(providers) => void publishService("all", { retryChannels: providers })}
+        onDelete={() => deleteService()}
+        onCancel={() => void handleCancel()}
+      />
     </form>
   );
 }

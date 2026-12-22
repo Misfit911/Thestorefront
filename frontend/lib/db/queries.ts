@@ -26,6 +26,7 @@ import { ensureCustomsStore } from "@/lib/db/customs-store";
 import { ensureCustomsContent, ensureStoreContent, loadFooter, loadHelp } from "@/lib/db/store-content";
 import { CUSTOMS_SLUG, isPublicSubscription } from "@/lib/stores";
 import { readServiceMeta } from "@/lib/services";
+import { normalizeSocialCaptions } from "@/lib/social-captions";
 import type { Gender, Product, StorefrontPayload, StoreSettings } from "@/lib/types";
 
 export type ManagedStore = {
@@ -349,6 +350,7 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
     seoDescription: product.seoDescription || undefined,
     listingKind: product.listingKind === "service" ? "service" : "product",
     serviceMeta: product.listingKind === "service" ? readServiceMeta(product.serviceMeta) : undefined,
+    socialCaptions: normalizeSocialCaptions(product.socialCaptions),
     priceCents: product.priceCents,
     compareAtPriceCents: product.compareAtPriceCents,
     membersOnly: linkPlan ? false : product.membersOnly,

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { populatedDetailGroups } from "@/lib/industries";
+import { normalizeSocialCaptions, SOCIAL_PLATFORM_IDS, SOCIAL_PLATFORMS } from "@/lib/social-captions";
 
 type Detail = {
   product: {
@@ -23,6 +24,7 @@ type Detail = {
     seoDescription: string;
     marketing: string;
     details?: Record<string, string>;
+    socialCaptions?: unknown;
   };
   colors: { id: string; name: string; hex: string }[];
   sizes: { label: string }[];
@@ -155,6 +157,23 @@ export function ProductReview({ slug, id, currency = "KES" }: { slug: string; id
       <Row label="SEO title" value={product.seoTitle} />
       <Row label="SEO description" value={product.seoDescription} />
       <Row label="Marketing" value={product.marketing} />
+      {(() => {
+        const captions = normalizeSocialCaptions(product.socialCaptions);
+        const entries = SOCIAL_PLATFORM_IDS.map((platform) => ({
+          platform,
+          label: SOCIAL_PLATFORMS[platform].label,
+          text: captions[platform]?.text ?? "",
+        })).filter((entry) => entry.text.trim());
+        if (entries.length === 0) return null;
+        return (
+          <div className="space-y-2 border-t border-line pt-3">
+            <p className="text-sm font-medium">Social captions</p>
+            {entries.map((entry) => (
+              <Row key={entry.platform} label={entry.label} value={entry.text} multiline />
+            ))}
+          </div>
+        );
+      })()}
     </div>
   );
 }
