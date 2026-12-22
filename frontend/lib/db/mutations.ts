@@ -22,6 +22,7 @@ import {
   aiStorageLedger,
 } from "@/lib/db/schema";
 import { sealInstagramUserId, sealSecret } from "@/lib/commerce/instagram";
+import { mergeProductDetails } from "@/lib/commerce/draft";
 import { departmentCatalogue, departmentLimit, marketFor } from "@/lib/industries";
 import { planOffer, productCap, trialEndFrom } from "@/lib/plans";
 import { deleteObject } from "@/lib/storage";
@@ -779,11 +780,15 @@ export async function deleteProduct(storeId: string, id: string) {
 export async function upsertProduct(storeId: string, input: ProductInput) {
   const id = input.id ?? crypto.randomUUID();
   const [existing] = await db.select().from(products).where(eq(products.id, id)).limit(1);
-  const [editor] = await db.select({ slug: stores.slug, plan: stores.plan }).from(stores).where(eq(stores.id, storeId)).limit(1);
+  const [editor] = await db.select({ slug: stores.slug, plan: stores.plan, industry: stores.industry }).from(stores).where(eq(stores.id, storeId)).limit(1);
   const customs = editor?.slug === CUSTOMS_SLUG;
   if (existing && existing.storeId !== storeId && !customs) throw new StoreEditError("Product was not found");
   if (!existing && customs) throw new StoreEditError("Add this product from the shop that sells it");
   const ownerId = existing?.storeId ?? storeId;
+  const ownerIndustry =
+    ownerId === storeId
+      ? (editor?.industry || input.industry || "apparel")
+      : ((await db.select({ industry: stores.industry }).from(stores).where(eq(stores.id, ownerId)).limit(1))[0]?.industry || input.industry || "apparel");
   for (const entry of input.departments) {
     if (!(await storeDepartment(ownerId, entry.department))) {
       throw new StoreEditError("Assign the product to a main category this store has");
@@ -810,7 +815,7 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
       ...(input.seoTitle !== undefined ? { seoTitle: input.seoTitle } : {}),
       ...(input.seoDescription !== undefined ? { seoDescription: input.seoDescription } : {}),
       ...(input.marketing !== undefined ? { marketing: input.marketing } : {}),
-      ...(input.details ? { details: input.details } : {}),
+      ...(input.details !== undefined ? { details: mergeProductDetails(existing?.details, input.details, ownerIndustry) } : {}),
       listingKind: input.listingKind,
       updatedAt: new Date(),
     };

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { detailFields } from "@/lib/industries";
+import { populatedDetailGroups } from "@/lib/industries";
 
 type Detail = {
   product: {
@@ -98,8 +98,13 @@ export function ProductReview({ slug, id, currency = "KES" }: { slug: string; id
         </>
       ) : null}
       <Row label="Description" value={product.description} />
-      {detailFields(detail.industry || "apparel").map((field) => (
-        <Row key={field.key} label={field.label} value={product.details?.[field.key] ?? ""} />
+      {populatedDetailGroups(product.details, detail.industry || "apparel").map(({ group, items }) => (
+        <div key={group} className="space-y-2">
+          <p className="text-xs font-medium tracking-wide text-muted uppercase">{group}</p>
+          {items.map((item) => (
+            <Row key={item.key} label={item.label} value={item.value} />
+          ))}
+        </div>
       ))}
       <Row label="Tags" value={product.tags.join(", ")} />
       <div>

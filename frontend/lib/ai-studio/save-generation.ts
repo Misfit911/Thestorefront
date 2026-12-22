@@ -244,8 +244,10 @@ export async function saveUnfinishedSession(gate: Gate, sessionId: string) {
   const store = await getStoreById(session.storeId);
   if (!store || store.slug === CUSTOMS_SLUG) throw new GenerationActionError("Add this product from the shop that sells it.", 400);
   if (!storageConfigured()) throw new GenerationActionError("Image storage is not configured", 503);
-  const attributes = effectiveAttributes(readSellerInput(session.sellerInput));
+  const sellerInput = readSellerInput(session.sellerInput);
+  const attributes = effectiveAttributes(sellerInput);
   const rules = variantRules(store.industry, attributes);
+  const sellerDetails = sanitizeDetailsForIndustry(sellerInput.details, store.industry);
   const seller = session.sellerInput && typeof session.sellerInput === "object" ? (session.sellerInput as { notes?: string; priceKes?: number | null }) : {};
   const notes = (seller.notes || session.additionalPrompt || "").trim();
   const catalogue = await storeCatalogue(session.storeId);
@@ -286,6 +288,7 @@ export async function saveUnfinishedSession(gate: Gate, sessionId: string) {
       images,
       departments: [{ department: first.slug, category }],
       active: false,
+      ...(Object.keys(sellerDetails).length > 0 ? { details: sellerDetails } : {}),
       variantAttributes: attributes,
     });
     const product = productInputSchema.safeParse({ ...input, industry: store.industry });

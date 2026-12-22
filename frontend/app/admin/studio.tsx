@@ -48,7 +48,8 @@ import { MediaImage } from "@/components/media-image";
 import type { ManagedStore } from "@/lib/db/queries";
 import { DEMO_DELIVERY_RETURNS } from "@/lib/policy";
 import { DepartmentCatalogue } from "@/components/commerce/department-catalogue";
-import { departmentLimit, departmentPresets, detailFields } from "@/lib/industries";
+import { departmentLimit, departmentPresets } from "@/lib/industries";
+import { ProductDetailsFields } from "@/components/commerce/product-details-fields";
 import { CUSTOMS_SLUG, MAX_PRODUCT_IMAGES } from "@/lib/stores";
 import { stockCombinations } from "@/lib/stock";
 import { departmentLabel, type Department, type Gender, type Hero, type Product, type SourceShop, type StorefrontPayload } from "@/lib/types";
@@ -1465,16 +1466,11 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
         </>
       ) : null}
       <label className="block text-sm">Description<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={4} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
-      {detailFields(data.settings.industry).map((field) => (
-        <label key={field.key} className="block text-sm">
-          {field.label}
-          {field.multiline ? (
-            <textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={form.details[field.key] ?? ""} onChange={(event) => setForm({ ...form, details: { ...form.details, [field.key]: event.target.value } })} />
-          ) : (
-            <input className="mt-1 w-full rounded-lg border border-line px-3 py-2" value={form.details[field.key] ?? ""} onChange={(event) => setForm({ ...form, details: { ...form.details, [field.key]: event.target.value } })} />
-          )}
-        </label>
-      ))}
+      <ProductDetailsFields
+        industry={data.settings.industry}
+        values={form.details}
+        onChange={(key, value) => setForm({ ...form, details: { ...form.details, [key]: value } })}
+      />
       {/* <label className="block text-sm">Delivery and returns<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={form.deliveryReturns} onChange={(event) => setForm({ ...form, deliveryReturns: event.target.value })} /></label> */}
 
       <div>

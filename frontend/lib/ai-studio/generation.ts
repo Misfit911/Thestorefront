@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { commerceSystemPrompt, detailFields, variantRules, type VariantSelection } from "@/lib/industries";
+import { aiDetailFields, commerceSystemPrompt, detailFields, variantRules, type VariantSelection } from "@/lib/industries";
 
 export const generationSchema = z.object({
   name: z.string().trim().min(1).max(160),
@@ -200,12 +200,17 @@ export function buildCommerceGenerationRequest(input: {
     "Return colours with id, name, hex (one per group; copy each id exactly).",
   ].filter(Boolean).join("\n");
   const keys = rules.colour && industry === "apparel"
-    ? "name, subtitle, description, category, gender, kids, membersOnly, departments, tags, colours, priceKes, compareAtKes, badge, seoTitle, seoDescription, details"
-    : "name, subtitle, description, category, membersOnly, departments, tags, colours, priceKes, compareAtKes, badge, seoTitle, seoDescription, details";
+    ? "name, subtitle, description, category, gender, kids, departments, tags, colours, priceKes, seoTitle, seoDescription, details"
+    : "name, subtitle, description, category, departments, tags, colours, priceKes, seoTitle, seoDescription, details";
   const sellerSizes = (input.seller?.sizes?.length ? input.seller.sizes : input.sizes).filter((s) => s.trim());
+  const sellerFacts: string[] = [];
+  if (input.seller?.sku?.trim()) sellerFacts.push(`SKU: ${input.seller.sku.trim()}`);
+  if (input.stockQuantity != null) sellerFacts.push(`Stock quantity: ${input.stockQuantity}`);
+  if (sellerSizes.length > 0) sellerFacts.push(`Available options/sizes: ${sellerSizes.join(", ")}`);
   const user = [
     storeMeta.length > 0 ? storeMeta.join("\n") : "",
     `Seller notes: ${notes || "(none)"}`,
+    sellerFacts.length > 0 ? `Seller facts (context only, do not return or invent): ${sellerFacts.join(" | ")}` : "",
     sellerSizes.length > 0 ? `Variant labels (context only, do not return sizes or stock): ${sellerSizes.join(", ")}` : "",
     `Existing: ${JSON.stringify(existing)}`,
     `Checkout departments: ${departments.length > 0 ? departments.join(", ") : "None"}`,
@@ -218,14 +223,83 @@ export function buildCommerceGenerationRequest(input: {
         ? `Keep all ${colours.length} seller colours: ${colours.join(", ")}.`
         : colours.length === 1
         ? `Return exactly one colour (${colours[0]}).`
-        : "Return exactly one colour from the photograph."
+        : "Note at most one clearly visible colour observed in the photograph; do not treat it as the list of available variants."
       : "colours must be an empty array.",
     `Return JSON with keys: ${keys}.`,
-    `Do not include sizes or stock.${rules.colour && industry === "apparel" ? "" : " Do not include gender or kids."}`,
+    `Do not include sizes, stock, SKU, compare-at price, condition, expiry, warranty, dimensions, weight, capacity, pack quantity, contents, ingredients, or SPF.${rules.colour && industry === "apparel" ? "" : " Do not include gender or kids."}`,
   ].filter(Boolean).join("\n");
   const context = input.systemPrompt.trim();
   const system = `${commerceSystemPrompt(industry, currency, brandAllowed)}${context ? `\nStore context:\n${context}` : ""}`;
   return { system, user };
+}
+
+/** JSON response schema containing only AI-generated/enriched fields (plus priceKes as before). */
+export function buildCommerceResponseSchema(industry: string) {
+  const apparel = !industry || industry === "apparel";
+  const detailKeys = aiDetailFields(industry).map((field) => field.key);
+  const detailProperties: Record<string, { type: "string" }> = {};
+  for (const key of detailKeys) detailProperties[key] = { type: "string" };
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: [
+      "name",
+      "subtitle",
+      "description",
+      "category",
+      ...(apparel ? ["gender", "kids"] : []),
+      "departments",
+      "tags",
+      "colours",
+      "priceKes",
+      "seoTitle",
+      "seoDescription",
+      "details",
+    ],
+    properties: {
+      name: { type: "string" },
+      subtitle: { type: "string" },
+      description: { type: "string" },
+      category: { type: "string" },
+      ...(apparel
+        ? {
+            gender: { type: "string", enum: ["men", "women", "unisex"] },
+            kids: { type: "boolean" },
+          }
+        : {}),
+      departments: {
+        type: "array",
+        maxItems: 5,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["department", "category"],
+          properties: {
+            department: { type: "string" },
+            category: { type: "string" },
+          },
+        },
+      },
+      tags: { type: "array", maxItems: 8, items: { type: "string" } },
+      colours: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["name", "hex"],
+          properties: { id: { type: "string" }, name: { type: "string" }, hex: { type: "string" } },
+        },
+      },
+      priceKes: { anyOf: [{ type: "number" }, { type: "null" }] },
+      seoTitle: { type: "string" },
+      seoDescription: { type: "string" },
+      details: {
+        type: "object",
+        additionalProperties: false,
+        required: detailKeys,
+        properties: detailProperties,
+      },
+    },
+  };
 }
 
 export function buildGenerationRequest(input: {

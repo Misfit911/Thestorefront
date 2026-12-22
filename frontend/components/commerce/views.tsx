@@ -151,7 +151,7 @@ export function ProductsView({ slug, initial }: { slug: string; initial?: { prod
     });
   }
   async function openEdit(id: string) {
-    const json = await load<{ product: { id: string; name: string; subtitle: string; description: string; deliveryReturns: string; priceCents: number; compareAtPriceCents: number | null; membersOnly: boolean; badge: string | null; gender: "men" | "women" | "unisex"; kids: boolean; active: boolean; tags: string[]; sku: string; barcode: string; weight: string; seoTitle: string; seoDescription: string; marketing: string }; colors: { name: string; hex: string; id: string }[]; sizes: { label: string }[]; stock: { colorName: string; sizeLabel: string; quantity: number; hidden: boolean }[]; images: { image: string; alt: string; colorId: string | null }[]; departments: { department: string; category: string }[] }>(`/api/studio/${slug}/products?id=${id}`);
+    const json = await load<{ product: { id: string; name: string; subtitle: string; description: string; deliveryReturns: string; priceCents: number; compareAtPriceCents: number | null; membersOnly: boolean; badge: string | null; gender: "men" | "women" | "unisex"; kids: boolean; active: boolean; tags: string[]; sku: string; barcode: string; weight: string; seoTitle: string; seoDescription: string; marketing: string; details?: Record<string, string> | null }; colors: { name: string; hex: string; id: string }[]; sizes: { label: string }[]; stock: { colorName: string; sizeLabel: string; quantity: number; hidden: boolean }[]; images: { image: string; alt: string; colorId: string | null }[]; departments: { department: string; category: string }[] }>(`/api/studio/${slug}/products?id=${id}`);
     const colors = new Map(json.colors.map((color) => [color.id, color.name]));
     setEdit({
       id,
@@ -178,6 +178,7 @@ export function ProductsView({ slug, initial }: { slug: string; initial?: { prod
         seoTitle: json.product.seoTitle,
         seoDescription: json.product.seoDescription,
         marketing: json.product.marketing,
+        ...(json.product.details && typeof json.product.details === "object" && !Array.isArray(json.product.details) ? { details: json.product.details } : {}),
         departments: json.departments,
         colors: json.colors.map((color) => ({ name: color.name, hex: color.hex })),
         sizes: json.sizes.map((size) => ({ label: size.label })),

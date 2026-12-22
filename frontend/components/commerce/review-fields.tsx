@@ -3,8 +3,9 @@
 import { Camera } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { stockIsSellable, stockMatrix, effectiveAttributes, type CommerceDraft, type FieldSource } from "@/lib/commerce/draft";
-import { detailFields, variantLabels, variantRules } from "@/lib/industries";
+import { variantLabels, variantRules } from "@/lib/industries";
 import { MAX_PRODUCT_IMAGES } from "@/lib/stores";
+import { ProductDetailsFields } from "@/components/commerce/product-details-fields";
 
 const COLOUR_NAMES = ["Black", "White", "Navy", "Blue", "Grey", "Beige", "Brown", "Red", "Green", "Pink", "Yellow", "Orange", "Purple", "Cream", "Olive", "Khaki", "Burgundy"];
 const MAX_ASSIGNMENTS = 10;
@@ -354,18 +355,28 @@ export function ReviewFields({
           </label>
         </>
       ) : null}
-      {detailFields(industry).map((field) => (
-        <Field
-          key={field.key}
-          field={field.key}
-          label={field.label}
-          value={local.details?.[field.key] ?? ""}
-          source={local.fields.details}
-          multiline={field.multiline}
-          onChange={(value) => stage({ details: { ...(local.details ?? {}), [field.key]: value } }, "details")}
-          onBlur={() => commit()}
-        />
-      ))}
+      <ProductDetailsFields
+        industry={industry}
+        values={local.details ?? {}}
+        renderBadge={(field, value) => (
+          <Mark
+            field={field.key}
+            source={local.detailSources?.[field.key] ?? local.fields.details}
+            empty={!value.trim()}
+          />
+        )}
+        onChange={(key, value) => {
+          const nextDetails = { ...(localRef.current.details ?? {}), [key]: value };
+          const nextSources = { ...(localRef.current.detailSources ?? {}), [key]: "edited" as FieldSource };
+          stage({ details: nextDetails, detailSources: nextSources }, "details");
+        }}
+        onBlur={() => commit()}
+        onCommit={(key, value) => {
+          const nextDetails = { ...(localRef.current.details ?? {}), [key]: value };
+          const nextSources = { ...(localRef.current.detailSources ?? {}), [key]: "edited" as FieldSource };
+          commit({ details: nextDetails, detailSources: nextSources }, "details");
+        }}
+      />
       <Field field="description" label="Description" value={local.description} source={local.fields.description} invalid={publishInvalid.has("description")} multiline onChange={(description) => stage({ description }, "description")} onBlur={() => commit()} />
       <Field field="tags" label="Tags" value={(local.tags ?? []).join(", ")} source={local.fields.tags} onChange={(value) => stage({ tags: value.split(",").map((tag) => tag.trim()).filter(Boolean) }, "tags")} onBlur={() => commit()} />
       <div aria-invalid={publishInvalid.has("departments")}>

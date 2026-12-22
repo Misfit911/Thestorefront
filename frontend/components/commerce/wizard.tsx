@@ -4,11 +4,12 @@ import imageCompression from "browser-image-compression";
 import { Camera, ImagePlus, RefreshCw, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { publishValidationFields, publishValidationMessage, ReviewFields } from "@/components/commerce/review-fields";
+import { ProductDetailsFields } from "@/components/commerce/product-details-fields";
 import { Toast } from "@/components/commerce/toast";
 import { VariationEditor } from "@/components/commerce/variations";
 import { useActionLocks } from "@/lib/commerce/lock";
 import { isTerminalUploadSessionError, navigationConfirms, reconcileItemActions, shouldApplyEdit, studioExitRisk, type ItemActionState, type ReviewSaveState } from "@/lib/commerce/studio-sync";
-import { duplicateSizeMessage, effectiveAttributes, emptyVariation, scopeVariations, sellerFromVariations, type CommerceDraft, type ColourVariation, type SellerInput } from "@/lib/commerce/draft";
+import { cleanProductDetails, duplicateSizeMessage, effectiveAttributes, emptyVariation, scopeVariations, sellerFromVariations, validateSellerFields, type CommerceDraft, type ColourVariation, type SellerInput } from "@/lib/commerce/draft";
 import { imageColourId, imagesForGroup, merchantGroups, mergeGroupSections, photoStepIssue, storedColourKey, type PhotoLimits, type PhotoStepIssue } from "@/lib/commerce/colour-groups";
 import { variantLabels, variantRules, type VariantSelection } from "@/lib/industries";
 import { formatMoney } from "@/lib/money";
@@ -83,6 +84,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   const [discardPrompt, setDiscardPrompt] = useState<{ count: number; noun: string; resolve: (value: boolean) => void } | null>(null);
   const [picking, setPicking] = useState<{ sessionId: string; colourId: string } | null>(null);
   const [photoIssue, setPhotoIssue] = useState<{ sessionId: string; field: PhotoStepIssue["field"]; message: string } | null>(null);
+  const [sellerErrors, setSellerErrors] = useState<Record<string, Record<string, string>>>({});
   const [gallery, setGallery] = useState<{ title: string; images: string[] } | null>(null);
   const channelConnected = (provider: string) => channels.some((channel) => channel.provider === provider && channel.connected);
   const cards = useRef<Record<string, HTMLElement | null>>({});
@@ -422,11 +424,27 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     uploadRunning.current = false;
   }
 
+  const detailsRef = useRef<Record<string, Record<string, string>>>({});
+
   function updateSeller(sessionId: string, patch: Partial<SellerInput>) {
     setBatch((current) => {
       if (!current) return current;
       return { ...current, items: current.items.map((entry) => (entry.sessionId === sessionId ? { ...entry, seller: { ...entry.seller, ...patch } } : entry)) };
     });
+  }
+
+  function updateDetail(item: Item, key: string, value: string): SellerInput {
+    const baseDetails = detailsRef.current[item.sessionId] ?? item.seller.details ?? {};
+    const nextDetails = { ...baseDetails, [key]: value };
+    detailsRef.current[item.sessionId] = nextDetails;
+    updateSeller(item.sessionId, { details: nextDetails });
+    return { ...item.seller, details: nextDetails };
+  }
+
+  function persistDetails(item: Item, overrideSeller?: SellerInput) {
+    const latestDetails = detailsRef.current[item.sessionId] ?? overrideSeller?.details ?? item.seller.details;
+    const latest: SellerInput = { ...(overrideSeller ?? item.seller), details: latestDetails };
+    void saveNotes(item, latest).catch(() => undefined);
   }
 
   function updateVariations(sessionId: string, seller: SellerInput, variations: ColourVariation[]) {
@@ -458,7 +476,14 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   }
 
   async function saveNotes(item: Item, seller: SellerInput) {
-    await send(`/api/studio/${slug}/batches/${item.sessionId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(seller) });
+    const cleanedDetails = cleanProductDetails(seller.details);
+    const payload: SellerInput = { ...seller };
+    if (Object.keys(cleanedDetails).length > 0) {
+      payload.details = cleanedDetails;
+    } else {
+      delete payload.details;
+    }
+    await send(`/api/studio/${slug}/batches/${item.sessionId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
   }
 
   function defaultStockIfEmpty(seller: SellerInput): SellerInput {
@@ -487,9 +512,22 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
           const next = prepared.find((p) => p.item.sessionId === entry.sessionId);
           return next ? { ...entry, seller: next.seller } : entry;
         }) });
+        const nextSellerErrors: Record<string, Record<string, string>> = {};
+        let firstErrorMessage = "";
         for (const { item, seller } of prepared) {
           const duplicate = variantRules(industry, seller.attributes).size ? duplicateSizeMessage(seller.variations) : null;
           if (duplicate) throw new Error(duplicate);
+          const check = validateSellerFields(seller, industry, { photoCount: item.images.length, requireForGeneration: true });
+          if (!check.ok) {
+            nextSellerErrors[item.sessionId] = check.errors;
+            if (!firstErrorMessage) firstErrorMessage = check.messages[0] || "Check the required seller fields before generating.";
+          }
+        }
+        setSellerErrors(nextSellerErrors);
+        if (firstErrorMessage) {
+          throw new Error(firstErrorMessage);
+        }
+        for (const { item, seller } of prepared) {
           await saveNotes(item, seller);
         }
         const key = locks.operationKey(`generate:${batch.id}`);
@@ -1129,7 +1167,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                 <fieldset className="space-y-1 text-sm">
                   <label className="flex min-h-11 items-center gap-2">
                     <input type="checkbox" checked={rules.variants.length > 0} onChange={(event) => updateAttributes(item.sessionId, event.target.checked ? base.suggested : { colour: false, size: false })} />
-                    Enable product options
+                    This product has options
                   </label>
                   {rules.variants.length > 0 ? (
                     <div className="flex flex-wrap gap-x-4 pl-6">
@@ -1144,6 +1182,50 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                   ) : null}
                 </fieldset>
                 <VariationEditor sections={sections} colourLabel={rules.labels.colour} sizeLabel={rules.labels.size} showColour={rules.colour} showSize={rules.size} media={rules.colour ? media : undefined} maxSections={photoLimits.maxColours} onPreview={(sectionIndex) => { const entry = media[sectionIndex]; if (rules.colour && entry && entry.images.length > 0) setGallery({ title: `${rules.labels.colour} ${sectionIndex + 1}`, images: entry.images }); }} onChange={(variations) => updateVariations(item.sessionId, item.seller, variations)} />
+                {industry === "electronics-gadgets" ? (
+                  <label className="flex min-h-11 items-center gap-2 rounded-lg border border-line/80 px-3 py-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(item.seller.photoIdentifiesProduct)}
+                      onChange={(event) => {
+                        const next = { ...item.seller, photoIdentifiesProduct: event.target.checked };
+                        updateSeller(item.sessionId, { photoIdentifiesProduct: event.target.checked });
+                        setSellerErrors((current) => {
+                          if (!current[item.sessionId]) return current;
+                          const copy = { ...current };
+                          delete copy[item.sessionId];
+                          return copy;
+                        });
+                        void saveNotes(item, next).catch(() => undefined);
+                      }}
+                    />
+                    <span>My photo clearly identifies the brand and model</span>
+                  </label>
+                ) : null}
+                <ProductDetailsFields
+                  compact
+                  industry={industry}
+                  values={item.seller.details ?? {}}
+                  errors={sellerErrors[item.sessionId]}
+                  productContext={{
+                    industry,
+                    notes: item.seller.notes,
+                    details: item.seller.details,
+                    hasIdentifyingPhoto: Boolean(item.seller.photoIdentifiesProduct && item.images.length > 0),
+                  }}
+                  onChange={(key, value) => {
+                    updateDetail(item, key, value);
+                    if (sellerErrors[item.sessionId]?.[key]) {
+                      setSellerErrors((current) => {
+                        const itemErrs = { ...(current[item.sessionId] ?? {}) };
+                        delete itemErrs[key];
+                        return { ...current, [item.sessionId]: itemErrs };
+                      });
+                    }
+                  }}
+                  onBlur={(key, value) => { persistDetails(item, updateDetail(item, key, value)); }}
+                  onCommit={(key, value) => { persistDetails(item, { ...item.seller, details: { ...(detailsRef.current[item.sessionId] ?? item.seller.details ?? {}), [key]: value } }); }}
+                />
               </article>
             );
           })}

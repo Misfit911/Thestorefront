@@ -29,7 +29,9 @@ export function industryLabel(industry: string) {
   if (industry === "furniture-hardware") return "Furniture and hardware";
   if (industry === "general-merchandise") return "General merchandise";
   if (industry === "electronics-gadgets") return "Electronics and gadgets";
-  return "Apparel and fashion";
+  if (!industry || industry === "apparel") return "Apparel and fashion";
+  const words = industry.replace(/[-_]+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "General merchandise";
 }
 
 export type VariantSelection = { colour: boolean; size: boolean };
@@ -265,56 +267,634 @@ export function departmentCatalogue(industry: string) {
   return isIndustry(industry) ? DEPARTMENT_CATALOGUE[industry] : [];
 }
 
-export type DetailField = { key: string; label: string; multiline?: boolean };
+export const CONDITION_OPTIONS = ["New", "Refurbished", "Pre-owned", "Open box", "Vintage"] as const;
+export type ProductCondition = (typeof CONDITION_OPTIONS)[number];
+
+export type DetailFieldInputType = "text" | "number" | "select" | "textarea";
+
+export type GenerationMode =
+  | "seller_required"
+  | "seller_conditional"
+  | "ai_generated"
+  | "ai_enriched"
+  | "system_managed";
+
+export type ProductContext = {
+  industry?: string;
+  productType?: string;
+  notes?: string;
+  details?: Record<string, string>;
+  category?: string;
+  department?: string;
+  hasIdentifyingPhoto?: boolean;
+};
+
+export type FieldCondition = {
+  /** Human-readable explanation of when this field applies. */
+  when: string;
+  /** Optional product-type keywords (case-insensitive substring match) that trigger this field. */
+  productTypes?: readonly string[];
+  /** Optional predicate for dynamic checks (e.g. electronics brand+model vs photo identification). */
+  predicate?: (context: ProductContext) => boolean;
+};
+
+export type CoreFieldRule = {
+  key: string;
+  label: string;
+  generationMode: GenerationMode;
+  requiredForGeneration: boolean;
+  requiredForPublishing: boolean;
+  condition?: FieldCondition;
+};
+
+export type DetailField = {
+  key: string;
+  label: string;
+  group?: string;
+  inputType?: DetailFieldInputType;
+  multiline?: boolean;
+  placeholder?: string;
+  options?: readonly string[];
+  min?: number;
+  max?: number;
+  step?: number;
+  helperText?: string;
+  /** Shown in the initial compact view of the Describe step; others live inside "Additional details". */
+  primary?: boolean;
+  /** Must be confirmed by the merchant; AI generation will never populate or overwrite this key. */
+  merchantOnly?: boolean;
+  generationMode: GenerationMode;
+  requiredForGeneration: boolean;
+  requiredForPublishing: boolean;
+  condition?: FieldCondition;
+};
+
+export const ELECTRONICS_ENRICHED_SPEC_KEYS = [
+  "ram",
+  "processor",
+  "displaySize",
+  "connectivity",
+  "batteryCapacity",
+  "compatibility",
+] as const;
+
+export const SELLER_ONLY_CORE_KEYS = [
+  "stock",
+  "sku",
+  "compareAtKes",
+  "barcode",
+  "weight",
+  "sizes",
+] as const;
+
+/** Core product fields with explicit generation modes and requirements. Note: priceKes stays AI-enriched when empty. */
+export function coreFieldRules(industry: string): CoreFieldRule[] {
+  const apparel = !industry || industry === "apparel";
+  return [
+    { key: "name", label: "Name", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: true },
+    { key: "subtitle", label: "Subtitle", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: true },
+    { key: "description", label: "Description", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: true },
+    { key: "category", label: "Category", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: true },
+    { key: "departments", label: "Departments and categories", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: true },
+    { key: "seoTitle", label: "SEO title", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+    { key: "seoDescription", label: "SEO description", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+    { key: "tags", label: "Tags", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+    {
+      key: "colours",
+      label: variantRules(industry).labels.colour,
+      generationMode: "ai_generated",
+      requiredForGeneration: false,
+      requiredForPublishing: variantRules(industry).defaults.colour,
+      condition: { when: "AI may note one visible colour; seller defines available colour variants." },
+    },
+    ...(apparel
+      ? ([
+          { key: "gender", label: "Gender", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+          { key: "kids", label: "Kids product", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+        ] satisfies CoreFieldRule[])
+      : []),
+    {
+      key: "priceKes",
+      label: "Price",
+      generationMode: "ai_enriched",
+      requiredForGeneration: false,
+      requiredForPublishing: true,
+      condition: { when: "If left empty, AI estimates a realistic selling price as before." },
+    },
+    {
+      key: "stock",
+      label: "Stock",
+      generationMode: "seller_required",
+      requiredForGeneration: false,
+      requiredForPublishing: true,
+    },
+    {
+      key: "sku",
+      label: "SKU",
+      generationMode: "seller_conditional",
+      requiredForGeneration: false,
+      requiredForPublishing: false,
+      condition: { when: "Optional seller inventory code." },
+    },
+    {
+      key: "compareAtKes",
+      label: "Compare-at price",
+      generationMode: "seller_conditional",
+      requiredForGeneration: false,
+      requiredForPublishing: false,
+      condition: { when: "Only when showing a previous or comparison price." },
+    },
+    {
+      key: "barcode",
+      label: "Barcode",
+      generationMode: "seller_conditional",
+      requiredForGeneration: false,
+      requiredForPublishing: false,
+      condition: { when: "Optional manufacturer barcode (EAN/UPC)." },
+    },
+    {
+      key: "weight",
+      label: "Weight",
+      generationMode: "seller_conditional",
+      requiredForGeneration: false,
+      requiredForPublishing: false,
+      condition: {
+        when: "When weight matters for buyers or shipping.",
+        productTypes: ["furniture", "table", "chair", "sofa", "bed", "desk", "drill", "tool", "dumbbell", "barbell", "kettlebell", "weight", "backpack", "tent", "cooler", "appliance", "microwave", "fridge", "speaker", "tv"],
+      },
+    },
+    {
+      key: "sizes",
+      label: variantRules(industry).labels.size,
+      generationMode: "seller_conditional",
+      requiredForGeneration: false,
+      requiredForPublishing: variantRules(industry).defaults.size,
+      condition: { when: "When the product is sold in multiple sizes, volumes, or configurations." },
+    },
+    { key: "badge", label: "Badge", generationMode: "system_managed", requiredForGeneration: false, requiredForPublishing: false },
+    { key: "membersOnly", label: "Members only", generationMode: "system_managed", requiredForGeneration: false, requiredForPublishing: false },
+    { key: "deliveryReturns", label: "Delivery and returns", generationMode: "system_managed", requiredForGeneration: false, requiredForPublishing: false },
+  ];
+}
+
+const CONDITION_FIELD: DetailField = {
+  key: "condition",
+  label: "Condition",
+  group: "Overview",
+  inputType: "select",
+  options: CONDITION_OPTIONS,
+  placeholder: "Select condition (optional)",
+  helperText: "Confirm the item's condition yourself. Never assumed automatically.",
+  merchantOnly: true,
+  generationMode: "seller_conditional",
+  requiredForGeneration: false,
+  requiredForPublishing: false,
+  condition: { when: "Confirm item condition (never assumed or inferred)." },
+};
+
+function electronicsNotIdentified(context: ProductContext): boolean {
+  const brand = (context.details?.brand ?? "").trim();
+  const model = (context.details?.model ?? "").trim();
+  if (brand && model) return false;
+  if (context.hasIdentifyingPhoto) return false;
+  return true;
+}
+
+const SHARED_GENERAL_FIELDS: DetailField[] = [
+  { key: "productType", label: "Product type", group: "Overview", placeholder: "e.g. Insulated bottle, yoga mat, camping tent", primary: true, generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+  { key: "brand", label: "Brand", group: "Overview", placeholder: "Only if visible or confirmed", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+  { key: "material", label: "Material", group: "Overview", placeholder: "e.g. Stainless steel, BPA-free plastic", primary: true, generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+  { key: "colour", label: "Colour", group: "Appearance", placeholder: "e.g. Silver, charcoal", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+  {
+    key: "dimensions",
+    label: "Dimensions",
+    group: "Measurements & contents",
+    placeholder: "e.g. 25 × 8 cm",
+    merchantOnly: true,
+    generationMode: "seller_conditional",
+    requiredForGeneration: false,
+    requiredForPublishing: false,
+    condition: {
+      when: "When size or dimensions matter (gear, bags, tents, mats, containers, furniture).",
+      productTypes: ["tent", "mat", "yoga", "bag", "backpack", "suitcase", "luggage", "bottle", "container", "basket", "box", "rug", "curtain", "blanket", "sheet", "towel", "pillow", "bike", "bicycle", "board", "net", "goal", "table", "chair", "cooler", "sleeping bag", "kayak", "bench", "storage", "rack"],
+    },
+  },
+  {
+    key: "weight",
+    label: "Weight",
+    group: "Measurements & contents",
+    placeholder: "e.g. 320 g",
+    merchantOnly: true,
+    generationMode: "seller_conditional",
+    requiredForGeneration: false,
+    requiredForPublishing: false,
+    condition: {
+      when: "When weight matters (weights, camping, sports, luggage, packaged food).",
+      productTypes: ["dumbbell", "barbell", "kettlebell", "weight", "plate", "tent", "sleeping bag", "backpack", "suitcase", "luggage", "food", "snack", "coffee", "tea", "pet food", "bike", "bicycle", "racket", "bat", "ball", "cooler"],
+    },
+  },
+  {
+    key: "capacity",
+    label: "Capacity",
+    group: "Measurements & contents",
+    placeholder: "e.g. 750 ml, 2-person, 25 L",
+    merchantOnly: true,
+    generationMode: "seller_conditional",
+    requiredForGeneration: false,
+    requiredForPublishing: false,
+    condition: {
+      when: "When the item holds liquid, volume, people, or load.",
+      productTypes: ["bottle", "flask", "jug", "cup", "mug", "kettle", "blender", "pot", "pan", "bowl", "container", "box", "basket", "bag", "backpack", "suitcase", "tent", "cooler", "bin", "bucket", "tank", "sleeping bag", "hammock"],
+    },
+  },
+  {
+    key: "quantityPerPack",
+    label: "Quantity per pack",
+    group: "Measurements & contents",
+    inputType: "number",
+    min: 1,
+    step: 1,
+    placeholder: "e.g. 1, 6, 12",
+    merchantOnly: true,
+    generationMode: "seller_conditional",
+    requiredForGeneration: false,
+    requiredForPublishing: false,
+    condition: {
+      when: "When sold in packs, bundles, or multipacks.",
+      productTypes: ["pack", "set", "kit", "box", "bundle", "pair", "multi", "balls", "pens", "batteries", "wipes", "soap", "detergent", "snack", "bottle", "cup", "plate", "toy"],
+    },
+  },
+  {
+    key: "contents",
+    label: "What is included",
+    group: "Measurements & contents",
+    inputType: "textarea",
+    multiline: true,
+    placeholder: "e.g. 1 bottle, 2 lids, cleaning brush",
+    merchantOnly: true,
+    generationMode: "seller_conditional",
+    requiredForGeneration: false,
+    requiredForPublishing: false,
+    condition: {
+      when: "Confirm exact items included in the box or pack.",
+      productTypes: ["set", "kit", "bundle", "pack", "box", "tent", "bike", "bottle", "grill", "stove", "lamp", "tool", "appliance", "camera"],
+    },
+  },
+  {
+    key: "expiry",
+    label: "Expiry date",
+    group: "Measurements & contents",
+    placeholder: "e.g. 2027-08, 12 months",
+    merchantOnly: true,
+    generationMode: "seller_conditional",
+    requiredForGeneration: false,
+    requiredForPublishing: false,
+    condition: {
+      when: "When the item is perishable or has a shelf life.",
+      productTypes: ["food", "grocery", "groceries", "snack", "beverage", "drink", "coffee", "tea", "pet food", "supplement", "vitamin", "medicine", "hygiene", "soap", "cosmetic", "cream", "lotion", "oil", "battery", "batteries", "formula", "baby food", "pantry", "nutrition", "protein"],
+    },
+  },
+  {
+    key: "warranty",
+    label: "Warranty",
+    group: "Care & usage",
+    placeholder: "e.g. 12 months seller warranty",
+    merchantOnly: true,
+    generationMode: "seller_conditional",
+    requiredForGeneration: false,
+    requiredForPublishing: false,
+    condition: {
+      when: "When the product carries a warranty.",
+      productTypes: ["appliance", "kettle", "blender", "iron", "microwave", "speaker", "headphone", "charger", "cable", "electronic", "gadget", "watch", "bike", "bicycle", "treadmill", "machine", "drill", "tool", "camera", "power bank", "stove"],
+    },
+  },
+  { key: "compatibility", label: "Compatibility", group: "Technical", placeholder: "e.g. Fits standard 500 ml holders", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+  { key: "powerSource", label: "Power source", group: "Technical", inputType: "select", options: ["None", "Battery", "USB rechargeable", "Mains powered", "Solar"], placeholder: "Select power source (optional)", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+  { key: "care", label: "Care or usage instructions", group: "Care & usage", inputType: "textarea", multiline: true, placeholder: "e.g. Hand wash only, wipe dry after use", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+  { ...CONDITION_FIELD },
+];
 
 export function detailFields(industry: string): DetailField[] {
   if (industry === "beauty-cosmetics") {
     return [
-      { key: "productType", label: "Product type" },
-      { key: "skinHair", label: "Skin or hair type" },
-      { key: "ingredients", label: "Ingredients", multiline: true },
-      { key: "volume", label: "Volume or weight" },
-      { key: "howToUse", label: "How to use", multiline: true },
-      { key: "benefits", label: "Benefits", multiline: true },
-      { key: "fragrance", label: "Fragrance" },
-      { key: "expiry", label: "Expiry" },
+      { key: "productType", label: "Formula or product type", group: "Product info", placeholder: "e.g. Serum, gel cleanser, matte lipstick", primary: true, generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      {
+        key: "volume",
+        label: "Volume or quantity",
+        group: "Product info",
+        placeholder: "e.g. 50 ml, 30 g, 1 pack",
+        primary: true,
+        merchantOnly: true,
+        generationMode: "seller_conditional",
+        requiredForGeneration: false,
+        requiredForPublishing: false,
+        condition: {
+          when: "When sold by volume, weight, or pack count.",
+          productTypes: ["serum", "cleanser", "moisturiser", "moisturizer", "lotion", "cream", "oil", "toner", "shampoo", "conditioner", "gel", "spray", "perfume", "fragrance", "cologne", "wash", "scrub", "sunscreen", "mask", "foundation", "primer", "polish", "lipstick", "gloss", "mascara", "toothpaste", "mouthwash"],
+        },
+      },
+      { key: "shade", label: "Shade", group: "Appearance", placeholder: "e.g. Warm ivory, berry rose", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "finish", label: "Finish", group: "Appearance", placeholder: "e.g. Matte, dewy, satin, glossy", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "skinHair", label: "Skin or hair type", group: "Suitability", placeholder: "e.g. Oily, dry, sensitive, all skin types", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "skinConcerns", label: "Skin concerns", group: "Suitability", placeholder: "e.g. Hydration, blemishes, dullness", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      {
+        key: "spf",
+        label: "SPF",
+        group: "Suitability",
+        placeholder: "e.g. SPF 30, SPF 50",
+        helperText: "Only include when confirmed on the label or by you.",
+        merchantOnly: true,
+        generationMode: "seller_conditional",
+        requiredForGeneration: false,
+        requiredForPublishing: false,
+        condition: {
+          when: "Only when the product makes an SPF sun-protection claim.",
+          productTypes: ["sunscreen", "sunblock", "spf", "sun", "tanning", "bb cream", "cc cream", "tinted moisturiser", "tinted moisturizer", "lip balm"],
+        },
+      },
+      {
+        key: "ingredients",
+        label: "Key ingredients",
+        group: "Formula & use",
+        inputType: "textarea",
+        multiline: true,
+        placeholder: "e.g. Niacinamide, hyaluronic acid, vitamin E",
+        helperText: "Confirm from the product label. Never invented automatically.",
+        merchantOnly: true,
+        generationMode: "seller_conditional",
+        requiredForGeneration: false,
+        requiredForPublishing: false,
+        condition: { when: "Only when confirmed on the product label by the seller." },
+      },
+      { key: "howToUse", label: "Application instructions", group: "Formula & use", inputType: "textarea", multiline: true, placeholder: "e.g. Apply morning and night after cleansing", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "benefits", label: "Benefits", group: "Formula & use", inputType: "textarea", multiline: true, placeholder: "e.g. Hydrates, smooths texture", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "fragrance", label: "Fragrance", group: "Product info", placeholder: "e.g. Unscented, citrus, floral", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      {
+        key: "expiry",
+        label: "Expiry",
+        group: "Product info",
+        placeholder: "e.g. 12 months after opening, 2027-08",
+        merchantOnly: true,
+        generationMode: "seller_conditional",
+        requiredForGeneration: false,
+        requiredForPublishing: false,
+        condition: {
+          when: "When the item has an expiry date or period after opening.",
+          productTypes: ["serum", "cleanser", "moisturiser", "moisturizer", "cream", "lotion", "sunscreen", "spf", "foundation", "concealer", "mascara", "eyeliner", "lipstick", "gloss", "shampoo", "conditioner", "oil", "toner", "scrub", "wash", "toothpaste", "mouthwash", "skincare", "makeup", "cosmetic", "perfume"],
+        },
+      },
     ];
   }
   if (industry === "furniture-hardware") {
     return [
-      { key: "productType", label: "Product type" },
-      { key: "material", label: "Material" },
-      { key: "dimensions", label: "Dimensions" },
-      { key: "weight", label: "Weight" },
-      { key: "finish", label: "Finish" },
-      { key: "room", label: "Room or use" },
-      { key: "assembly", label: "Assembly" },
-      { key: "care", label: "Care", multiline: true },
-    ];
-  }
-  if (industry === "general-merchandise") {
-    return [
-      { key: "productType", label: "Product type" },
-      { key: "brand", label: "Brand" },
-      { key: "material", label: "Material" },
-      { key: "contents", label: "What is included", multiline: true },
-      { key: "care", label: "Care", multiline: true },
+      { key: "productType", label: "Product type", group: "Overview", placeholder: "e.g. Dining table, cordless drill, wall shelf", primary: true, generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "material", label: "Material", group: "Overview", placeholder: "e.g. Solid oak, powder-coated steel", primary: true, generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      {
+        key: "dimensions",
+        label: "Dimensions",
+        group: "Measurements",
+        placeholder: "e.g. 120 × 60 × 75 cm",
+        primary: true,
+        merchantOnly: true,
+        generationMode: "seller_conditional",
+        requiredForGeneration: false,
+        requiredForPublishing: false,
+        condition: {
+          when: "When physical dimensions matter for fit or shipping.",
+          productTypes: ["sofa", "couch", "table", "chair", "bed", "wardrobe", "desk", "cabinet", "shelf", "dresser", "cot", "mattress", "rug", "curtain", "mirror", "door", "window", "tile", "box", "organiser", "organizer", "bench", "rack", "tv stand", "patio", "furniture"],
+        },
+      },
+      {
+        key: "weight",
+        label: "Weight",
+        group: "Measurements",
+        placeholder: "e.g. 18 kg",
+        merchantOnly: true,
+        generationMode: "seller_conditional",
+        requiredForGeneration: false,
+        requiredForPublishing: false,
+        condition: {
+          when: "When product or shipping weight applies.",
+          productTypes: ["table", "chair", "sofa", "bed", "wardrobe", "desk", "drill", "saw", "hammer", "cement", "mattress", "cabinet", "tool", "bench", "hardware"],
+        },
+      },
+      {
+        key: "capacity",
+        label: "Capacity",
+        group: "Measurements",
+        placeholder: "e.g. Seats 4, holds up to 50 kg",
+        merchantOnly: true,
+        generationMode: "seller_conditional",
+        requiredForGeneration: false,
+        requiredForPublishing: false,
+        condition: {
+          when: "When the item seats people, holds weight, or stores volume.",
+          productTypes: ["sofa", "chair", "table", "dining", "bed", "shelf", "cabinet", "rack", "box", "storage", "wardrobe", "tank", "bucket", "bin", "bag", "bench", "stand"],
+        },
+      },
+      {
+        key: "numberOfPieces",
+        label: "Number of pieces",
+        group: "Measurements",
+        inputType: "number",
+        min: 1,
+        step: 1,
+        placeholder: "e.g. 1, 4",
+        merchantOnly: true,
+        generationMode: "seller_conditional",
+        requiredForGeneration: false,
+        requiredForPublishing: false,
+        condition: {
+          when: "When sold as a set or multi-piece pack.",
+          productTypes: ["set", "pack", "kit", "pair", "dining", "chair", "utensil", "screw", "bolt", "tile", "panel", "piece"],
+        },
+      },
+      { key: "colour", label: "Colour", group: "Appearance", placeholder: "e.g. Natural oak, matte black", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "finish", label: "Finish", group: "Appearance", placeholder: "e.g. Matte, satin, brushed", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "room", label: "Room or use", group: "Overview", placeholder: "e.g. Living room, office, outdoor", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "assembly", label: "Assembly requirements", group: "Setup & care", inputType: "select", options: ["Ready assembled", "Partial assembly required", "Full assembly required", "No assembly needed"], placeholder: "Select assembly (optional)", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "care", label: "Care instructions", group: "Setup & care", inputType: "textarea", multiline: true, placeholder: "e.g. Wipe clean with a damp cloth", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { ...CONDITION_FIELD },
     ];
   }
   if (industry === "electronics-gadgets") {
     return [
-      { key: "productType", label: "Product type" },
-      { key: "brand", label: "Brand" },
-      { key: "model", label: "Model" },
-      { key: "contents", label: "What is included", multiline: true },
-      { key: "warranty", label: "Warranty" },
+      { key: "productType", label: "Product type", group: "Device info", placeholder: "e.g. Smartphone, wireless earbuds, power bank", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      {
+        key: "brand",
+        label: "Brand",
+        group: "Device info",
+        placeholder: "e.g. Samsung, Apple, Sony",
+        helperText: "Required with model before generating unless your photo clearly identifies the product.",
+        primary: true,
+        generationMode: "seller_conditional",
+        requiredForGeneration: true,
+        requiredForPublishing: false,
+        condition: {
+          when: "Required before generating unless your photo clearly identifies the product.",
+          predicate: electronicsNotIdentified,
+        },
+      },
+      {
+        key: "model",
+        label: "Model",
+        group: "Device info",
+        placeholder: "e.g. Galaxy A55, WH-1000XM5",
+        helperText: "Required with brand before generating unless your photo clearly identifies the product.",
+        primary: true,
+        generationMode: "seller_conditional",
+        requiredForGeneration: true,
+        requiredForPublishing: false,
+        condition: {
+          when: "Required before generating unless your photo clearly identifies the product.",
+          predicate: electronicsNotIdentified,
+        },
+      },
+      { ...CONDITION_FIELD, group: "Device info", primary: true },
+      {
+        key: "storageCapacity",
+        label: "Storage capacity",
+        group: "Specifications",
+        placeholder: "e.g. 128 GB, 512 GB, 1 TB",
+        helperText: "Seller confirms storage/configuration.",
+        merchantOnly: true,
+        generationMode: "seller_conditional",
+        requiredForGeneration: false,
+        requiredForPublishing: false,
+        condition: {
+          when: "Seller confirms storage/configuration when the device has storage.",
+          productTypes: ["phone", "smartphone", "iphone", "android", "tablet", "ipad", "laptop", "macbook", "pc", "desktop", "ssd", "drive", "hdd", "usb", "flash", "memory", "card", "console", "watch", "smartwatch", "camera"],
+        },
+      },
+      { key: "ram", label: "RAM", group: "Specifications", placeholder: "e.g. 8 GB, 16 GB", helperText: "Enriched only from a confidently identified model.", generationMode: "ai_enriched", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "processor", label: "Processor", group: "Specifications", placeholder: "e.g. Snapdragon 8 Gen 3, M3", helperText: "Enriched only from a confidently identified model.", generationMode: "ai_enriched", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "displaySize", label: "Display size", group: "Specifications", placeholder: "e.g. 6.6 in, 14 in", helperText: "Enriched only from a confidently identified model.", generationMode: "ai_enriched", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "connectivity", label: "Connectivity", group: "Specifications", placeholder: "e.g. Wi-Fi 6, Bluetooth 5.3, USB-C, 5G", helperText: "Enriched only from a confidently identified model.", generationMode: "ai_enriched", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "batteryCapacity", label: "Battery capacity", group: "Specifications", placeholder: "e.g. 5000 mAh, up to 20 hours", helperText: "Enriched only from a confidently identified model.", generationMode: "ai_enriched", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "compatibility", label: "Compatibility", group: "Specifications", placeholder: "e.g. Android, iOS, USB-C laptops", helperText: "Enriched only from a confidently identified model.", generationMode: "ai_enriched", requiredForGeneration: false, requiredForPublishing: false },
+      {
+        key: "contents",
+        label: "Included accessories",
+        group: "In the box & warranty",
+        inputType: "textarea",
+        multiline: true,
+        placeholder: "e.g. USB-C cable, charging brick, manual",
+        merchantOnly: true,
+        generationMode: "seller_conditional",
+        requiredForGeneration: false,
+        requiredForPublishing: false,
+        condition: { when: "Confirm exactly what is included in the box." },
+      },
+      {
+        key: "warranty",
+        label: "Warranty",
+        group: "In the box & warranty",
+        placeholder: "e.g. 12 months manufacturer warranty",
+        merchantOnly: true,
+        generationMode: "seller_conditional",
+        requiredForGeneration: false,
+        requiredForPublishing: false,
+        condition: { when: "Confirm warranty terms yourself. Never inferred automatically." },
+      },
     ];
   }
-  return [
-    { key: "material", label: "Material" },
-    { key: "fit", label: "Fit" },
-    { key: "care", label: "Care", multiline: true },
-  ];
+  if (!industry || industry === "apparel") {
+    return [
+      { key: "material", label: "Material or fabric", group: "Fabric & style", placeholder: "e.g. 100% cotton, linen blend", primary: true, generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "fit", label: "Fit", group: "Fabric & style", inputType: "select", options: ["Slim", "Regular", "Relaxed", "Oversized", "Tailored", "Athletic"], placeholder: "Select fit (optional)", primary: true, generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "pattern", label: "Pattern", group: "Fabric & style", placeholder: "e.g. Solid, striped, floral, plaid", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "style", label: "Style", group: "Fabric & style", placeholder: "e.g. Casual, formal, streetwear", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "neckline", label: "Neckline", group: "Design details", placeholder: "e.g. Crew neck, V-neck, collar", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "sleeveType", label: "Sleeve type", group: "Design details", placeholder: "e.g. Short sleeve, long sleeve, sleeveless", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "closure", label: "Closure", group: "Design details", placeholder: "e.g. Button, zip, pull-on, lace-up", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "occasion", label: "Occasion", group: "Design details", placeholder: "e.g. Everyday, office, evening, wedding", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { key: "care", label: "Care instructions", group: "Care", inputType: "textarea", multiline: true, placeholder: "e.g. Machine wash cold, tumble dry low", generationMode: "ai_generated", requiredForGeneration: false, requiredForPublishing: false },
+      { ...CONDITION_FIELD, group: "Fabric & style" },
+    ];
+  }
+  // Shared rules for general-merchandise and any industry without specific rules (including Sports & Outdoors).
+  return SHARED_GENERAL_FIELDS.map((field) => ({ ...field }));
+}
+
+/** True when a detail field must be entered/confirmed by the seller and never generated/inferred by AI. */
+export function isStrictSellerOnlyField(field: Pick<DetailField, "merchantOnly" | "generationMode">): boolean {
+  return Boolean(field.merchantOnly || field.generationMode === "seller_required" || field.generationMode === "system_managed");
+}
+
+/** Detail keys that AI must never populate or overwrite. */
+export function sellerOnlyDetailKeys(industry: string): string[] {
+  return detailFields(industry).filter(isStrictSellerOnlyField).map((field) => field.key);
+}
+
+/** Detail keys that may be enriched only from a confidently identified model. */
+export function aiEnrichedDetailKeys(industry: string): string[] {
+  return detailFields(industry)
+    .filter((field) => field.generationMode === "ai_enriched" && !field.merchantOnly)
+    .map((field) => field.key);
+}
+
+/** Detail fields the AI model is allowed to fill from notes or photos. */
+export function aiDetailFields(industry: string): DetailField[] {
+  return detailFields(industry).filter((field) => {
+    if (field.merchantOnly) return false;
+    return field.generationMode === "ai_generated" || field.generationMode === "ai_enriched";
+  });
+}
+
+/** Returns true when a conditional field is relevant for the given product context. */
+export function isConditionalFieldActive(field: DetailField, context: ProductContext): boolean {
+  if (field.generationMode !== "seller_conditional") return true;
+  if (!field.condition) return true;
+  if (field.condition.predicate) return field.condition.predicate(context);
+  if (!field.condition.productTypes || field.condition.productTypes.length === 0) return true;
+  const haystack = [
+    context.productType ?? "",
+    context.details?.productType ?? "",
+    context.category ?? "",
+    context.department ?? "",
+    context.notes ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
+  if (!haystack.trim()) return false;
+  return field.condition.productTypes.some((keyword) => haystack.includes(keyword.toLowerCase()));
+}
+
+/** Group detail fields preserving their declared order. */
+export function groupDetailFields(fields: DetailField[]): { group: string; fields: DetailField[] }[] {
+  const groups: { group: string; fields: DetailField[] }[] = [];
+  const byName = new Map<string, { group: string; fields: DetailField[] }>();
+  for (const field of fields) {
+    const groupName = field.group || "Details";
+    let bucket = byName.get(groupName);
+    if (!bucket) {
+      bucket = { group: groupName, fields: [] };
+      byName.set(groupName, bucket);
+      groups.push(bucket);
+    }
+    bucket.fields.push(field);
+  }
+  return groups;
+}
+
+/** Filters to populated detail fields for an industry and groups them in declared order. */
+export function populatedDetailGroups(
+  details: Record<string, string> | null | undefined,
+  industry: string,
+): { group: string; items: { key: string; label: string; value: string }[] }[] {
+  if (!details) return [];
+  const populated = detailFields(industry).filter((field) => {
+    const val = details[field.key];
+    return typeof val === "string" && val.trim().length > 0;
+  });
+  return groupDetailFields(populated).map(({ group, fields }) => ({
+    group,
+    items: fields.map((field) => ({
+      key: field.key,
+      label: field.label,
+      value: details[field.key].trim(),
+    })),
+  }));
 }
 
 function brandRule(brandAllowed: boolean) {
@@ -326,13 +906,18 @@ function brandRule(brandAllowed: boolean) {
 
 function formatRules(industry: string, currency: string, brandAllowed: boolean) {
   const apparel = !industry || industry === "apparel";
-  const fields = detailFields(industry);
+  const electronics = industry === "electronics-gadgets";
+  const fields = aiDetailFields(industry);
+  const sellerOnlyDetails = sellerOnlyDetailKeys(industry);
   const colourRule = apparel
-    ? "7. colours: only clearly visible or seller-named colours, each with name and #RRGGBB hex sampled from the product itself (never background/backdrop). When multiple colour groups are given, return one entry per group id."
-    : "7. colours: shades, finishes, or colours visible or named; empty array if none. Each hex is #RRGGBB sampled from the product itself (never background/backdrop). Never invent shades or finishes.";
+    ? "7. colours: note only clearly visible or seller-named colours, each with name and #RRGGBB hex sampled from the product itself (never background/backdrop). When multiple colour groups are given, return one entry per group id. If no seller colours/groups were provided, note only the single visible colour — never treat it as the list of available variants."
+    : "7. colours: note a shade, finish, or colour only when clearly visible or seller-named; empty array if none. Each hex is #RRGGBB sampled from the product itself (never background/backdrop). If no seller colours/groups were provided, note at most one visible colour — never treat it as the list of available variants.";
   const audience = apparel
-    ? "9. gender is men, women, or unisex. kids is true only for children's items. membersOnly is false unless notes specify it. badge is \"\", \"new\", \"sale\", or \"rare\"."
-    : "9. Do not return gender or kids. membersOnly is false unless notes specify it. badge is \"\", \"new\", \"sale\", or \"rare\".";
+    ? "9. gender is men, women, or unisex. kids is true only for children's items."
+    : "9. Do not return gender or kids.";
+  const electronicsRule = electronics
+    ? "13b. Electronics specs (ram, processor, displaySize, connectivity, batteryCapacity, compatibility): no external manufacturer or catalogue lookup is connected. Only populate a spec when the exact brand and model are confidently identified (or stated in seller notes) and the spec is universally verified for that model; otherwise leave it as \"\". Never guess storage/configuration — seller confirms storageCapacity."
+    : "";
   return [
     "You are a product-listing assistant. Given product photo(s), optional seller notes, optional store context, and existing values, return one JSON object only (no markdown fences or commentary).",
     "1. Existing values win. Copy non-empty values in existing unchanged; only fill null, empty string, or empty array fields. When regenerating with existing copy, preserve confirmed facts and do not contradict merchant edits.",
@@ -343,15 +928,16 @@ function formatRules(industry: string, currency: string, brandAllowed: boolean) 
     "   - name: Clearly identify the actual product with relevant supported characteristics and natural customer search terms. Do not enforce a 2–4 word limit if more detail helps clarity; avoid generic labels (e.g. \"Premium Quality Product\"), keyword stuffing, and invented brands, models, materials, or specs. Include a colour only when exactly one colour applies.",
     "   - subtitle: One concise differentiator, benefit, or key characteristic that does not repeat the product name. Avoid generic filler or unsupported claims.",
     "   - description: 2 to 4 useful, natural sentences (scaled to complexity): introduce the product, explain relevant features, highlight practical benefits, and include supplied specifications. Use natural search terms without repeating the name excessively. Avoid unsupported quality claims, fake discounts/urgency, invented materials/specs, unverified health/safety/performance claims, and generic phrases.",
-    `6. Do not return sizes or stock. If existing.priceKes is null, estimate a realistic selling price in ${currency} as priceKes; if set, copy it unchanged. Do not return other price fields. compareAtKes is null unless notes give a previous price.`,
+    `6. Do not return sizes, stock, SKU, compare-at price, condition, expiry date, warranty, dimensions, weight, capacity, pack quantity, contents, ingredients, or SPF. If existing.priceKes is null, estimate a realistic selling price in ${currency} as priceKes; if set, copy it unchanged.`,
     colourRule,
     "8. departments: 1 to 5 objects ({ department, category }), one per fitting category (return more than one category when applicable). Copy department from the provided checkout list; reuse a listed category when it fits, else a short new name. category repeats the first departments entry.",
     audience,
     "10. tags: 3 to 8 lowercase search keywords.",
-    "11. Do not claim condition (new, used, etc.) unless stated in notes or store context.",
+    "11. Do not claim or assume condition (new, refurbished, pre-owned, open box, vintage), ingredients, SPF claims, expiry dates, warranties, dimensions, weight, capacity, or pack contents unless explicitly stated in seller notes, existing.details, or store context.",
     "12. Store context guides tone, audience, preferred terminology, and words/claims to avoid (and brand permission only as noted in rule 4). Do not invent a brand identity or override these factual rules.",
     "13. For widely recognised product types, you may use general descriptions that are reliably true of that type and widely understood. Keep the tone persuasive but factual. Do not exaggerate, invent specifications, or imply any brand affiliation, sponsorship, collaboration, or authenticity.",
-    `14. details: object with only these keys: ${fields.map((field) => field.key).join(", ")}. Copy any non-empty existing.details value unchanged. Use \"\" when notes and photos do not reliably establish a value.`,
+    ...(electronicsRule ? [electronicsRule] : []),
+    `14. details: object with only these keys: ${fields.map((field) => field.key).join(", ")}. Copy any non-empty existing.details value unchanged. Use \"\" when notes and photos do not reliably establish a value.${sellerOnlyDetails.length > 0 ? ` Do not return seller-only keys: ${sellerOnlyDetails.join(", ")}.` : ""}`,
     "15. seoTitle: concise search title describing the actual product (max ~60 characters, no keyword stuffing). seoDescription: concise search-result summary (max ~155 characters, no keyword stuffing or fake urgency). Keep SEO distinct from tags.",
     "16. Output JSON only.",
   ].join("\n");
@@ -362,15 +948,18 @@ function industryBrief(industry: string) {
     return "This shop sells beauty and cosmetics: skincare, makeup, hair, fragrance, and tools. Describe texture, finish, who it suits, and how it is used when supported. Do not invent ingredients, SPF, or medical claims.";
   }
   if (industry === "furniture-hardware") {
-    return "This shop sells furniture and hardware: seating, tables, storage, lighting, tools, and fittings. Describe material, size, finish, and practical use when supported. Do not invent load ratings, dimensions, or safety certifications.";
-  }
-  if (industry === "general-merchandise") {
-    return "This shop sells general merchandise across everyday categories. Describe what the item is, supported materials, and how it is used. Do not invent specifications not visible or written in the notes.";
+    return "This shop sells furniture and hardware: seating, tables, storage, lighting, tools, and fittings. Describe material, finish, and practical use when supported. Do not invent load ratings, capacity, dimensions, weight, or safety certifications.";
   }
   if (industry === "electronics-gadgets") {
-    return "This shop sells electronics and gadgets, and may list repairs, installation, and trade-in as enquiry services (never checkout products). Do not invent model numbers, technical specifications, compatibility, or warranty terms not visible or written in the notes.";
+    return "This shop sells electronics and gadgets, and may list repairs, installation, and trade-in as enquiry services (never checkout products). Do not invent model numbers, technical specifications, storage/configuration, compatibility, or warranty terms not confirmed by the seller or a confident model match.";
   }
-  return "This shop sells apparel: clothing, shoes, and accessories. Describe silhouette, fabric only when stated or clearly visible, and practical wear. Do not invent sizing or fit claims.";
+  if (!industry || industry === "apparel") {
+    return "This shop sells apparel: clothing, shoes, and accessories. Describe silhouette, fabric only when stated or clearly visible, and practical wear. Do not invent sizing or fit claims.";
+  }
+  if (industry === "sports-outdoors") {
+    return "This shop sells sports and outdoors gear. Describe what the item is, supported materials, and practical use. Do not invent dimensions, weight, capacity, load ratings, pack contents, expiry dates, or warranty terms.";
+  }
+  return "This shop sells general merchandise across everyday categories. Describe what the item is, supported materials, and how it is used. Do not invent dimensions, weight, capacity, pack contents, expiry dates, warranty terms, or specifications not visible or written in the notes.";
 }
 
 export function commerceSystemPrompt(industry: string, currency: string = "KES", brandAllowed: boolean = false) {

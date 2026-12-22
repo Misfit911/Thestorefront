@@ -1,7 +1,15 @@
 import { z } from "zod";
 import { normalizeHex } from "@/lib/ai-studio/generation";
 import { resolveCommerceColours } from "@/lib/commerce/colour-groups";
-import { detailFields, variantRules, type VariantSelection } from "@/lib/industries";
+import {
+  aiEnrichedDetailKeys,
+  detailFields,
+  isStrictSellerOnlyField,
+  SELLER_ONLY_CORE_KEYS,
+  sellerOnlyDetailKeys,
+  variantRules,
+  type VariantSelection,
+} from "@/lib/industries";
 import { DEMO_DELIVERY_RETURNS } from "@/lib/policy";
 import { planOffer, productCap } from "@/lib/plans";
 
@@ -22,6 +30,8 @@ export type SellerInput = {
   details?: Record<string, string>;
   /** Absent means the industry defaults apply; an explicit object is per-product. */
   attributes?: VariantSelection;
+  /** Electronics: seller confirms an uploaded photo clearly identifies the product when brand/model are blank. */
+  photoIdentifiesProduct?: boolean;
 };
 
 export type CommerceDraft = {
@@ -53,19 +63,122 @@ export type CommerceDraft = {
   attributes?: VariantSelection;
 };
 
-/** Keeps only valid string detail values matching the industry's stable detailFields keys. */
-export function sanitizeDetailsForIndustry(raw: unknown, industry = "apparel"): Record<string, string> {
+/** Keeps only valid non-empty string detail values matching the industry's stable detailFields keys. */
+export function sanitizeDetailsForIndustry(
+  raw: unknown,
+  industry = "apparel",
+  options?: { excludeMerchantOnly?: boolean },
+): Record<string, string> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const allowed = new Set(detailFields(industry).map((field) => field.key));
+  const fields = detailFields(industry);
   const record = raw as Record<string, unknown>;
   const cleaned: Record<string, string> = {};
-  for (const key of allowed) {
-    const value = record[key];
-    if (typeof value !== "string") continue;
-    const trimmed = value.trim().slice(0, 2000);
-    if (trimmed) cleaned[key] = trimmed;
+  for (const field of fields) {
+    if (options?.excludeMerchantOnly && isStrictSellerOnlyField(field)) continue;
+    const rawValue = record[field.key];
+    const stringValue =
+      typeof rawValue === "string"
+        ? rawValue
+        : typeof rawValue === "number" && Number.isFinite(rawValue) && field.inputType === "number"
+        ? String(rawValue)
+        : "";
+    const trimmed = stringValue.trim().slice(0, 2000);
+    if (!trimmed) continue;
+    if (isStrictSellerOnlyField(field) && field.inputType === "select" && field.options?.length) {
+      const canonical = field.options.find((option) => option.toLowerCase() === trimmed.toLowerCase());
+      if (!canonical) continue;
+      cleaned[field.key] = canonical;
+      continue;
+    }
+    if (field.inputType === "select" && field.options?.length) {
+      const canonical = field.options.find((option) => option.toLowerCase() === trimmed.toLowerCase());
+      cleaned[field.key] = canonical ?? trimmed;
+      continue;
+    }
+    if (field.inputType === "number") {
+      const num = Number(trimmed);
+      if (!Number.isFinite(num)) continue;
+      if (field.min !== undefined && num < field.min) continue;
+      if (field.max !== undefined && num > field.max) continue;
+    }
+    cleaned[field.key] = trimmed;
   }
   return cleaned;
+}
+
+/** Validates submitted detail values for known industry fields and returns a user-friendly error message if invalid. */
+export function validateDetailValue(
+  key: string,
+  value: string,
+  industry = "apparel",
+): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 2000) return "Keep each detail under 2000 characters.";
+  const field = detailFields(industry).find((entry) => entry.key === key);
+  if (!field) return null;
+  if (field.inputType === "number") {
+    const num = Number(trimmed);
+    if (!Number.isFinite(num)) return `${field.label}: enter a valid number.`;
+    if (field.min !== undefined && num < field.min) return `${field.label}: enter ${field.min} or more.`;
+    if (field.max !== undefined && num > field.max) return `${field.label}: enter ${field.max} or less.`;
+  }
+  if (isStrictSellerOnlyField(field) && field.inputType === "select" && field.options?.length) {
+    const match = field.options.some((option) => option.toLowerCase() === trimmed.toLowerCase());
+    if (!match) return `${field.label}: choose one of the listed options.`;
+  }
+  return null;
+}
+
+/** Strips empty strings, nulls, and non-string entries from a details record. */
+export function cleanProductDetails(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const cleaned: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const trimmedKey = key.trim();
+    if (!trimmedKey) continue;
+    if (typeof value !== "string") continue;
+    const trimmed = value.trim().slice(0, 2000);
+    if (trimmed) cleaned[trimmedKey] = trimmed;
+  }
+  return cleaned;
+}
+
+/**
+ * Merges incoming detail updates with existing stored details without dropping
+ * untouched fields or legacy keys, and without saving empty/null values.
+ * A known key explicitly passed as "" removes that key.
+ */
+export function mergeProductDetails(
+  existing: unknown,
+  incoming: unknown,
+  industry = "apparel",
+): Record<string, string> {
+  const merged = cleanProductDetails(existing);
+  if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return merged;
+  const fieldMap = new Map(detailFields(industry).map((field) => [field.key, field]));
+  for (const [rawKey, rawValue] of Object.entries(incoming as Record<string, unknown>)) {
+    const key = rawKey.trim();
+    if (!key) continue;
+    if (rawValue === null || rawValue === undefined) {
+      delete merged[key];
+      continue;
+    }
+    if (typeof rawValue !== "string") continue;
+    const trimmed = rawValue.trim().slice(0, 2000);
+    if (!trimmed) {
+      delete merged[key];
+      continue;
+    }
+    const field = fieldMap.get(key);
+    if (field?.inputType === "select" && field.options?.length) {
+      const canonical = field.options.find((option) => option.toLowerCase() === trimmed.toLowerCase());
+      merged[key] = canonical ?? trimmed;
+    } else {
+      merged[key] = trimmed;
+    }
+  }
+  return merged;
 }
 
 export const emptyVariation = (): ColourVariation => ({ colour: "", sizes: [{ size: "", quantity: 1 }] });
@@ -192,7 +305,88 @@ export function readSellerInput(value: unknown): SellerInput {
     sku: typeof record.sku === "string" ? record.sku.trim().slice(0, 80) : "",
     ...(rawDetails && Object.keys(rawDetails).length > 0 ? { details: rawDetails } : {}),
     ...(attributes ? { attributes } : {}),
+    ...(record.photoIdentifiesProduct === true ? { photoIdentifiesProduct: true } : {}),
   };
+}
+
+export type SellerValidationResult = {
+  ok: boolean;
+  errors: Record<string, string>;
+  messages: string[];
+};
+
+/**
+ * Validates seller-supplied fields independently of AI output.
+ * Price stays optional here so empty price continues to be generated as before.
+ */
+export function validateSellerFields(
+  seller: SellerInput,
+  industry = "apparel",
+  options?: { photoCount?: number; requireForGeneration?: boolean },
+): SellerValidationResult {
+  const errors: Record<string, string> = {};
+  const details = seller.details ?? {};
+
+  for (const field of detailFields(industry)) {
+    const raw = details[field.key];
+    if (typeof raw !== "string" || !raw.trim()) continue;
+    const message = validateDetailValue(field.key, raw, industry);
+    if (message) errors[field.key] = message;
+  }
+
+  const rules = variantRules(industry, effectiveAttributes(seller));
+  if (rules.size) {
+    const dup = duplicateSizeMessage(seller.variations);
+    if (dup) errors.sizes = dup;
+  }
+
+  if (seller.stockQuantity != null && (!Number.isFinite(seller.stockQuantity) || seller.stockQuantity < 0)) {
+    errors.stock = "Stock quantity must be 0 or more.";
+  } else if (seller.variations.some((section) => section.sizes.some((row) => row.quantity != null && (!Number.isFinite(row.quantity) || row.quantity < 0)))) {
+    errors.stock = "Stock quantity must be 0 or more.";
+  }
+
+  if (options?.requireForGeneration && industry === "electronics-gadgets") {
+    const brand = (details.brand ?? "").trim();
+    const model = (details.model ?? "").trim();
+    const hasPhotoId = Boolean(seller.photoIdentifiesProduct && (options.photoCount ?? 0) > 0);
+    if (!(brand && model) && !hasPhotoId) {
+      const msg = "Enter Brand and Model, or confirm your photo clearly identifies the product before generating.";
+      if (!brand) errors.brand = msg;
+      if (!model) errors.model = msg;
+      if (!errors.brand && !errors.model) errors.model = msg;
+    }
+  }
+
+  const messages = [...new Set(Object.values(errors))];
+  return { ok: messages.length === 0, errors, messages };
+}
+
+/** Validates seller-owned fields required before publishing (price validation remains unchanged in publish flows). */
+export function validateSellerForPublishing(draft: CommerceDraft, industry = "apparel"): SellerValidationResult {
+  const errors: Record<string, string> = {};
+  const rules = variantRules(industry, effectiveAttributes(draft));
+
+  for (const field of detailFields(industry)) {
+    const raw = draft.details?.[field.key];
+    if (typeof raw !== "string" || !raw.trim()) continue;
+    const message = validateDetailValue(field.key, raw, industry);
+    if (message) errors[field.key] = message;
+  }
+
+  if (rules.size && !draft.colours.filter((c) => c.name.trim()).every((colour) => {
+    const labels = [...new Set(draft.stock.filter((row) => row.colorName.trim().toLowerCase() === colour.name.trim().toLowerCase()).map((row) => row.sizeLabel.trim()))];
+    return labels.some(Boolean);
+  })) {
+    errors.sizes = `${rules.labels.size} is required before publishing.`;
+  }
+
+  if (!stockIsSellable(draft, rules)) {
+    errors.stock = "Enter a stock quantity above 0 before publishing.";
+  }
+
+  const messages = [...new Set(Object.values(errors))];
+  return { ok: messages.length === 0, errors, messages };
 }
 
 export function sellerFromVariations(seller: SellerInput, variations: ColourVariation[]): SellerInput {
@@ -272,7 +466,7 @@ export function duplicateSizeMessage(variations: ColourVariation[]) {
   return null;
 }
 
-const LOCKED = new Set(["priceKes", "colours", "sizes", "stock", "sku"]);
+const LOCKED = new Set(["priceKes", "colours", "sizes", "stock", "sku", "compareAtKes", "barcode", "weight"]);
 
 export function fieldLocked(draft: CommerceDraft, key: string) {
   const source = draft.fields[key];
@@ -607,8 +801,22 @@ export function draftFromModel(raw: unknown, seller: SellerInput, industry = "ap
   const stock = alignDefaultStock(colours, sizes, providedStock ? [...rowsByKey.values()] : defaultStock(colours, sizes));
   const departments = assignments.slice(0, 5);
   const providedSku = seller.sku.trim().length > 0;
-  const modelDetails = sanitizeDetailsForIndustry(model.details, industry);
+  const rawModelDetails = sanitizeDetailsForIndustry(model.details, industry, { excludeMerchantOnly: true });
   const sellerDetails = sanitizeDetailsForIndustry(seller.details, industry);
+  // Electronics: enrich specs only from a confidently identified model; otherwise leave ai_enriched specs blank.
+  const modelDetails: Record<string, string> = { ...rawModelDetails };
+  if (industry === "electronics-gadgets") {
+    const confidentModel = Boolean(
+      (sellerDetails.brand && sellerDetails.model) ||
+      (sellerDetails.brand && modelDetails.model) ||
+      (seller.photoIdentifiesProduct && modelDetails.brand && modelDetails.model),
+    );
+    if (!confidentModel) {
+      for (const specKey of aiEnrichedDetailKeys(industry)) {
+        delete modelDetails[specKey];
+      }
+    }
+  }
   const details: Record<string, string> = { ...modelDetails, ...sellerDetails };
   const detailSources: Record<string, FieldSource> = {};
   for (const key of Object.keys(modelDetails)) detailSources[key] = "generated";
@@ -628,12 +836,12 @@ export function draftFromModel(raw: unknown, seller: SellerInput, industry = "ap
     colours: rules.colour ? sourceFor("colours", colours.length > 0, providedColours) : "defaulted",
     sizes: rules.size ? sourceFor("sizes", sizes.length > 0, providedSizes) : "defaulted",
     stock: providedStock ? "provided" : "defaulted",
-    badge: text(model.badge).length > 0 ? "generated" : "missing",
-    compareAtKes: model.compareAtKes != null ? "generated" : "missing",
-    membersOnly: "generated",
-    sku: providedSku ? "provided" : text(model.sku).length > 0 ? "generated" : "missing",
-    barcode: text(model.barcode).length > 0 ? "generated" : "missing",
-    weight: text(model.weight).length > 0 ? "generated" : "missing",
+    badge: "missing",
+    compareAtKes: "missing",
+    membersOnly: "defaulted",
+    sku: providedSku ? "provided" : "missing",
+    barcode: "missing",
+    weight: "missing",
     seoTitle: text(model.seoTitle).length > 0 ? "generated" : "missing",
     seoDescription: text(model.seoDescription).length > 0 ? "generated" : "missing",
     marketing: text(model.marketing).length > 0 ? "generated" : "missing",
@@ -645,9 +853,9 @@ export function draftFromModel(raw: unknown, seller: SellerInput, industry = "ap
     description: text(model.description),
     deliveryReturns: DEMO_DELIVERY_RETURNS,
     priceKes,
-    compareAtKes: model.compareAtKes ?? null,
-    membersOnly: model.membersOnly,
-    badge: text(model.badge),
+    compareAtKes: null,
+    membersOnly: false,
+    badge: "",
     gender: model.gender,
     kids: model.kids,
     tags: model.tags,
@@ -655,9 +863,9 @@ export function draftFromModel(raw: unknown, seller: SellerInput, industry = "ap
     colours,
     sizes,
     stock,
-    sku: providedSku ? seller.sku.trim() : text(model.sku),
-    barcode: text(model.barcode),
-    weight: text(model.weight),
+    sku: providedSku ? seller.sku.trim() : "",
+    barcode: "",
+    weight: "",
     seoTitle: text(model.seoTitle),
     seoDescription: text(model.seoDescription),
     marketing: text(model.marketing),
@@ -691,13 +899,33 @@ function isConfirmedSource(source: FieldSource | undefined) {
   return source === "provided" || source === "edited" || source === "approved";
 }
 
-export function mergeGeneratedDraft(previous: CommerceDraft, next: CommerceDraft, scope: string, keys: string[]) {
+export function mergeGeneratedDraft(previous: CommerceDraft, next: CommerceDraft, scope: string, keys: string[], industry?: string) {
   const requested = scope === "all" ? [...COPY_KEYS] : scope === "selected" ? keys : [scope === "description" ? "description" : scope];
   const draft: CommerceDraft = { ...previous, fields: { ...previous.fields } };
   const record = draft as unknown as Record<string, unknown>;
   const incoming = next as unknown as Record<string, unknown>;
+  const merchantOnlyKeys = new Set(
+    industry
+      ? sellerOnlyDetailKeys(industry)
+      : ["condition", "spf", "ingredients", "expiry", "warranty", "dimensions", "weight", "capacity", "quantityPerPack", "numberOfPieces", "contents", "volume", "storageCapacity"],
+  );
+  const sellerOnlyCore = new Set<string>(SELLER_ONLY_CORE_KEYS);
   for (const key of requested) {
     if (!(key in next) || fieldLocked(previous, key)) continue;
+    // Never overwrite or erase seller-only core fields with AI output/retries.
+    if (sellerOnlyCore.has(key)) {
+      const prevVal = (previous as unknown as Record<string, unknown>)[key];
+      const hasPrev =
+        typeof prevVal === "string"
+          ? prevVal.trim().length > 0
+          : typeof prevVal === "number"
+          ? Number.isFinite(prevVal)
+          : Array.isArray(prevVal)
+          ? prevVal.length > 0
+          : prevVal != null;
+      if (hasPrev || isConfirmedSource(previous.fields[key])) continue;
+      if (next.fields[key] !== "provided") continue;
+    }
     if (key === "details") {
       const prevDetails = previous.details ?? {};
       const nextDetails = next.details ?? {};
@@ -710,14 +938,18 @@ export function mergeGeneratedDraft(previous: CommerceDraft, next: CommerceDraft
         const prevVal = (prevDetails[detailKey] ?? "").trim();
         const nextVal = (nextDetails[detailKey] ?? "").trim();
         const prevDetailSource = prevSources[detailKey] ?? (prevVal ? previous.fields.details : undefined);
-        const keepConfirmed = Boolean(prevVal) && isConfirmedSource(prevDetailSource);
+        const isMerchantOnly = merchantOnlyKeys.has(detailKey);
+        const keepConfirmed = Boolean(prevVal) && (isConfirmedSource(prevDetailSource) || isMerchantOnly);
         if (keepConfirmed) {
           mergedDetails[detailKey] = prevVal;
-          mergedSources[detailKey] = prevDetailSource!;
-        } else if (nextVal) {
+          mergedSources[detailKey] = prevDetailSource ?? "provided";
+        } else if (nextVal && nextSources[detailKey] === "provided") {
           mergedDetails[detailKey] = nextVal;
-          mergedSources[detailKey] = nextSources[detailKey] === "provided" ? "provided" : "generated";
-        } else if (prevVal && scope === "all") {
+          mergedSources[detailKey] = "provided";
+        } else if (nextVal && !isMerchantOnly) {
+          mergedDetails[detailKey] = nextVal;
+          mergedSources[detailKey] = "generated";
+        } else if (prevVal && (scope === "all" || !nextVal)) {
           mergedDetails[detailKey] = prevVal;
           if (prevDetailSource) mergedSources[detailKey] = prevDetailSource;
         }
@@ -732,6 +964,8 @@ export function mergeGeneratedDraft(previous: CommerceDraft, next: CommerceDraft
         : "missing";
       continue;
     }
+    // Never erase an existing price with null on retry/regeneration.
+    if (key === "priceKes" && previous.priceKes != null && next.priceKes == null) continue;
     // On full regeneration, protect any field the merchant already provided, edited, or approved.
     if (scope === "all" && isConfirmedSource(previous.fields[key])) continue;
     record[key] = key === "colours" ? mergeColourRows(previous.colours, next.colours) : incoming[key];

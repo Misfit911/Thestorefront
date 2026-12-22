@@ -2,6 +2,7 @@ import { z } from "zod";
 import { GENDERS } from "@/lib/types";
 import { normalizeGbPhone, normalizeKePhone } from "@/lib/phone";
 import { variantLabels, variantRules } from "@/lib/industries";
+import { validateDetailValue } from "@/lib/commerce/draft";
 import { isValidStoreSlug, MAX_PRODUCT_IMAGES } from "@/lib/stores";
 import { safeWebUrl } from "@/lib/web-url";
 
@@ -155,6 +156,14 @@ export const productInputSchema = z.object({
     }
     if (new Set(sizeLabels).size !== sizeLabels.length) {
       context.addIssue({ code: "custom", path: ["sizes"], message: "Size labels must be unique" });
+    }
+    if (value.details && typeof value.details === "object") {
+      for (const [key, rawVal] of Object.entries(value.details)) {
+        const message = validateDetailValue(key, rawVal, industry);
+        if (message) {
+          context.addIssue({ code: "custom", path: ["details", key], message });
+        }
+      }
     }
     const expectedColors = colorNames.length > 0 ? colorNames : [""];
     const expectedSizes = sizeLabels.length > 0 ? sizeLabels : [""];

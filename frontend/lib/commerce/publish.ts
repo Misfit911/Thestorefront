@@ -82,9 +82,19 @@ export async function retryFailedDraft(gate: Gate, sessionId: string, idempotenc
   return regenerateDraft(gate, sessionId, "all", [], idempotencyKey);
 }
 
+export function resolveGenerationFailureMessage(
+  next: { generation?: { errorMessage?: string | null } | null } | null,
+  freshJob: { errorMessage?: string | null } | null,
+  fallbackJob?: { errorMessage?: string | null } | null,
+) {
+  return next?.generation?.errorMessage || freshJob?.errorMessage || fallbackJob?.errorMessage || "Generation did not return product details.";
+}
+
 export async function regenerateDraft(gate: Gate, sessionId: string, scope: string, keys: string[], idempotencyKey: string) {
   const session = await readUploadSession(sessionId);
   if (!session || !canReadSession(gate, session.storeId)) throw new GenerationActionError("Draft was not found", 404);
+  const shop = await getStoreById(session.storeId);
+  const industry = shop?.industry ?? "apparel";
   const [prior] = await db
     .select({ id: aiGenerationJobs.id })
     .from(aiGenerationJobs)
@@ -105,13 +115,16 @@ export async function regenerateDraft(gate: Gate, sessionId: string, scope: stri
     : undefined;
   if (started.run) await processGeneration(started.job.id, "commerce", existingCopy);
   const next = await readCommerceDraft(started.job.id);
-  if (!next?.draft) throw new GenerationActionError(started.job.errorMessage || "Generation did not return product details.", 502);
+  if (!next?.draft) {
+    const freshJob = await readGeneration(started.job.id);
+    throw new GenerationActionError(resolveGenerationFailureMessage(next, freshJob, started.job), 502);
+  }
   if (!previous || scope === "all") {
-    const merged = previous ? mergeGeneratedDraft(previous, next.draft, "all", []) : next.draft;
+    const merged = previous ? mergeGeneratedDraft(previous, next.draft, "all", [], industry) : next.draft;
     if (previous) await editDraft(gate, started.job.id, merged);
     return { ...next, draft: merged };
   }
-  const merged = mergeGeneratedDraft(previous, next.draft, scope, keys);
+  const merged = mergeGeneratedDraft(previous, next.draft, scope, keys, industry);
   await editDraft(gate, started.job.id, merged);
   return { ...next, draft: merged };
 }

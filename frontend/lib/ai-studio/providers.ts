@@ -1,4 +1,4 @@
-import { buildCommerceGenerationRequest, buildGenerationRequest, colourHexFromGeneration, parseProductGeneration, type GeneratedProductCopy } from "@/lib/ai-studio/generation";
+import { buildCommerceGenerationRequest, buildCommerceResponseSchema, buildGenerationRequest, colourHexFromGeneration, parseProductGeneration, type GeneratedProductCopy } from "@/lib/ai-studio/generation";
 import { draftFromModel, emptySeller, effectiveAttributes, extractModelJson, type CommerceDraft, type SellerInput } from "@/lib/commerce/draft";
 import {
   classifyProviderException,
@@ -7,7 +7,6 @@ import {
   type ProviderFailure,
 } from "@/lib/ai-studio/fallback";
 import type { ProviderKind } from "@/lib/ai-studio/validators";
-import { detailFields } from "@/lib/industries";
 
 export type GenerationInput = {
   image: Buffer;
@@ -183,80 +182,6 @@ async function openAiComplete(config: ProviderConfig, input: GenerationInput, re
   } catch (error) {
     throw toProviderError(error);
   }
-}
-
-function buildCommerceResponseSchema(industry: string) {
-  const apparel = !industry || industry === "apparel";
-  const detailKeys = detailFields(industry).map((field) => field.key);
-  const detailProperties: Record<string, { type: "string" }> = {};
-  for (const key of detailKeys) detailProperties[key] = { type: "string" };
-  return {
-    type: "object",
-    additionalProperties: false,
-    required: [
-      "name",
-      "subtitle",
-      "description",
-      "category",
-      ...(apparel ? ["gender", "kids"] : []),
-      "membersOnly",
-      "departments",
-      "tags",
-      "colours",
-      "priceKes",
-      "compareAtKes",
-      "badge",
-      "seoTitle",
-      "seoDescription",
-      "details",
-    ],
-    properties: {
-      name: { type: "string" },
-      subtitle: { type: "string" },
-      description: { type: "string" },
-      category: { type: "string" },
-      ...(apparel
-        ? {
-            gender: { type: "string", enum: ["men", "women", "unisex"] },
-            kids: { type: "boolean" },
-          }
-        : {}),
-      membersOnly: { type: "boolean" },
-      departments: {
-        type: "array",
-        maxItems: 5,
-        items: {
-          type: "object",
-          additionalProperties: false,
-          required: ["department", "category"],
-          properties: {
-            department: { type: "string" },
-            category: { type: "string" },
-          },
-        },
-      },
-      tags: { type: "array", maxItems: 8, items: { type: "string" } },
-      colours: {
-        type: "array",
-        items: {
-          type: "object",
-          required: ["name", "hex"],
-          properties: { id: { type: "string" }, name: { type: "string" }, hex: { type: "string" } },
-        },
-      },
-      priceKes: { anyOf: [{ type: "number" }, { type: "null" }] },
-      compareAtKes: { anyOf: [{ type: "number" }, { type: "null" }] },
-      badge: { type: "string", enum: ["", "new", "sale", "rare"] },
-      seoTitle: { type: "string" },
-      seoDescription: { type: "string" },
-      details: {
-        type: "object",
-        additionalProperties: false,
-        required: detailKeys,
-        properties: detailProperties,
-      },
-    },
-  };
 }
 
 function geminiThinking(model: string, minimal: import("@google/genai").ThinkingLevel) {

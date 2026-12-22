@@ -28,7 +28,7 @@ import {
 } from "@/lib/db/ai-generations";
 import { applyColourHex, applyNamedColourGroups, readUploadSession } from "@/lib/db/ai-uploads";
 import { generationGroups, imageColourId } from "@/lib/commerce/colour-groups";
-import { readSellerInput, type CommerceDraft } from "@/lib/commerce/draft";
+import { readSellerInput, validateSellerFields, type CommerceDraft } from "@/lib/commerce/draft";
 import { getStoreById } from "@/lib/db/queries";
 import { getObject } from "@/lib/storage";
 import sharp from "sharp";
@@ -124,6 +124,14 @@ export async function startCommerceGeneration(gate: Gate, sessionId: string, ide
   if (session.expired || session.status === "saved") throw new GenerationActionError("This draft has expired", 410);
   const baselines = session.images.filter((image) => image.isBaseline);
   if (baselines.length !== 1) throw new GenerationActionError("Select a primary photograph.", 400);
+  const shop = await getStoreById(session.storeId);
+  const sellerCheck = validateSellerFields(readSellerInput(session.sellerInput), shop?.industry ?? "apparel", {
+    photoCount: session.images.length,
+    requireForGeneration: true,
+  });
+  if (!sellerCheck.ok) {
+    throw new GenerationActionError(sellerCheck.messages[0] || "Complete the required seller fields before generating.", 400);
+  }
   const providers = await listProviders();
   const existingKey = await generationByKey(idempotencyKey);
   if (existingKey) {
