@@ -13,6 +13,12 @@ import { cleanProductDetails, duplicateSizeMessage, effectiveAttributes, emptyVa
 import { imageColourId, imagesForGroup, merchantGroups, mergeGroupSections, photoStepIssue, storedColourKey, type PhotoLimits, type PhotoStepIssue } from "@/lib/commerce/colour-groups";
 import { variantLabels, variantRules, type VariantSelection } from "@/lib/industries";
 import { formatMoney } from "@/lib/money";
+import {
+  SOCIAL_PLATFORM_IDS,
+  SOCIAL_PLATFORMS,
+  socialCaptionsHaveEdited,
+  validateSocialCaption,
+} from "@/lib/social-captions";
 
 type ImageRow = { id: string; thumbKey: string; colourName: string; isBaseline: boolean; colourId?: string; sort?: number };
 type ColourGroup = { id: string; name: string; hex: string; sort: number };
@@ -86,7 +92,9 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   const [photoIssue, setPhotoIssue] = useState<{ sessionId: string; field: PhotoStepIssue["field"]; message: string } | null>(null);
   const [sellerErrors, setSellerErrors] = useState<Record<string, Record<string, string>>>({});
   const [gallery, setGallery] = useState<{ title: string; images: string[] } | null>(null);
+  const [confirmRegenCaptions, setConfirmRegenCaptions] = useState<{ item: Item; lockName: string } | null>(null);
   const channelConnected = (provider: string) => channels.some((channel) => channel.provider === provider && channel.connected);
+  const connectedPlatforms = SOCIAL_PLATFORM_IDS.filter((platform) => channelConnected(platform));
   const cards = useRef<Record<string, HTMLElement | null>>({});
   const flushReview = useRef<(() => Promise<CommerceDraft>) | null>(null);
   const locks = useActionLocks();
@@ -589,6 +597,19 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
             setOpen(item.sessionId);
             window.setTimeout(() => cards.current[item.sessionId]?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
             throw new Error(publishValidationMessage(invalid, industry));
+          }
+          const targetPlatforms: readonly ("instagram" | "facebook")[] =
+            body.channel === "instagram" || body.channel === "facebook"
+              ? [body.channel]
+              : connectedPlatforms;
+          for (const platform of targetPlatforms) {
+            const text = currentDraft.socialCaptions?.[platform]?.text ?? "";
+            if (!text.trim()) continue;
+            const check = validateSocialCaption(platform, text, { forPublish: true });
+            if (!check.valid) {
+              setOpen(item.sessionId);
+              throw new Error(`${SOCIAL_PLATFORMS[platform].label} caption: ${check.errors[0]}`);
+            }
           }
         } else if (body.action === "save") {
           if (openRef.current === item.sessionId) await flushReview.current?.();
@@ -1285,6 +1306,8 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
                       currency={currency}
                       industry={industry}
                       validationRequested={publishValidationIds.has(item.sessionId)}
+                      slug={slug}
+                      connectedChannels={channels}
                     />
                     {reviewSaveState[item.sessionId]?.saving ? <p className="text-xs text-muted">Saving changes…</p> : null}
                     {reviewSaveState[item.sessionId]?.dirty && !reviewSaveState[item.sessionId]?.saving ? <p className="text-xs text-muted">Unsaved changes will be saved automatically.</p> : null}
@@ -1347,9 +1370,13 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
               type="button"
               disabled={locks.busy(lockName)}
               className="block w-full rounded px-2 py-2 text-left disabled:opacity-50"
-              onClick={() =>
-                void act(item, { action: "regenerate", sessionId: item.sessionId, scope, keys }, lockName)
-              }
+              onClick={() => {
+                if (scope === "all" && socialCaptionsHaveEdited(draft.socialCaptions, connectedPlatforms)) {
+                  setConfirmRegenCaptions({ item, lockName });
+                  return;
+                }
+                void act(item, { action: "regenerate", sessionId: item.sessionId, scope, keys, overwriteCaptions: false }, lockName);
+              }}
             >
               {locks.busy(lockName) ? "Working…" : label}
             </button>
@@ -1393,29 +1420,25 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
         </button>
         <button
           type="button"
-          disabled={!channelConnected("instagram")}
-          title={!channelConnected("instagram") ? "Connect Instagram in Settings" : undefined}
+          disabled
+          title={!channelConnected("instagram") ? "Connect Instagram in Settings" : "Publish to the shop first"}
           className="block w-full rounded px-2 py-2 text-left disabled:opacity-50"
-          onClick={() => {
-            if (!channelConnected("instagram")) return;
-            void act(item, { action: "save", jobId: item.jobId, channel: "instagram", publish: true }, `publish:${item.sessionId}`);
-          }}
         >
           <span className="block">Instagram</span>
-          {!channelConnected("instagram") ? <span className="block text-[11px] text-muted">Connect Instagram in Settings</span> : null}
+          <span className="block text-[11px] text-muted">
+            {!channelConnected("instagram") ? "Connect Instagram in Settings" : "Publish to the shop first"}
+          </span>
         </button>
         <button
           type="button"
-          disabled={!channelConnected("facebook")}
-          title={!channelConnected("facebook") ? "Connect Facebook in Settings" : undefined}
+          disabled
+          title={!channelConnected("facebook") ? "Connect Facebook in Settings" : "Publish to the shop first"}
           className="block w-full rounded px-2 py-2 text-left disabled:opacity-50"
-          onClick={() => {
-            if (!channelConnected("facebook")) return;
-            void act(item, { action: "save", jobId: item.jobId, channel: "facebook", publish: true }, `publish:${item.sessionId}`);
-          }}
         >
           <span className="block">Facebook</span>
-          {!channelConnected("facebook") ? <span className="block text-[11px] text-muted">Connect Facebook in Settings</span> : null}
+          <span className="block text-[11px] text-muted">
+            {!channelConnected("facebook") ? "Connect Facebook in Settings" : "Publish to the shop first"}
+          </span>
         </button>
         <button
           type="button"
@@ -1424,12 +1447,59 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
             void act(item, { action: "save", jobId: item.jobId, channel: "all", publish: true }, `publish:${item.sessionId}`)
           }
         >
-          All
+          <span className="block">All</span>
+          <span className="block text-[11px] text-muted">Publishes to the shop first, then connected channels</span>
         </button>
       </div>
     </details>
   ) : null}
 </div>
+                {confirmRegenCaptions?.item.sessionId === item.sessionId ? (
+                  <div className="mt-3 space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+                    <p className="font-medium text-ink">
+                      Regenerating all details can also refresh your edited social captions. Keep your edits or overwrite them?
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="rounded-full border border-line bg-white px-3 py-1.5 text-xs"
+                        onClick={() => setConfirmRegenCaptions(null)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-full border border-ink bg-white px-3 py-1.5 text-xs"
+                        onClick={() => {
+                          const target = confirmRegenCaptions;
+                          setConfirmRegenCaptions(null);
+                          void act(
+                            target.item,
+                            { action: "regenerate", sessionId: target.item.sessionId, scope: "all", keys: [], overwriteCaptions: false },
+                            target.lockName,
+                          );
+                        }}
+                      >
+                        Keep edited captions
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-full bg-ink px-3 py-1.5 text-xs text-canvas"
+                        onClick={() => {
+                          const target = confirmRegenCaptions;
+                          setConfirmRegenCaptions(null);
+                          void act(
+                            target.item,
+                            { action: "regenerate", sessionId: target.item.sessionId, scope: "all", keys: [], overwriteCaptions: true },
+                            target.lockName,
+                          );
+                        }}
+                      >
+                        Overwrite edited captions
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
               </article>
             );
           })}

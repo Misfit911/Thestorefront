@@ -51,6 +51,9 @@ import { DEMO_DELIVERY_RETURNS } from "@/lib/policy";
 import { DepartmentCatalogue } from "@/components/commerce/department-catalogue";
 import { departmentLimit, departmentPresets } from "@/lib/industries";
 import { ProductDetailsFields } from "@/components/commerce/product-details-fields";
+import { PublishActionsPanel, type ChannelPublishResult, type PublishTarget } from "@/components/commerce/publish-actions-panel";
+import { SocialCaptionsSection } from "@/components/commerce/social-captions-section";
+import { SOCIAL_PLATFORM_IDS, SOCIAL_PLATFORMS, validateSocialCaption, type SocialCaptions } from "@/lib/social-captions";
 import { CUSTOMS_SLUG, MAX_PRODUCT_IMAGES } from "@/lib/stores";
 import { stockCombinations } from "@/lib/stock";
 import { departmentLabel, type Department, type Gender, type Hero, type Product, type SourceShop, type StorefrontPayload } from "@/lib/types";
@@ -1001,6 +1004,7 @@ function blankProduct(data: StorefrontPayload): ProductDraft {
     tags: [],
     sourceShop: null,
     details: {},
+    socialCaptions: {},
   };
 }
 
@@ -1025,6 +1029,7 @@ type ProductDraft = {
   tags: string[];
   sourceShop: SourceShop | null;
   details: Record<string, string>;
+  socialCaptions: SocialCaptions;
 };
 
 function fromProduct(product: Product): ProductDraft {
@@ -1052,6 +1057,7 @@ function fromProduct(product: Product): ProductDraft {
     })),
     tags: product.tags,
     details: product.details ?? {},
+    socialCaptions: product.socialCaptions ?? {},
     sourceShop: product.sourceShop,
   };
 }
@@ -1160,6 +1166,7 @@ export function Products({ data, alerts, onStudio }: { data: StorefrontPayload; 
         initial={editingService}
         onDone={(product) => {
           if (product) rememberProduct(product);
+          else if (product === null && editingService?.id) setCatalog((current) => current.filter((entry) => entry.id !== editingService.id));
           setEditingService(null);
         }}
       />
@@ -1316,11 +1323,32 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
   const [message, setMessage] = useState<string | null>(null);
   const [messageKind, setMessageKind] = useState<"error" | "success">("error");
   const [channels, setChannels] = useState<{ provider: string; connected: boolean; connectable: boolean }[]>([]);
+  const [publishedChannels, setPublishedChannels] = useState<string[]>([]);
+  const [publishResults, setPublishResults] = useState<ChannelPublishResult[]>([]);
+  const [pendingRepost, setPendingRepost] = useState<{ channel: PublishTarget; alreadyPublished: string[] } | null>(null);
   const [publishing, setPublishing] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
   useEffect(() => {
-    void fetch(`/api/studio/${data.settings.slug}/channels`).then((r) => r.json()).then((j: { channels?: { provider: string; connected: boolean; connectable: boolean }[] }) => setChannels(j.channels ?? [])).catch(() => undefined);
+    void fetch(`/api/studio/${encodeURIComponent(data.settings.slug)}/channels`)
+      .then((r) => (r.ok ? r.json() : { channels: [] }))
+      .then((j: { channels?: { provider: string; connected: boolean; connectable: boolean }[] }) => setChannels(j.channels ?? []))
+      .catch(() => undefined);
   }, [data.settings.slug]);
+
+  useEffect(() => {
+    if (!form.id) return;
+    void fetch(`/api/studio/${encodeURIComponent(data.settings.slug)}/products?id=${encodeURIComponent(form.id)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { publishedChannels?: string[] } | null) => {
+        if (j?.publishedChannels) setPublishedChannels(j.publishedChannels);
+      })
+      .catch(() => undefined);
+  }, [data.settings.slug, form.id]);
+
+  const channelConnected = (provider: string) => channels.find((c) => c.provider === provider)?.connected ?? false;
+  const shopUrlPreview = form.id && typeof window !== "undefined" ? `${window.location.origin}/${data.settings.slug}/p/${form.id}` : undefined;
 
   function patchList<T>(key: "departments" | "colors" | "sizes" | "images", index: number, patch: Partial<T>) {
     setForm((current) => {
@@ -1328,6 +1356,27 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
       list[index] = { ...list[index], ...patch };
       return { ...current, [key]: list };
     });
+  }
+
+  function validateCaptions(forPublishChannel?: PublishTarget | string[]) {
+    const targets =
+      Array.isArray(forPublishChannel)
+        ? SOCIAL_PLATFORM_IDS.filter((id) => forPublishChannel.includes(id))
+        : forPublishChannel === "instagram" || forPublishChannel === "facebook"
+        ? [forPublishChannel]
+        : SOCIAL_PLATFORM_IDS.filter((id) => channelConnected(id));
+    for (const platform of targets) {
+      const text = form.socialCaptions[platform]?.text ?? "";
+      if (!text.trim()) continue;
+      const check = validateSocialCaption(platform, text, {
+        shopUrl: shopUrlPreview,
+        forPublish: Boolean(forPublishChannel),
+      });
+      if (!check.valid) {
+        return `${SOCIAL_PLATFORMS[platform].label} caption: ${check.errors[0]}`;
+      }
+    }
+    return null;
   }
 
   function productPayload() {
@@ -1352,6 +1401,7 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
       images,
       tags: form.tags,
       details: form.details,
+      socialCaptions: form.socialCaptions,
       membersOnly: data.settings.plan === "link" ? false : form.membersOnly,
       listingKind: "product" as const,
     };
@@ -1359,6 +1409,12 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
 
   async function save() {
     if (saving || publishing) return;
+    const captionError = validateCaptions();
+    if (captionError) {
+      setMessageKind("error");
+      setMessage(captionError);
+      return;
+    }
     setSaving(true);
     setMessage(null);
     try {
@@ -1377,41 +1433,79 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
     }
   }
 
-  async function publish(channel: "website" | "instagram" | "facebook" | "all") {
+  async function publish(
+    channel: PublishTarget,
+    options?: { retryChannels?: string[]; confirmRepost?: boolean },
+  ) {
     if (publishing || saving) return;
+    const captionError = validateCaptions(options?.retryChannels ?? channel);
+    if (captionError) {
+      setMessageKind("error");
+      setMessage(captionError);
+      return;
+    }
+    const targetSocials = options?.retryChannels
+      ? options.retryChannels.filter((id) => id === "instagram" || id === "facebook")
+      : channel === "all"
+      ? ["instagram", "facebook"]
+      : channel === "website"
+      ? []
+      : [channel];
+    if (!options?.confirmRepost && !options?.retryChannels) {
+      const already = targetSocials.filter((id) => channelConnected(id) && publishedChannels.includes(id));
+      if (already.length > 0) {
+        setPendingRepost({ channel, alreadyPublished: already });
+        return;
+      }
+    }
+    setPendingRepost(null);
     const product = productPayload();
     const id = product.id || crypto.randomUUID();
     product.id = id;
-    setPublishing(channel);
+    setPublishing(options?.retryChannels ? "retry" : channel);
     setMessage(null);
     try {
-      const response = await fetch(`/api/studio/${data.settings.slug}/products`, {
+      const response = await fetch(`/api/studio/${encodeURIComponent(data.settings.slug)}/products`, {
         method: "POST",
         headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
-        body: JSON.stringify({ action: "publish", channel, product }),
+        body: JSON.stringify({
+          action: "publish",
+          channel,
+          product,
+          retryChannels: options?.retryChannels,
+          confirmRepost: options?.confirmRepost === true,
+        }),
       });
       const json = (await response.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
         id?: string;
         active?: boolean;
-        results?: { channel: string; ok: boolean; detail: string }[];
+        results?: ChannelPublishResult[];
+        publishedChannels?: string[];
+        needsRepostConfirm?: boolean;
+        alreadyPublishedChannels?: string[];
       };
-      if (!response.ok || !json.ok) {
+      if (json.needsRepostConfirm && json.alreadyPublishedChannels?.length) {
+        setPendingRepost({ channel, alreadyPublished: json.alreadyPublishedChannels });
+        return;
+      }
+      if (!response.ok || (!json.ok && !json.results?.length)) {
         setMessageKind("error");
         setMessage(json.error || "The product could not be published");
         return;
       }
-      const results = json.results ?? [];
-      const skipped = results.filter((r) => !r.ok && /skipped|not connected/i.test(r.detail)).map((r) => r.channel);
-      const failed = results.filter((r) => !r.ok && !/skipped|not connected/i.test(r.detail)).map((r) => `${r.channel}: ${r.detail}`);
-      const ok = results.filter((r) => r.ok).map((r) => r.channel);
-      const parts = [] as string[];
-      if (ok.length) parts.push(`Published: ${ok.join(", ")}`);
-      if (skipped.length) parts.push(`Skipped (not connected): ${skipped.join(", ")}`);
-      if (failed.length) parts.push(`Failed: ${failed.join("; ")}`);
-      setMessageKind(failed.length ? "error" : "success");
-      setMessage(parts.join(". ") || "Published.");
+      const nextResults = json.results ?? [];
+      setPublishResults((current) => {
+        if (!options?.retryChannels) return nextResults;
+        const replaced = new Map(nextResults.map((item) => [(item.provider || item.channel).toLowerCase(), item]));
+        const kept = current.filter((item) => !replaced.has((item.provider || item.channel).toLowerCase()));
+        return [...kept, ...nextResults];
+      });
+      if (json.publishedChannels) setPublishedChannels(json.publishedChannels);
+      const hasFailed = nextResults.some((r) => !r.ok && !r.skipped);
+      setMessageKind(hasFailed ? "error" : "success");
+      setMessage(hasFailed ? "Some channels failed. Retry only the failed channels below." : "Published.");
       const savedId = json.id || id;
       setForm((current) => ({ ...current, id: savedId, active: typeof json.active === "boolean" ? json.active : current.active }));
       router.refresh();
@@ -1420,8 +1514,7 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
     }
   }
 
-  const channelConnected = (provider: string) => channels.find((c) => c.provider === provider)?.connected ?? false;
-  const canPublish = (provider: "instagram" | "facebook") => channelConnected(provider);
+  const primaryImageKey = imagesFromGroups(imageGroups).find((img) => img.image)?.image || "";
 
   return (
     <form
@@ -1702,34 +1795,58 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
         </button>
       </div>
 
-      <div className="space-y-2">
-        <p className="text-sm text-ink font-medium">Save and publish</p>
-        <div className="flex flex-wrap gap-2">
-          <button className="h-11 rounded-full bg-ink px-4 text-sm text-canvas disabled:opacity-40" type="button" disabled={saving || publishing !== null} onClick={() => void save()}>{saving ? "Saving…" : "Save changes"}</button>
-          <button className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" type="button" disabled={saving || publishing !== null} onClick={() => void publish("website")}>{publishing === "website" ? "Publishing…" : "Publish shop"}</button>
-          <button className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" type="button" disabled={saving || publishing !== null || !canPublish("instagram")} title={!canPublish("instagram") ? "Connect Instagram in Settings" : undefined} onClick={() => void publish("instagram")}>{publishing === "instagram" ? "Publishing…" : "Instagram"}</button>
-          <button className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" type="button" disabled={saving || publishing !== null || !canPublish("facebook")} title={!canPublish("facebook") ? "Connect Facebook in Settings" : undefined} onClick={() => void publish("facebook")}>{publishing === "facebook" ? "Publishing…" : "Facebook"}</button>
-          <button className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-40" type="button" disabled={saving || publishing !== null} onClick={() => void publish("all")}>{publishing === "all" ? "Publishing…" : "All"}</button>
-        </div>
-        <p className="text-xs text-muted">Save stores the changes in the shop database. Publish sends the saved product to the chosen channels. Instagram/Facebook publish when connected. “All” publishes to connected channels and skips the rest.</p>
-        {!canPublish("instagram") ? <p className="text-xs text-muted">Instagram: Connect Instagram in Settings</p> : null}
-        {!canPublish("facebook") ? <p className="text-xs text-muted">Facebook: Connect Facebook in Settings</p> : null}
-        {form.id ? (
-          <button
-            type="button"
-            className="text-sm underline"
-            onClick={async () => {
-              if (!form.id) return;
-              if (!window.confirm("Delete this product?")) return;
-              await deleteProductAction(data.storeId, form.id);
-              router.refresh();
-              onDone(null);
-            }}
-          >
-            Delete product
-          </button>
-        ) : null}
-      </div>
+      <SocialCaptionsSection
+        slug={data.settings.slug}
+        listingKind="product"
+        value={form.socialCaptions}
+        onChange={(socialCaptions) => setForm((current) => ({ ...current, socialCaptions }))}
+        connectedChannels={channels}
+        shopUrlPreview={shopUrlPreview}
+        context={{
+          name: form.name,
+          subtitle: form.subtitle,
+          description: form.description,
+          details: form.details,
+          priceMajor: Number(form.priceKes) > 0 ? Number(form.priceKes) : null,
+          currency: data.settings.currency,
+          imageKey: primaryImageKey || null,
+        }}
+        disabled={saving || publishing !== null || deleting}
+      />
+
+      <PublishActionsPanel
+        listingKind="product"
+        hasId={Boolean(form.id)}
+        isLive={form.active}
+        hasImage={Boolean(primaryImageKey)}
+        instagramConnected={channelConnected("instagram")}
+        facebookConnected={channelConnected("facebook")}
+        publishedChannels={publishedChannels}
+        saving={saving}
+        publishing={publishing}
+        deleting={deleting}
+        results={publishResults}
+        pendingRepost={pendingRepost}
+        onSave={() => void save()}
+        onPublish={(channel) => void publish(channel)}
+        onConfirmRepost={() => {
+          if (!pendingRepost) return;
+          void publish(pendingRepost.channel, { confirmRepost: true });
+        }}
+        onCancelRepost={() => setPendingRepost(null)}
+        onRetryFailed={(providers) => void publish("all", { retryChannels: providers })}
+        onDelete={async () => {
+          if (!form.id) return;
+          setDeleting(true);
+          try {
+            await deleteProductAction(data.storeId, form.id);
+            router.refresh();
+            onDone(null);
+          } finally {
+            setDeleting(false);
+          }
+        }}
+      />
       <Notice message={message} kind={messageKind} />
     </form>
   );

@@ -1,11 +1,12 @@
 import { requireCommerce } from "@/lib/commerce/access";
+import { authorizeCommerceOrStoreAdmin } from "@/lib/commerce/editor-auth";
 import { listChannels, recentPosts, requestChannelConnection } from "@/lib/commerce/instagram";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request, context: { params: Promise<{ slug: string }> }) {
   const { slug } = await context.params;
-  const access = await requireCommerce(slug);
+  const access = await authorizeCommerceOrStoreAdmin(slug);
   if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
   const url = new URL(request.url);
   const [channels, feed] = await Promise.all([

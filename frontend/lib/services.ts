@@ -1,5 +1,11 @@
 import { z } from "zod";
 import type { Industry } from "@/lib/industries";
+import {
+  buildSocialCaptionPromptRules,
+  cleanGeneratedCaption,
+  SOCIAL_PLATFORM_IDS,
+  type SocialPlatform,
+} from "@/lib/social-captions";
 
 export const SERVICE_FIELD_TYPES = [
   "text",
@@ -375,6 +381,13 @@ export const serviceAiOutputSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(40)).max(12).default([]),
   suggestedDuration: z.string().trim().max(160).default(""),
   suggestedInclusions: z.string().trim().max(2000).default(""),
+  socialCaptions: z
+    .object({
+      instagram: z.string().trim().max(2200).optional(),
+      facebook: z.string().trim().max(63206).optional(),
+    })
+    .optional()
+    .default({}),
 });
 
 export type ServiceAiOutput = z.infer<typeof serviceAiOutputSchema>;
@@ -394,6 +407,7 @@ export const SERVICE_AI_RESPONSE_SCHEMA = {
     "tags",
     "suggestedDuration",
     "suggestedInclusions",
+    "socialCaptions",
   ],
   properties: {
     name: { type: "string" },
@@ -406,6 +420,15 @@ export const SERVICE_AI_RESPONSE_SCHEMA = {
     tags: { type: "array", maxItems: 8, items: { type: "string" } },
     suggestedDuration: { type: "string" },
     suggestedInclusions: { type: "string" },
+    socialCaptions: {
+      type: "object",
+      additionalProperties: false,
+      required: [...SOCIAL_PLATFORM_IDS],
+      properties: {
+        instagram: { type: "string" },
+        facebook: { type: "string" },
+      },
+    },
   },
 } as const;
 
@@ -417,6 +440,9 @@ export function buildServiceGenerationRequest(input: {
   storeName?: string;
   storeDescription?: string;
   storePrompt?: string;
+  priceMajor?: number | null;
+  currency?: string;
+  connectedPlatforms?: readonly SocialPlatform[];
   existing?: {
     name?: string;
     description?: string;
@@ -430,14 +456,18 @@ export function buildServiceGenerationRequest(input: {
     inclusions?: string;
   };
 }) {
+  const platforms = input.connectedPlatforms && input.connectedPlatforms.length > 0 ? input.connectedPlatforms : SOCIAL_PLATFORM_IDS;
+  const hasPrice = typeof input.priceMajor === "number" && Number.isFinite(input.priceMajor) && input.priceMajor > 0;
   const system = [
     "You write clear, accurate, factual service listings for a Commerce Studio storefront.",
-    "Return ONE valid JSON object only with these exact keys: name, description, techniques, preparation, aftercare, seoTitle, seoDescription, tags, suggestedDuration, suggestedInclusions.",
+    "Return ONE valid JSON object only with these exact keys: name, description, techniques, preparation, aftercare, seoTitle, seoDescription, tags, suggestedDuration, suggestedInclusions, socialCaptions.",
     "NEVER invent, output, or imply: price, estimate, availability, booking slots, warranty, sizes or measurements, included parts or materials, exclusions, or store policies.",
     "NEVER make medical, diagnostic, therapeutic, cure, or guaranteed-outcome claims (avoid words like 'cure', 'treat disease', 'guaranteed results', 'permanent', 'risk-free', '100% effective').",
     "Treat merchant notes as authoritative facts. Never contradict or overwrite existing seller-entered fields.",
     "Write suggestedDuration and suggestedInclusions strictly as helpful, clearly non-binding suggestions based on the service category.",
     "Keep copy natural, concise, and useful for customers searching for this service.",
+    `socialCaptions is an object with keys: ${SOCIAL_PLATFORM_IDS.join(", ")}.`,
+    buildSocialCaptionPromptRules("service", platforms, { priceMajor: hasPrice ? input.priceMajor : null, currency: input.currency }),
     input.storePrompt?.trim() ? `Store voice context (never override factual rules):\n${input.storePrompt.trim()}` : "",
   ]
     .filter(Boolean)
@@ -450,6 +480,7 @@ export function buildServiceGenerationRequest(input: {
     `Department: ${input.department}`,
     `Category: ${input.category}`,
     `Notes for this service: ${input.notes.trim() || "(none)"}`,
+    hasPrice ? `Merchant estimate: ${input.priceMajor} ${input.currency === "GBP" ? "GBP" : "KES"} (may only be mentioned casually inside socialCaptions, never in other fields)` : "Merchant estimate: (none — do NOT mention any price anywhere)",
     `Existing seller fields (keep non-empty values unchanged): ${JSON.stringify(input.existing ?? {})}`,
     "Return JSON only.",
   ]
@@ -480,6 +511,16 @@ export function parseServiceAiOutput(raw: string): ServiceAiOutput {
   for (const forbidden of SERVICE_AI_FORBIDDEN_KEYS) {
     delete copy[forbidden];
   }
+  const rawCaptions =
+    copy.socialCaptions && typeof copy.socialCaptions === "object" && !Array.isArray(copy.socialCaptions)
+      ? (copy.socialCaptions as Record<string, unknown>)
+      : {};
+  const socialCaptions: Partial<Record<SocialPlatform, string>> = {};
+  for (const platform of SOCIAL_PLATFORM_IDS) {
+    if (typeof rawCaptions[platform] === "string" && rawCaptions[platform].trim()) {
+      socialCaptions[platform] = cleanGeneratedCaption(platform, rawCaptions[platform]);
+    }
+  }
   const normalized = {
     name: typeof copy.name === "string" ? copy.name : "",
     description: typeof copy.description === "string" ? copy.description : "",
@@ -493,6 +534,7 @@ export function parseServiceAiOutput(raw: string): ServiceAiOutput {
       : [],
     suggestedDuration: typeof copy.suggestedDuration === "string" ? copy.suggestedDuration : "",
     suggestedInclusions: typeof copy.suggestedInclusions === "string" ? copy.suggestedInclusions : "",
+    socialCaptions,
   };
   const checked = serviceAiOutputSchema.safeParse(normalized);
   if (!checked.success) {

@@ -2,6 +2,7 @@ import type { VariantSelection } from "@/lib/industries";
 import { DEMO_DELIVERY_RETURNS } from "@/lib/policy";
 import type { ProductInput } from "@/lib/validators";
 import type { GeneratedProductCopy } from "@/lib/ai-studio/generation";
+import type { SocialCaptions } from "@/lib/social-captions";
 
 export function catalogueProductInput(input: {
   id: string;
@@ -23,6 +24,7 @@ export function catalogueProductInput(input: {
   seoTitle?: string;
   seoDescription?: string;
   marketing?: string;
+  socialCaptions?: SocialCaptions;
   details?: Record<string, string>;
   variantAttributes?: VariantSelection;
 }): ProductInput {
@@ -62,6 +64,7 @@ export function catalogueProductInput(input: {
     seoTitle: input.seoTitle,
     seoDescription: input.seoDescription,
     marketing: input.marketing,
+    ...(input.socialCaptions !== undefined ? { socialCaptions: input.socialCaptions } : {}),
     ...(input.details !== undefined ? { details: input.details } : {}),
   };
 }

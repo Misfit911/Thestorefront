@@ -5,6 +5,7 @@ import { variantLabels, variantRules } from "@/lib/industries";
 import { validateDetailValue } from "@/lib/commerce/draft";
 import { isValidStoreSlug, MAX_PRODUCT_IMAGES } from "@/lib/stores";
 import { serviceMetaSchema } from "@/lib/services";
+import { socialCaptionsSchema } from "@/lib/social-captions";
 import { safeWebUrl } from "@/lib/web-url";
 
 export const bagLineSchema = z.object({
@@ -59,6 +60,7 @@ export const productInputSchema = z.object({
   seoTitle: z.string().trim().max(160).optional(),
   seoDescription: z.string().trim().max(320).optional(),
   marketing: z.string().trim().max(2000).optional(),
+  socialCaptions: socialCaptionsSchema.optional(),
   details: z.record(z.string().trim().max(2000)).optional(),
   listingKind: z.enum(["product", "service"]).default("product"),
   serviceMeta: serviceMetaSchema.optional(),
