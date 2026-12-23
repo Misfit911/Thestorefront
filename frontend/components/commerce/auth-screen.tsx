@@ -29,11 +29,28 @@ export function AuthScreen() {
     const staffError = params.get("staffError");
     if (staffError === "google") setError("Google sign-in did not finish. Try again.");
     if (staffError === "unknown") setError("No account uses that Google email. Create an account first.");
-    if (staffError === "choose") setError("This email is on more than one shop. Sign in with your password and choose the shop.");
+    if (staffError === "choose") setError("This email is on more than one shop. Choose the shop below.");
     if (staffError === "shop") {
       setMode("create");
       setShopInvalid(true);
       setError("Enter the shop name before continuing with Google.");
+    }
+    if (params.get("choose") === "1") {
+      const raw = params.get("shops");
+      if (raw) {
+        try {
+          const b64 = raw.replace(/-/g, "+").replace(/_/g, "/");
+          const parsed = JSON.parse(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "="))) as { id: string; name: string; slug: string }[];
+          if (Array.isArray(parsed) && parsed.length > 1) {
+            setMode("enter");
+            setShops(parsed);
+            setError("Choose the shop for this account.");
+          }
+        } catch {}
+      } else {
+        setMode("enter");
+        setError("This email is on more than one shop. Sign in with your password and choose the shop.");
+      }
     }
   }, []);
 
@@ -201,7 +218,11 @@ export function AuthScreen() {
                 disabled={pending}
                 className="block h-11 w-full rounded-full border border-line text-sm disabled:opacity-50"
                 onClick={() => {
-                  if (!credentials) return;
+                  if (!credentials) {
+                    // Google multi-shop: user must sign in with password to select (no token minted yet).
+                    setError("Enter your password above, then choose the shop.");
+                    return;
+                  }
                   setPending(true);
                   setError(null);
                   void fetch("/api/auth/staff/enter", {
@@ -222,6 +243,7 @@ export function AuthScreen() {
                 {shop.name}
               </button>
             ))}
+            {!credentials ? <p className="text-xs text-muted">For security, enter your password to open the selected shop.</p> : null}
           </div>
         ) : null}
         {error ? <p className="text-sm text-sale">{error}</p> : null}

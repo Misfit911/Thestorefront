@@ -52,22 +52,32 @@ export async function readStaffContext(scope: StaffCookieScope = "platform"): Pr
   return staffByTokenHash(sha256Hex(token));
 }
 
-export async function setStaffCookie(token: string, remember = false, scope: Exclude<StaffCookieScope, "either"> = "platform") {
-  const jar = await cookies();
-  jar.set(cookieFor(scope), token, {
+export async function setStaffCookie(
+  token: string,
+  remember = false,
+  scope: Exclude<StaffCookieScope, "either"> = "platform",
+  response?: NextResponse,
+) {
+  const options = {
     httpOnly: true,
-    sameSite: "strict",
+    sameSite: "lax" as const,
     secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: 60 * 60 * 24 * (remember ? 30 : 1),
-  });
+  };
+  if (response) {
+    response.cookies.set(cookieFor(scope), token, options);
+    return;
+  }
+  const jar = await cookies();
+  jar.set(cookieFor(scope), token, options);
 }
 
 export async function clearStaffCookie(scope: Exclude<StaffCookieScope, "either"> = "platform") {
   const jar = await cookies();
   const name = cookieFor(scope);
   const token = jar.get(name)?.value;
-  jar.delete(name);
+  jar.set(name, "", { path: "/", maxAge: 0 });
   return token ?? null;
 }
 

@@ -264,13 +264,13 @@ export async function linkGoogleAccount(identity: GoogleIdentity, scope: { shop:
   }
   if (scope.shop && !rows.some((row) => row.googleSub === identity.sub)) {
     const byEmail = rows.filter((row) => row.email.toLowerCase() === identity.email && !row.disabledAt);
-    if (byEmail.length > 1) return { decision: "choose" as const, user: null };
+    if (byEmail.length > 1) return { decision: "choose" as const, user: null, choices: byEmail.map((row) => ({ userId: row.id, storeId: row.storeId!, name: row.fullName, email: row.email })) };
   }
   const decision = googleLinkDecision(rows, identity);
-  if (decision === "unknown" || decision === "disabled" || decision === "conflict") return { decision, user: null };
+  if (decision === "unknown" || decision === "disabled" || decision === "conflict") return { decision, user: null, choices: [] as { userId: string; storeId: string; name: string; email: string }[] };
   const user =
     decision === "match-sub" ? rows.find((row) => row.googleSub === identity.sub) : rows.find((row) => row.email.toLowerCase() === identity.email);
-  if (!user) return { decision: "unknown" as const, user: null };
+  if (!user) return { decision: "unknown" as const, user: null, choices: [] as { userId: string; storeId: string; name: string; email: string }[] };
   if (decision === "link-email" || !user.emailVerifiedAt) {
     await db
       .update(staffUsers)
@@ -283,6 +283,7 @@ export async function linkGoogleAccount(identity: GoogleIdentity, scope: { shop:
   return {
     decision,
     user: { id: user.id, role: user.role as StaffRole, storeId: user.storeId, email: user.email, fullName: user.fullName },
+    choices: [] as { userId: string; storeId: string; name: string; email: string }[],
   };
 }
 
