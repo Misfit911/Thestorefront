@@ -633,6 +633,8 @@ function ServiceBookingFlow({ product }: { product: Product }) {
 
   return (
     <form onSubmit={(event) => void submit(event)} className="space-y-4">
+      <h2 className="text-lg font-semibold text-ink">Book service</h2>
+
       <div className="flex items-center justify-between text-xs text-muted">
         <span className="font-medium text-ink">Step {step} of 3</span>
         <span>
@@ -770,6 +772,7 @@ function ServiceBookingFlow({ product }: { product: Product }) {
         </div>
       ) : null}
     </form>
+
   );
 }
 

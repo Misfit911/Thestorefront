@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import type { NextResponse } from "next/server";
 import { ADMIN_COOKIE, readStoreSession, STORE_ADMIN_COOKIE, verifyPlatformSession } from "@/lib/auth";
 import { COMMERCE_COOKIE, STAFF_COOKIE, sha256Hex } from "@/lib/ai-studio/crypto";
 import { canGenerate, canManageAiSettings, type StaffRole } from "@/lib/ai-studio/roles";

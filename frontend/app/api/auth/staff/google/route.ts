@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   const shopName = url.searchParams.get("shopName")?.trim() ?? "";
   const studio = await readStudioContext();
   if (signup && shopName.length < 2) return NextResponse.redirect(new URL("/studio?staffError=shop", authOrigin(request)));
-  if (!studio && !signup && !signin) return NextResponse.redirect(new URL("/admin/login", authOrigin(request)));
+  if (!studio && !signup && !signin) return NextResponse.redirect(new URL("/studio", authOrigin(request)));
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const secret = process.env.SESSION_SECRET;
   if (!clientId || !process.env.GOOGLE_CLIENT_SECRET || !secret) {
