@@ -48,7 +48,6 @@ export async function GET(request: Request) {
   const shopFlow = saved?.studio === "signup" || saved?.studio === "signin" || saved?.studio === "store";
   const returnTo = saved?.returnTo ?? (shopFlow ? "/studio" : "/admin?tab=ai-studio");
   const origin = authOrigin(request);
-  console.info("[staff-google] callback", { host: url.host, origin, shopFlow, hasState: Boolean(saved) });
   if (!secret || !clientId || !clientSecret || !saved) return back(returnTo, "google", origin);
   if (!saved.state || url.searchParams.get("state") !== saved.state || url.searchParams.get("error")) {
     return back(returnTo, "google", origin);
@@ -86,7 +85,6 @@ export async function GET(request: Request) {
         url.searchParams.set("email", identity.email);
         // pass shops as base64 payload (no secrets) for UI picker
         url.searchParams.set("shops", Buffer.from(JSON.stringify(shops)).toString("base64url"));
-        console.info("[staff-google] multi-shop choose", { count: shops.length });
         const res = NextResponse.redirect(url);
         res.cookies.delete(GOOGLE_STATE_COOKIE);
         return res;
@@ -118,7 +116,6 @@ export async function GET(request: Request) {
       const redirect = NextResponse.redirect(new URL(`/${created.slug}/studio`, origin));
       redirect.cookies.delete(GOOGLE_STATE_COOKIE);
       await setStaffCookie(session.token, false, "commerce", redirect);
-      console.info("[staff-google] signup session created", { shopFlow, host: url.host, dest: `/${created.slug}/studio` });
       return redirect;
     }
     if (!user) return back(shopFlow ? "/studio" : returnTo, linked.decision === "unknown" ? "unknown" : "denied", origin);
@@ -137,7 +134,6 @@ export async function GET(request: Request) {
     const redirect = NextResponse.redirect(new URL(destination, origin));
     redirect.cookies.delete(GOOGLE_STATE_COOKIE);
     await setStaffCookie(session.token, false, user.storeId ? "commerce" : "platform", redirect);
-    console.info("[staff-google] session created", { shopFlow, host: url.host, dest: destination, scope: user.storeId ? "commerce" : "platform" });
     return redirect;
   } catch {
     console.error("staff google");

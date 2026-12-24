@@ -214,6 +214,18 @@ export async function updateStoreAction(input: unknown) {
   }
 }
 
+export async function setStoreDirectoryVisibleAction(storeId: string, visible: boolean) {
+  await requirePlatform();
+  if (!storeId || typeof visible !== "boolean") return { error: "Check the shop" };
+  try {
+    const slug = await updateStoreRegistry({ id: storeId, directoryVisible: visible });
+    refresh(slug);
+    return { ok: true as const };
+  } catch (error) {
+    return editError(error, "The shop visibility could not be updated");
+  }
+}
+
 export async function deleteStoreAction(id: string) {
   await requirePlatform();
   try {

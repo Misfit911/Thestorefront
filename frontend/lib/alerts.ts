@@ -121,7 +121,31 @@ export async function markStockAlertSeen(id: string) {
   await db.update(stockAlerts).set({ seenAt: new Date() }).where(and(eq(stockAlerts.id, id), isNull(stockAlerts.seenAt)));
 }
 
+const ALERTS_INTERVAL_MS = 5 * 60 * 1000;
+
+const globalForAlerts = globalThis as unknown as {
+  alertsLastRunAt?: number;
+  alertsInFlight?: Promise<void>;
+};
+
 export async function runDueAlerts() {
+  const now = Date.now();
+  if (globalForAlerts.alertsInFlight) return globalForAlerts.alertsInFlight;
+  if (globalForAlerts.alertsLastRunAt && now - globalForAlerts.alertsLastRunAt < ALERTS_INTERVAL_MS) {
+    return;
+  }
+  const job = executeDueAlerts()
+    .then(() => {
+      globalForAlerts.alertsLastRunAt = Date.now();
+    })
+    .finally(() => {
+      globalForAlerts.alertsInFlight = undefined;
+    });
+  globalForAlerts.alertsInFlight = job;
+  return job;
+}
+
+async function executeDueAlerts() {
   const shopRows = await db.select().from(stores);
   for (const store of shopRows) {
     const next = nextSubscriptionStatus(store.subscriptionStatus, store.trialEndsAt);

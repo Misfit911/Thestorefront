@@ -18,22 +18,27 @@ export default async function StoreAdminPage({ params, searchParams }: { params:
   if (!session || session.storeId !== store.id || session.slug !== store.slug || !store.adminAccessEnabled) {
     redirect(`/${slug}/admin/login${store.adminAccessEnabled ? "" : "?disabled=1"}`);
   }
+  let data: Awaited<ReturnType<typeof getAdminCatalog>>;
+  let alerts: Awaited<ReturnType<typeof listUnseenStockAlerts>>;
+  let placedCount: number;
+  let orderStats: Awaited<ReturnType<typeof storeOrderStats>>;
   try {
-    await runDueAlerts();
-    const [data, alerts, placedCount, orderStats] = await Promise.all([
+    // Background alerts must never take this studio offline.
+    await runDueAlerts().catch((error) => console.error("Stock alerts failed", error));
+    [data, alerts, placedCount, orderStats] = await Promise.all([
       getAdminCatalog(store.id),
       listUnseenStockAlerts(store.id),
       countPlacedOrders(store.id),
       storeOrderStats(store.id),
     ]);
-    return <Studio mode="store" platform={{ companyName: store.companyName, logo: store.logo }} stores={[]} data={data} alerts={alerts} placedCount={placedCount} orderStats={orderStats} initialTab={tab} />;
   } catch (error) {
-    console.error(error);
+    console.error("Store studio load failed", error);
     return (
       <main className="mx-auto max-w-md px-6 py-24 text-center">
-        <h1 className="text-2xl font-medium">Studio is not ready</h1>
-        <p className="mt-3 text-sm text-muted">The database needs to be migrated before this studio can open.</p>
+        <h1 className="text-2xl font-medium">Studio could not load</h1>
+        <p className="mt-3 text-sm text-muted">The database is temporarily unavailable. Refresh the page to try again.</p>
       </main>
     );
   }
+  return <Studio mode="store" platform={{ companyName: store.companyName, logo: store.logo }} stores={[]} data={data} alerts={alerts} placedCount={placedCount} orderStats={orderStats} initialTab={tab} />;
 }

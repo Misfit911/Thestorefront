@@ -29,6 +29,7 @@ import {
   saveStorePromptAction,
   sendNoticeAction,
   setProductActiveAction,
+  setStoreDirectoryVisibleAction,
   setVariantQuantityAction,
   storeLogoutAction,
   updateStoreAction,
@@ -445,12 +446,64 @@ export function StorePromptForm({ data }: { data: StorefrontPayload }) {
   );
 }
 
+function StoreDirectoryToggle({ store }: { store: ManagedStore }) {
+  const router = useRouter();
+  const [visible, setVisible] = useState(store.directoryVisible);
+  const [syncedVisible, setSyncedVisible] = useState(store.directoryVisible);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (store.directoryVisible !== syncedVisible) {
+    setSyncedVisible(store.directoryVisible);
+    setVisible(store.directoryVisible);
+  }
+
+  async function toggle() {
+    if (busy) return;
+    const next = !visible;
+    setVisible(next);
+    setError(null);
+    setBusy(true);
+    try {
+      const result = await setStoreDirectoryVisibleAction(store.id, next);
+      if ("error" in result) {
+        setVisible(!next);
+        setError(result.error ?? "Could not update visibility");
+      } else {
+        router.refresh();
+      }
+    } catch {
+      setVisible(!next);
+      setError("Could not update visibility");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex shrink-0 items-center gap-2 text-sm">
+      <span className="text-muted">{visible ? "Shown" : "Hidden"} in /shops</span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={visible}
+        aria-label={`Show ${store.companyName} in /shops`}
+        disabled={busy}
+        onClick={() => void toggle()}
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${visible ? "bg-ink" : "bg-line"}`}
+      >
+        <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${visible ? "translate-x-5" : "translate-x-0.5"}`} />
+      </button>
+      {error ? <span className="text-xs text-sale">{error}</span> : null}
+    </div>
+  );
+}
+
 function StoresPanel({ stores }: { stores: ManagedStore[] }) {
   return (
     <div className="space-y-4">
       <StoreRegistryForm />
       {stores.map((store) => (
-        <Accordion key={store.id} title={store.companyName}>
+        <Accordion key={store.id} title={store.companyName} action={<StoreDirectoryToggle store={store} />}>
           <StoreRegistryForm store={store} />
         </Accordion>
       ))}

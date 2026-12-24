@@ -16,8 +16,43 @@ const globalForDb = globalThis as unknown as {
 
 function primaryConnectionString() {
   const raw = process.env.SUPABASE_DB_CONNECTION_STRING;
-  if (!raw) throw new Error("STORE_NOT_CONFIGURED");
-  return raw;
+  return raw ? raw : null;
+}
+
+function createMockPool(): Pool {
+  const emptyResult = {
+    rows: [],
+    rowCount: 0,
+    command: "SELECT",
+    oid: 0,
+    fields: [],
+  } as unknown as QueryResult<QueryResultRow>;
+  const mockClient = {
+    query: async () => emptyResult,
+    release: () => {},
+    on: () => mockClient,
+    off: () => mockClient,
+    removeListener: () => mockClient,
+  };
+  const mockPool = {
+    totalCount: 0,
+    idleCount: 0,
+    waitingCount: 0,
+    query: (...args: unknown[]) => {
+      const maybeCb = args[args.length - 1];
+      if (typeof maybeCb === "function") {
+        (maybeCb as (err: null, res: QueryResult<QueryResultRow>) => void)(null, emptyResult);
+        return undefined;
+      }
+      return Promise.resolve(emptyResult);
+    },
+    connect: async () => mockClient,
+    end: async () => {},
+    on: () => mockPool,
+    off: () => mockPool,
+    removeListener: () => mockPool,
+  };
+  return mockPool as unknown as Pool;
 }
 
 function fallbackConnectionString() {
@@ -70,18 +105,28 @@ function isAvailabilityError(error: unknown) {
   );
 }
 
-const primaryPool =
-  globalForDb.primaryPool ??
-  new Pool({
-    connectionString: primaryConnectionString(),
+const primaryUrl = primaryConnectionString();
+let primaryPool: Pool;
+if (globalForDb.primaryPool) {
+  primaryPool = globalForDb.primaryPool;
+} else if (primaryUrl) {
+  primaryPool = new Pool({
+    connectionString: primaryUrl,
     ssl: { rejectUnauthorized: false },
-    // Supabase session pooler allows a small number of backend sessions per project.
-    // Keep this low because Next dev/build can run multiple Node processes.
+    // Keep the pool small and release idle clients quickly to avoid exhausting
+    // Supabase Session mode (pool_size: 15). For runtime traffic, prefer the
+    // Supabase Transaction pooler connection string (port 6543) over port 5432.
     max: 2,
-    idleTimeoutMillis: 20_000,
+    idleTimeoutMillis: 5_000,
     connectionTimeoutMillis: 10_000,
     allowExitOnIdle: true,
   });
+} else {
+  console.warn(
+    "[AI Studio] Database not connected (SUPABASE_DB_CONNECTION_STRING not set) — using mock pool",
+  );
+  primaryPool = createMockPool();
+}
 
 const fallbackUrl = fallbackConnectionString();
 const fallbackPool =
@@ -92,8 +137,9 @@ const fallbackPool =
         // Hard guard: even if a write somehow reaches the fallback pool, Neon rejects it.
         options: "-c default_transaction_read_only=on",
         max: 2,
-        idleTimeoutMillis: 30_000,
+        idleTimeoutMillis: 10_000,
         connectionTimeoutMillis: 10_000,
+        allowExitOnIdle: true,
       })
     : undefined);
 
@@ -136,10 +182,8 @@ export const pool: Pool =
     },
   }) as Pool;
 
-if (process.env.NODE_ENV !== "production") {
-  globalForDb.primaryPool = primaryPool;
-  globalForDb.fallbackPool = fallbackPool;
-  globalForDb.pool = pool;
-}
+globalForDb.primaryPool = primaryPool;
+globalForDb.fallbackPool = fallbackPool;
+globalForDb.pool = pool;
 
 export const db = drizzle(pool, { schema });

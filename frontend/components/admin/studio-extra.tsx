@@ -11,14 +11,17 @@ import { planOffer } from "@/lib/plans";
 import { CUSTOMS_SLUG } from "@/lib/stores";
 import { IconDownload } from "@/components/storefront/icons";
 
-export function Accordion({ title, children, inset = false }: { title: string; children: React.ReactNode; inset?: boolean }) {
+export function Accordion({ title, children, inset = false, action }: { title: string; children: React.ReactNode; inset?: boolean; action?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <section className={inset ? "overflow-hidden rounded-xl border border-line bg-canvas text-ink" : "overflow-hidden rounded-2xl bg-white text-ink"}>
-      <button type="button" aria-expanded={open} className="flex w-full items-center justify-between px-4 py-4 text-left text-lg font-medium" onClick={() => setOpen((value) => !value)}>
-        <span>{title}</span>
-        <span aria-hidden="true">{open ? "–" : "+"}</span>
-      </button>
+      <div className="flex items-center gap-2">
+        <button type="button" aria-expanded={open} className="flex flex-1 items-center justify-between px-4 py-4 text-left text-lg font-medium" onClick={() => setOpen((value) => !value)}>
+          <span>{title}</span>
+          <span aria-hidden="true">{open ? "–" : "+"}</span>
+        </button>
+        {action ? <div className="pr-4">{action}</div> : null}
+      </div>
       <div className={open ? "border-t border-line px-4 py-4" : "hidden"}>
         {children}
         {open ? (
