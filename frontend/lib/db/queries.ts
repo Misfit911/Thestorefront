@@ -25,6 +25,7 @@ import { shopMethods } from "@/lib/shop-methods";
 import { ensureCustomsStore } from "@/lib/db/customs-store";
 import { ensureCustomsContent, ensureStoreContent, loadFooter, loadHelp } from "@/lib/db/store-content";
 import { CUSTOMS_SLUG, isPublicSubscription } from "@/lib/stores";
+import { isCountry } from "@/lib/industries";
 import { readServiceMeta } from "@/lib/services";
 import { normalizeSocialCaptions } from "@/lib/social-captions";
 import type { Gender, Product, StorefrontPayload, StoreSettings } from "@/lib/types";
@@ -43,6 +44,7 @@ export type ManagedStore = {
   freeDeliveryThresholdCents: number;
   subscriptionStatus: string;
   adminAccessEnabled: boolean;
+  directoryVisible: boolean;
   phone: string;
   email: string;
   location: string;
@@ -84,6 +86,7 @@ export type DirectoryStore = {
   companyName: string;
   logo: string;
   description: string;
+  country: "KE" | "GB";
 };
 
 function methodInput(row: typeof stores.$inferSelect) {
@@ -166,6 +169,7 @@ function mapStore(row: typeof stores.$inferSelect): ManagedStore {
     freeDeliveryThresholdCents: row.freeDeliveryThresholdCents,
     subscriptionStatus: row.subscriptionStatus,
     adminAccessEnabled: row.adminAccessEnabled,
+    directoryVisible: row.directoryVisible ?? true,
     phone: row.phone,
     email: row.email,
     location: row.location,
@@ -231,12 +235,13 @@ export async function listManageStores() {
 export async function listDirectoryStores(): Promise<DirectoryStore[]> {
   const rows = await listManageStores();
   return rows
-    .filter((store) => isPublicSubscription(store.subscriptionStatus, store.trialEndsAt))
+    .filter((store) => store.directoryVisible && isPublicSubscription(store.subscriptionStatus, store.trialEndsAt))
     .map((store) => ({
       slug: store.slug,
       companyName: store.companyName,
       logo: store.logo,
       description: store.description,
+      country: isCountry(store.country) ? store.country : "KE",
     }));
 }
 

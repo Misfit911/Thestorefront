@@ -1586,7 +1586,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
               ) : (
                 <button type="button" disabled={bulkAction !== null} className="h-11 rounded-full border border-line px-4 text-sm disabled:opacity-50" onClick={() => void saveAllDrafts()}>{bulkAction === "save-all" ? "Saving…" : "Save all as drafts"}</button>
               )}
-              {leaveReady ? null : <a className="inline-flex h-11 items-center rounded-full bg-ink px-4 text-sm text-[#07111f]" href={leaveHref}>Leave without saving</a>}
+              {leaveReady ? null : <a className="inline-flex h-11 items-center rounded-full bg-ink px-4 text-sm text-canvas" href={leaveHref}>Leave without saving</a>}
             </div>
           </div>
         </div>

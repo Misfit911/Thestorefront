@@ -22,6 +22,7 @@ export const stores = pgTable("stores", {
   freeDeliveryThresholdCents: integer("free_delivery_threshold_cents").notNull(),
   subscriptionStatus: text("subscription_status").notNull().default("trial"),
   adminAccessEnabled: boolean("admin_access_enabled").notNull().default(true),
+  directoryVisible: boolean("directory_visible").notNull().default(true),
   passwordHash: text("password_hash"),
   phone: text("phone").notNull().default(""),
   email: text("email").notNull().default(""),

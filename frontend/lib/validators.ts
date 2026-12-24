@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { GENDERS } from "@/lib/types";
 import { normalizeGbPhone, normalizeKePhone } from "@/lib/phone";
-import { variantLabels, variantRules } from "@/lib/industries";
+import { COUNTRIES, INDUSTRIES, variantLabels, variantRules } from "@/lib/industries";
 import { validateDetailValue } from "@/lib/commerce/draft";
 import { isValidStoreSlug, MAX_PRODUCT_IMAGES } from "@/lib/stores";
 import { serviceMetaSchema } from "@/lib/services";
@@ -298,6 +298,7 @@ const storeFields = {
   freeDeliveryThresholdKes: z.number().min(0).max(10_000_000).default(0),
   subscriptionStatus: z.enum(["trial", "active", "past_due", "cancelled"]).default("trial"),
   adminAccessEnabled: z.boolean().default(true),
+  directoryVisible: z.boolean().default(true),
   plan: z.enum(["link", "growth", "custom"]).default("link"),
   phone: z.string().trim().max(30).default(""),
   email: z.string().trim().max(200).default(""),
@@ -306,8 +307,8 @@ const storeFields = {
   hoursOpen: z.string().trim().default("09:00"),
   hoursClose: z.string().trim().default("18:00"),
   setupPaid: z.boolean().default(false),
-  industry: z.string().trim().default("apparel"),
-  country: z.string().trim().default("KE"),
+  industry: z.enum(INDUSTRIES).default("apparel"),
+  country: z.enum(COUNTRIES).default("KE"),
   instagramUserId: z.string().trim().max(200).default(""),
   instagramAccessToken: z.string().trim().max(500).default(""),
   facebookPageId: z.string().trim().max(120).default(""),

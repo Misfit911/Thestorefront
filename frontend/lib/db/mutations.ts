@@ -23,7 +23,7 @@ import {
 } from "@/lib/db/schema";
 import { sealInstagramUserId, sealSecret } from "@/lib/commerce/instagram";
 import { mergeProductDetails } from "@/lib/commerce/draft";
-import { departmentCatalogue, departmentLimit, marketFor } from "@/lib/industries";
+import { departmentCatalogue, departmentLimit, isIndustry, marketFor } from "@/lib/industries";
 import { planOffer, productCap, trialEndFrom } from "@/lib/plans";
 import { deleteObject } from "@/lib/storage";
 import { ensureCustomsStore } from "@/lib/db/customs-store";
@@ -77,6 +77,7 @@ export async function createStore(input: {
   freeDeliveryThresholdKes: number;
   subscriptionStatus: string;
   adminAccessEnabled: boolean;
+  directoryVisible?: boolean;
   password: string;
   plan?: string;
   phone?: string;
@@ -112,6 +113,7 @@ export async function createStore(input: {
     freeDeliveryThresholdCents: kesToCents(input.freeDeliveryThresholdKes),
     subscriptionStatus: input.subscriptionStatus,
     adminAccessEnabled: input.adminAccessEnabled,
+    directoryVisible: input.directoryVisible ?? true,
     passwordHash: await hashPassword(input.password),
     phone: input.phone ?? "",
     email: input.email ?? "",
@@ -120,7 +122,7 @@ export async function createStore(input: {
     hoursOpen: input.hoursOpen ?? "09:00",
     hoursClose: input.hoursClose ?? "18:00",
     plan: input.plan ?? "link",
-    industry: input.industry || "apparel",
+    industry: isIndustry(input.industry ?? "") ? input.industry : "apparel",
     catalogueReady: false,
     country: input.country || "KE",
     currency: input.currency || "KES",
@@ -155,6 +157,7 @@ export async function updateStoreRegistry(input: {
   freeDeliveryThresholdKes?: number;
   subscriptionStatus?: string;
   adminAccessEnabled?: boolean;
+  directoryVisible?: boolean;
   password?: string;
   plan?: string;
   phone?: string;
@@ -173,6 +176,7 @@ export async function updateStoreRegistry(input: {
 }) {
   const [current] = await db.select().from(stores).where(eq(stores.id, input.id)).limit(1);
   if (!current) throw new StoreEditError("Store was not found");
+  if (input.industry && !isIndustry(input.industry)) throw new StoreEditError("Choose a valid industry");
   if (input.slug !== undefined && input.slug !== current.slug) {
     if (!isValidStoreSlug(input.slug)) throw new StoreEditError("Use a path of letters, numbers, hyphens, or underscores");
     const [taken] = await db.select({ id: stores.id }).from(stores).where(eq(stores.slug, input.slug)).limit(1);
@@ -191,6 +195,7 @@ export async function updateStoreRegistry(input: {
   if (input.freeDeliveryThresholdKes !== undefined) set.freeDeliveryThresholdCents = kesToCents(input.freeDeliveryThresholdKes);
   if (input.subscriptionStatus !== undefined) set.subscriptionStatus = input.subscriptionStatus;
   if (input.adminAccessEnabled !== undefined) set.adminAccessEnabled = input.adminAccessEnabled;
+  if (input.directoryVisible !== undefined) set.directoryVisible = input.directoryVisible;
   if (input.password) set.passwordHash = await hashPassword(input.password);
   if (input.plan !== undefined) set.plan = input.plan;
   if (input.phone !== undefined) set.phone = input.phone;
