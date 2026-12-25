@@ -54,10 +54,16 @@ export function CommerceShell({
   const [industry, setIndustry] = useState(initialIndustry);
   const [catalogueReady, setCatalogueReady] = useState(initialCatalogueReady);
   const [message, setMessage] = useState("Checking your plan…");
+  const messageRef = useRef(message);
+  const [pollError, setPollError] = useState<{ status: number; message: string } | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [batch, setBatch] = useState<{ id: string; done: number; total: number; status: string } | null>(null);
   const [badges, setBadges] = useState({ orders: 0, alerts: 0 });
   const base = `/${slug}/studio`;
   const badgeFor = (path: string) => (path === "/orders" ? badges.orders : path === "/alerts" ? badges.alerts : 0);
+  useEffect(() => {
+    messageRef.current = message;
+  }, [message]);
 
   useEffect(() => {
     setLight(window.localStorage.getItem("studio-theme") === "light");
@@ -126,44 +132,123 @@ export function CommerceShell({
 
   useEffect(() => {
     let stop = false;
-    async function load() {
-      const response = await fetch(`/api/studio/${slug}`);
-      if (!response.ok) return;
-      const json = (await response.json()) as {
-        shop?: { id: string; name: string; logo: string; industry?: string; catalogueReady?: boolean };
-        capacity?: { message: string };
-        batch?: { id: string; done: number; total: number; status: string } | null;
-        badges?: { orders?: number; alerts?: number };
-      };
+    let timer: number | undefined;
+    let controller: AbortController | null = null;
+    let inFlight = false;
+    let failures = 0;
+
+    function schedule(delayMs: number) {
       if (stop) return;
-      if (json.shop) {
-        const nextShop = { id: json.shop.id || "", name: json.shop.name || "Studio", logo: json.shop.logo || "" };
-        setShop(nextShop);
-        if (json.shop.industry) setIndustry(json.shop.industry);
-        if (typeof json.shop.catalogueReady === "boolean") setCatalogueReady(json.shop.catalogueReady);
-        window.localStorage.setItem(`commerce-studio:${slug}`, JSON.stringify({ ...nextShop, message: json.capacity?.message ?? message }));
-      }
-      if (json.capacity?.message) setMessage((current) => (current === json.capacity?.message ? current : json.capacity!.message));
-      if (json.badges) {
-        setBadges({
-          orders: typeof json.badges.orders === "number" ? json.badges.orders : 0,
-          alerts: typeof json.badges.alerts === "number" ? json.badges.alerts : 0,
-        });
-      }
-      const nextBatch = json.batch ?? null;
-      setBatch((current) => {
-        if (!nextBatch) return current ? null : current;
-        if (current && current.id === nextBatch.id && current.status === nextBatch.status && current.done === nextBatch.done && current.total === nextBatch.total) return current;
-        return nextBatch;
-      });
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => void load(), delayMs);
     }
+
+    async function load() {
+      if (stop || inFlight) return;
+      inFlight = true;
+      controller = new AbortController();
+      try {
+        const response = await fetch(`/api/studio/${encodeURIComponent(slug)}`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        if (stop) return;
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403 || response.status === 404) {
+            setPollError({
+              status: response.status,
+              message:
+                response.status === 401
+                  ? "Your session expired. Sign in again."
+                  : response.status === 403
+                    ? "This account cannot access this shop."
+                    : "This shop could not be found.",
+            });
+            return;
+          }
+          failures += 1;
+          setPollError({
+            status: response.status,
+            message: "Unable to refresh shop status right now. Retrying…",
+          });
+          schedule(Math.min(60_000, 8_000 * 2 ** Math.min(failures, 3)));
+          return;
+        }
+
+        const json = (await response.json().catch(() => null)) as {
+          shop?: { id: string; name: string; logo: string; industry?: string; catalogueReady?: boolean };
+          capacity?: { message: string };
+          batch?: { id: string; done: number; total: number; status: string } | null;
+          badges?: { orders?: number; alerts?: number };
+          degraded?: boolean;
+        } | null;
+        if (stop || !json) {
+          failures += 1;
+          schedule(Math.min(60_000, 8_000 * 2 ** Math.min(failures, 3)));
+          return;
+        }
+
+        failures = 0;
+        setPollError(json.degraded ? { status: 206, message: "Some live counts are temporarily delayed." } : null);
+        if (json.shop) {
+          const nextShop = { id: json.shop.id || "", name: json.shop.name || "Studio", logo: json.shop.logo || "" };
+          setShop(nextShop);
+          if (json.shop.industry) setIndustry(json.shop.industry);
+          if (typeof json.shop.catalogueReady === "boolean") setCatalogueReady(json.shop.catalogueReady);
+          try {
+            window.localStorage.setItem(
+              `commerce-studio:${slug}`,
+              JSON.stringify({ ...nextShop, message: json.capacity?.message ?? messageRef.current }),
+            );
+          } catch {
+            // Ignore storage quota/privacy failures.
+          }
+        }
+        if (json.capacity?.message) {
+          const nextMessage = json.capacity.message;
+          setMessage((current) => (current === nextMessage ? current : nextMessage));
+        }
+        if (json.badges) {
+          setBadges({
+            orders: typeof json.badges.orders === "number" ? json.badges.orders : 0,
+            alerts: typeof json.badges.alerts === "number" ? json.badges.alerts : 0,
+          });
+        }
+        const nextBatch = json.batch ?? null;
+        setBatch((current) => {
+          if (!nextBatch) return current ? null : current;
+          if (
+            current &&
+            current.id === nextBatch.id &&
+            current.status === nextBatch.status &&
+            current.done === nextBatch.done &&
+            current.total === nextBatch.total
+          ) {
+            return current;
+          }
+          return nextBatch;
+        });
+        schedule(8_000);
+      } catch (error) {
+        if (stop || (error instanceof Error && error.name === "AbortError")) return;
+        failures += 1;
+        setPollError({
+          status: 0,
+          message: "Connection issue while refreshing shop status. Retrying…",
+        });
+        schedule(Math.min(60_000, 8_000 * 2 ** Math.min(failures, 3)));
+      } finally {
+        inFlight = false;
+      }
+    }
+
     void load();
-    const timer = window.setInterval(() => void load(), 8000);
     return () => {
       stop = true;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
+      controller?.abort();
     };
-  }, [slug]);
+  }, [slug, retryNonce]);
 
   useEffect(() => {
     const node = mainRef.current;
@@ -352,6 +437,24 @@ export function CommerceShell({
         ref={mainRef}
         className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-28 pt-20 lg:pb-8"
       >
+        {pollError ? (
+          <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs text-muted">
+            <span>{pollError.message}</span>
+            {pollError.status === 401 ? (
+              <Link href="/studio" className="font-medium underline underline-offset-4 text-ink">
+                Sign in
+              </Link>
+            ) : pollError.status !== 403 && pollError.status !== 404 ? (
+              <button
+                type="button"
+                className="font-medium underline underline-offset-4 text-ink"
+                onClick={() => setRetryNonce((value) => value + 1)}
+              >
+                Retry now
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {children}
         <p className="mt-8 border-t border-line pt-4 text-xs text-muted">
           Spot an issue? Send a screenshot / recording and a quick note to our {" "}
@@ -421,9 +524,24 @@ function StudioInstall({ slug, storeId }: { slug: string; storeId: string }) {
           setNote("Notifications are on");
           return;
         }
-        const prompt = (window as Window & { deferredInstall?: { prompt: () => Promise<void> } }).deferredInstall;
-        if (prompt) void prompt.prompt().then(() => subscribe());
-        else void subscribe();
+        const win = window as Window & {
+          deferredInstall?: { prompt: () => Promise<void>; userChoice?: Promise<{ outcome: "accepted" | "dismissed" }> };
+        };
+        const prompt = win.deferredInstall;
+        if (!prompt) {
+          void subscribe();
+          return;
+        }
+        win.deferredInstall = undefined;
+        void prompt
+          .prompt()
+          .then(async () => {
+            const choice = prompt.userChoice ? await prompt.userChoice : { outcome: "accepted" as const };
+            if (choice.outcome === "accepted") await subscribe();
+          })
+          .catch(() => {
+            setNote("Install prompt could not open");
+          });
       }}><Download className="h-4 w-4" /></button>
       <button type="button" className="hidden h-11 rounded-full border border-line px-3 text-xs sm:inline" onClick={() => {
         void fetch(`/api/studio/${slug}/push-test`, { method: "POST" }).then(async (response) => {

@@ -10,14 +10,53 @@ import { useActionLocks } from "@/lib/commerce/lock";
 
 const pageCache = new Map<string, { at: number; value: unknown }>();
 
+class StudioFetchError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function load<T>(url: string): Promise<T> {
   const hit = pageCache.get(url);
   if (hit && Date.now() - hit.at < 15_000) return hit.value as T;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error("Could not load this page");
+  const response = await fetch(url, { cache: "no-store" });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { error?: string };
+    const message =
+      body.error ||
+      (response.status === 401
+        ? "Please sign in to Studio again."
+        : response.status === 403
+          ? "This account cannot open this shop."
+          : response.status === 404
+            ? "This shop was not found."
+            : "Could not load this page right now.");
+    throw new StudioFetchError(response.status, message);
+  }
   const value = (await response.json()) as T;
   pageCache.set(url, { at: Date.now(), value });
   return value;
+}
+
+function LoadErrorState({ message, status, onRetry }: { message: string; status?: number; onRetry: () => void }) {
+  return (
+    <div role="alert" className="space-y-3 rounded-xl border border-line p-4 text-sm">
+      <p>{message}</p>
+      <div className="flex flex-wrap gap-2">
+        {status === 401 ? (
+          <Link href="/studio" className="inline-flex h-10 items-center rounded-full bg-ink px-4 text-xs text-canvas">
+            Sign in
+          </Link>
+        ) : (
+          <button type="button" className="h-10 rounded-full border border-line px-4 text-xs" onClick={onRetry}>
+            Try again
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function forget(slug: string) {
@@ -41,8 +80,36 @@ function Pager({ page, pageSize, total, onPage }: { page: number; pageSize: numb
 
 export function OverviewView({ slug }: { slug: string }) {
   const [data, setData] = useState<{ capacity: { message: string }; counts: { total: number; active: number; drafts: number; low: number; publishedThisMonth: number; inventoryValue: number; instagramPosts: number; facebookPosts: number }; shop: { name: string; currency?: string; timezone?: string }; activity: { id: string; productName: string; type: string; status: string; detail: string; createdAt: string }[] } | null>(null);
+  const [error, setError] = useState<{ message: string; status?: number } | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
   const [page, setPage] = useState(1);
-  useEffect(() => { void load<NonNullable<typeof data>>(`/api/studio/${slug}`).then(setData).catch(() => undefined); }, [slug]);
+  useEffect(() => {
+    let cancelled = false;
+    void load<NonNullable<typeof data>>(`/api/studio/${encodeURIComponent(slug)}`)
+      .then((value) => {
+        if (!cancelled) {
+          setError(null);
+          setData(value);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError({
+            message: err instanceof Error ? err.message : "Could not load overview.",
+            status: err instanceof StudioFetchError ? err.status : undefined,
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [slug, retryTick]);
+  function retryOverview() {
+    setError(null);
+    forget(slug);
+    setRetryTick((tick) => tick + 1);
+  }
+  if (error && !data) return <LoadErrorState message={error.message} status={error.status} onRetry={retryOverview} />;
   if (!data) return <p className="text-sm text-muted">Loading…</p>;
   const money = formatMoney(data.counts.inventoryValue, data.shop.currency || "KES");
   const cards = [
@@ -259,10 +326,15 @@ export function InventoryView({ slug }: { slug: string }) {
   const [page, setPage] = useState(1);
   const [stockFor, setStockFor] = useState<string | null>(null);
   async function reload(nextPage = page) {
+    setError(null);
     const params = new URLSearchParams({ q: query, status, category, sort, page: String(nextPage), pageSize: "20" });
-    setData(await load(`/api/studio/${slug}/inventory?${params}`));
+    setData(await load(`/api/studio/${encodeURIComponent(slug)}/inventory?${params}`));
   }
-  useEffect(() => { void reload(1).catch(() => undefined); }, [slug, query, status, category, sort]);
+  useEffect(() => {
+    void reload(1).catch((err) => {
+      setError(err instanceof Error ? err.message : "Could not load inventory.");
+    });
+  }, [slug, query, status, category, sort]);
   async function updateStock(row: Row, quantity: number) {
     const response = await fetch(`/api/studio/${slug}/products`, {
       method: "POST",
@@ -278,6 +350,7 @@ export function InventoryView({ slug }: { slug: string }) {
       await reload();
     }
   }
+  if (!data && error) return <LoadErrorState message={error} onRetry={() => void reload(1).catch((err) => setError(err instanceof Error ? err.message : "Could not load inventory."))} />;
   if (!data) return <p className="text-sm text-muted">Loading inventory…</p>;
   return (
     <div className="space-y-4">
@@ -354,10 +427,13 @@ export function ChannelsView({ slug, mode = "social" }: { slug: string; mode?: "
   const [status, setStatus] = useState("all");
   const [page, setPage] = useState(1);
   async function reload(nextPage = page) {
+    setError(null);
     const params = new URLSearchParams({ q: query, provider, status, page: String(nextPage), pageSize: "20" });
-    setData(await load(`/api/studio/${slug}/channels?${params}`));
+    setData(await load(`/api/studio/${encodeURIComponent(slug)}/channels?${params}`));
   }
-  useEffect(() => { void reload(1).catch(() => undefined); }, [slug, query, provider, status]);
+  useEffect(() => {
+    void reload(1).catch((err) => setError(err instanceof Error ? err.message : "Could not load channels."));
+  }, [slug, query, provider, status]);
   async function connect(target: "instagram" | "facebook") {
     setError(null); setNotice(null); setSending(target);
     try {
@@ -373,6 +449,7 @@ export function ChannelsView({ slug, mode = "social" }: { slug: string; mode?: "
       setSending(null);
     }
   }
+  if (!data && error) return <LoadErrorState message={error} onRetry={() => void reload(1).catch((err) => setError(err instanceof Error ? err.message : "Could not load channels."))} />;
   if (!data) return <p className="text-sm text-muted">{mode === "publishing" ? "Loading publishing…" : "Loading channels…"}</p>;
   return (
     <div className="space-y-4">
@@ -429,15 +506,20 @@ export function ChannelsView({ slug, mode = "social" }: { slug: string; mode?: "
 export function ActivityView({ slug }: { slug: string }) {
   type Row = { id: string; productName: string; image: string; type: string; status: string; detail: string; createdAt: string };
   const [data, setData] = useState<{ rows: Row[]; total: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [type, setType] = useState("all");
   const [status, setStatus] = useState("all");
   const [page, setPage] = useState(1);
   async function reload(nextPage = page) {
+    setError(null);
     const params = new URLSearchParams({ q: query, type, status, page: String(nextPage), pageSize: "12" });
-    setData(await load(`/api/studio/${slug}/activity?${params}`));
+    setData(await load(`/api/studio/${encodeURIComponent(slug)}/activity?${params}`));
   }
-  useEffect(() => { void reload(1).catch(() => undefined); }, [slug, query, type, status]);
+  useEffect(() => {
+    void reload(1).catch((err) => setError(err instanceof Error ? err.message : "Could not load activity."));
+  }, [slug, query, type, status]);
+  if (!data && error) return <LoadErrorState message={error} onRetry={() => void reload(1).catch((err) => setError(err instanceof Error ? err.message : "Could not load activity."))} />;
   if (!data) return <p className="text-sm text-muted">Loading activity…</p>;
   return (
     <div className="space-y-3">
@@ -478,9 +560,35 @@ export function ActivityView({ slug }: { slug: string }) {
 
 export function SettingsView({ slug }: { slug: string }) {
   const [data, setData] = useState<{ shop: { name: string; plan: string; industry?: string; currency?: string }; staff: { fullName: string; role: string }; capacity: { message: string } } | null>(null);
+  const [error, setError] = useState<{ message: string; status?: number } | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
   useEffect(() => {
-    void load<NonNullable<typeof data>>(`/api/studio/${slug}`).then(setData).catch(() => undefined);
-  }, [slug]);
+    let cancelled = false;
+    void load<NonNullable<typeof data>>(`/api/studio/${encodeURIComponent(slug)}`)
+      .then((value) => {
+        if (!cancelled) {
+          setError(null);
+          setData(value);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError({
+            message: err instanceof Error ? err.message : "Could not load settings.",
+            status: err instanceof StudioFetchError ? err.status : undefined,
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [slug, retryTick]);
+  function retrySettings() {
+    setError(null);
+    forget(slug);
+    setRetryTick((tick) => tick + 1);
+  }
+  if (error && !data) return <LoadErrorState message={error.message} status={error.status} onRetry={retrySettings} />;
   if (!data) return <p className="text-sm text-muted">Loading…</p>;
   return (
     <div className="space-y-1 text-sm">

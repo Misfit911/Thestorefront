@@ -71,9 +71,25 @@ function fallbackConnectionString() {
   }
 }
 
+function parsePoolMax(raw: string | undefined, fallback: number) {
+  const parsed = Number.parseInt(raw ?? "", 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return fallback;
+  return Math.min(20, parsed);
+}
+
+function isPooledHost(connectionString: string) {
+  try {
+    const url = new URL(connectionString);
+    return /-pooler\b/i.test(url.hostname) || url.port === "6543";
+  } catch {
+    return false;
+  }
+}
+
 function isReadOnlyQuery(sql: string) {
   const cleaned = sql
     .replace(/^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*/g, "")
+    .replace(/'(?:''|[^'])*'/g, "''")
     .trim();
   if (!/^(select|with|show|explain|values|table)\b/i.test(cleaned)) return false;
   // Reject locking reads and data-modifying CTEs.
@@ -99,11 +115,13 @@ function isAvailabilityError(error: unknown) {
       "EHOSTUNREACH",
       "ENETUNREACH",
     ].includes(code) ||
-    /connection terminated|timeout expired|could not connect|server closed the connection/i.test(
+    /connection terminated|timeout expired|could not connect|server closed the connection|too many clients|remaining connection slots/i.test(
       message,
     )
   );
 }
+
+const poolMax = parsePoolMax(process.env.DB_POOL_MAX, 5);
 
 const primaryUrl = primaryConnectionString();
 let primaryPool: Pool;
@@ -113,13 +131,23 @@ if (globalForDb.primaryPool) {
   primaryPool = new Pool({
     connectionString: primaryUrl,
     ssl: { rejectUnauthorized: false },
-    // Keep the pool small and release idle clients quickly to avoid exhausting
-    // Supabase Session mode (pool_size: 15). For runtime traffic, prefer the
-    // Supabase Transaction pooler connection string (port 6543) over port 5432.
-    max: 2,
-    idleTimeoutMillis: 5_000,
+    // Balanced default for concurrent Studio requests while staying safely
+    // within Supabase Session mode limits (override via DB_POOL_MAX for port 6543).
+    max: poolMax,
+    idleTimeoutMillis: 20_000,
     connectionTimeoutMillis: 10_000,
     allowExitOnIdle: true,
+  });
+  primaryPool.on("error", (error) => {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        ts: new Date().toISOString(),
+        scope: "db.primary_pool",
+        code: (error as { code?: string }).code ?? "",
+        message: error.message.replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[redacted-db-url]").slice(0, 300),
+      }),
+    );
   });
 } else {
   console.warn(
@@ -129,26 +157,37 @@ if (globalForDb.primaryPool) {
 }
 
 const fallbackUrl = fallbackConnectionString();
-const fallbackPool =
-  globalForDb.fallbackPool ??
-  (fallbackUrl
-    ? new Pool({
-        connectionString: fallbackUrl,
-        // Hard guard: even if a write somehow reaches the fallback pool, Neon rejects it.
-        options: "-c default_transaction_read_only=on",
-        max: 2,
-        idleTimeoutMillis: 10_000,
-        connectionTimeoutMillis: 10_000,
-        allowExitOnIdle: true,
-      })
-    : undefined);
+let fallbackPool = globalForDb.fallbackPool;
+if (!fallbackPool && fallbackUrl) {
+  const pooled = isPooledHost(fallbackUrl);
+  fallbackPool = new Pool({
+    connectionString: fallbackUrl,
+    // PgBouncer/Neon transaction poolers reject startup `options`.
+    ...(pooled ? {} : { options: "-c default_transaction_read_only=on" }),
+    max: Math.min(poolMax, 4),
+    idleTimeoutMillis: 20_000,
+    connectionTimeoutMillis: 10_000,
+    allowExitOnIdle: true,
+  });
+  fallbackPool.on("error", (error) => {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        ts: new Date().toISOString(),
+        scope: "db.fallback_pool",
+        code: (error as { code?: string }).code ?? "",
+        message: error.message.replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[redacted-db-url]").slice(0, 300),
+      }),
+    );
+  });
+}
 
 // Transparent read-only failover: writes always go to Supabase only.
 // Reads retry on Neon if Supabase is unavailable.
 export const pool: Pool =
   globalForDb.pool ??
   new Proxy(primaryPool, {
-    get(target, prop, receiver) {
+    get(target, prop) {
       if (prop === "query") {
         return function query(...args: unknown[]): Promise<QueryResult<QueryResultRow>> {
           const first = args[0] as string | { text?: string } | undefined;
@@ -162,8 +201,12 @@ export const pool: Pool =
             if (!globalForDb.lastFallbackLog || now - globalForDb.lastFallbackLog > 60_000) {
               globalForDb.lastFallbackLog = now;
               console.warn(
-                "[db] Supabase unavailable; serving read from Neon (read-only fallback):",
-                (error as Error).message,
+                JSON.stringify({
+                  level: "warn",
+                  ts: new Date().toISOString(),
+                  scope: "db.failover",
+                  message: "Primary database unavailable; serving read from fallback pool",
+                }),
               );
             }
             return Reflect.apply(fallbackPool.query, fallbackPool, args) as Promise<

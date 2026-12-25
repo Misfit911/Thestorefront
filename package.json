@@ -1,0 +1,16 @@
+{
+  "name": "thestorefront",
+  "private": true,
+  "workspaces": [
+    "frontend"
+  ],
+  "overrides": {
+    "magic-string": "0.30.17"
+  },
+  "scripts": {
+    "dev": "npm run dev --workspace=nike-nairobi",
+    "build": "npm run build --workspace=nike-nairobi",
+    "start": "npm run start --workspace=nike-nairobi",
+    "lint": "npm run lint --workspace=nike-nairobi"
+  }
+}

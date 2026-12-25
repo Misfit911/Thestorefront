@@ -1,65 +1,221 @@
 import { unstable_cache } from "next/cache";
-import { and, count, eq, isNull, ne, notExists } from "drizzle-orm";
-import { requireCommerce, shopCapacity } from "@/lib/commerce/access";
+import { and, count, eq, isNull, ne, notExists, sql } from "drizzle-orm";
+import { requireCommerce } from "@/lib/commerce/access";
 import { activeBatch } from "@/lib/commerce/batches";
-import { listActivity } from "@/lib/commerce/activity";
-import { inventorySnapshot } from "@/lib/commerce/inventory";
+import { listActivity, type ActivityRow } from "@/lib/commerce/activity";
+import { productSlotMessage, slotsLeft } from "@/lib/commerce/draft";
+import { logStudioError, safeStudioErrorResponse } from "@/lib/commerce/errors";
+import { readInventory } from "@/lib/commerce/inventory";
 import { countPlacedOrders } from "@/lib/db/queries";
 import { db } from "@/lib/db";
 import { channelPosts, platformNotices, products, stockAlerts, storeNoticeReads } from "@/lib/db/schema";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
-export async function GET(_request: Request, context: { params: Promise<{ slug: string }> }) {
-  const { slug } = await context.params;
-  const access = await requireCommerce(slug);
-  if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
+type SummaryPayload = {
+  counts: {
+    total: number;
+    active: number;
+    drafts: number;
+    low: number;
+    publishedThisMonth: number;
+    inventoryValue: number;
+    instagramPosts: number;
+    facebookPosts: number;
+  };
+  capacity: {
+    active: number;
+    total: number;
+    left: number | null;
+    message: string;
+  };
+  activity: ActivityRow[];
+  degraded: boolean;
+};
+
+async function computeStudioSummary(storeId: string, plan: string): Promise<SummaryPayload> {
   const start = new Date();
   start.setDate(1);
   start.setHours(0, 0, 0, 0);
-  const [summary, batch, placedOrders, unseenAlerts, unreadNotices] = await Promise.all([
-    unstable_cache(async () => {
-      const [rows, stock, capacity, activity, instagramPosts, facebookPosts] = await Promise.all([
-        db.select({ active: products.active, priceCents: products.priceCents, createdAt: products.createdAt, id: products.id }).from(products).where(eq(products.storeId, access.store.id)),
-        inventorySnapshot(access.store.id),
-        shopCapacity(access.store.id, access.store.plan),
-        listActivity(access.store.id, { page: 1, pageSize: 8 }),
-        db.select({ value: count() }).from(channelPosts).where(and(eq(channelPosts.storeId, access.store.id), eq(channelPosts.provider, "instagram"), eq(channelPosts.status, "published"))),
-        db.select({ value: count() }).from(channelPosts).where(and(eq(channelPosts.storeId, access.store.id), eq(channelPosts.provider, "facebook"), eq(channelPosts.status, "published"))),
-      ]);
-      const price = new Map(rows.map((row) => [row.id, row.priceCents]));
-      const active = rows.filter((row) => row.active).length;
-      return {
-        counts: {
-          total: rows.length,
-          active,
-          drafts: rows.length - active,
-          low: stock.low,
-          publishedThisMonth: rows.filter((row) => row.active && row.createdAt >= start).length,
-          inventoryValue: stock.rows.reduce((sum, row) => sum + row.available * (price.get(row.productId) ?? 0), 0),
-          instagramPosts: Number(instagramPosts[0]?.value ?? 0),
-          facebookPosts: Number(facebookPosts[0]?.value ?? 0),
-        },
-        capacity,
-        activity: activity.rows,
-      };
-    }, ["studio-home", access.store.id], { revalidate: 15, tags: [`studio:${access.store.id}`] })(),
-    activeBatch(access.gate),
-    countPlacedOrders(access.store.id),
-    db.select({ value: count() }).from(stockAlerts).where(and(eq(stockAlerts.storeId, access.store.id), isNull(stockAlerts.seenAt))),
-    db.select({ value: count() }).from(platformNotices).where(and(eq(platformNotices.storeId, access.store.id), ne(platformNotices.target, "instagram"), ne(platformNotices.target, "connection_request"), notExists(db.select({ one: count() }).from(storeNoticeReads).where(and(eq(storeNoticeReads.storeId, access.store.id), eq(storeNoticeReads.noticeId, platformNotices.id)))))),
+
+  // Fetch products once per store to avoid duplicate queries and pool saturation.
+  const productRows = await db
+    .select({
+      id: products.id,
+      name: products.name,
+      active: products.active,
+      priceCents: products.priceCents,
+      sku: products.sku,
+      barcode: products.barcode,
+      createdAt: products.createdAt,
+      updatedAt: products.updatedAt,
+    })
+    .from(products)
+    .where(eq(products.storeId, storeId));
+
+  const [stockResult, activityResult, igResult, fbResult] = await Promise.allSettled([
+    readInventory(storeId, productRows),
+    listActivity(storeId, { page: 1, pageSize: 8 }),
+    db
+      .select({ value: count() })
+      .from(channelPosts)
+      .where(and(eq(channelPosts.storeId, storeId), eq(channelPosts.provider, "instagram"), eq(channelPosts.status, "published"))),
+    db
+      .select({ value: count() })
+      .from(channelPosts)
+      .where(and(eq(channelPosts.storeId, storeId), eq(channelPosts.provider, "facebook"), eq(channelPosts.status, "published"))),
   ]);
-  const { counts, capacity, activity } = summary;
-  return Response.json({
-    shop: { id: access.store.id, name: access.store.companyName, plan: access.store.plan, slug: access.store.slug, logo: access.store.logo, currency: access.store.currency, timezone: access.store.timezone, industry: access.store.industry, catalogueReady: access.store.catalogueReady },
-    staff: { fullName: access.gate.staff.fullName, role: access.gate.staff.role },
-    counts,
-    capacity,
-    activity,
-    badges: {
-      orders: placedOrders,
-      alerts: Number(unseenAlerts[0]?.value ?? 0) + Number(unreadNotices[0]?.value ?? 0),
+
+  let degraded = false;
+  if (stockResult.status === "rejected") {
+    degraded = true;
+    logStudioError({ scope: "api.studio.summary.inventory", storeId }, stockResult.reason);
+  }
+  if (activityResult.status === "rejected") {
+    degraded = true;
+    logStudioError({ scope: "api.studio.summary.activity", storeId }, activityResult.reason);
+  }
+  if (igResult.status === "rejected") {
+    degraded = true;
+    logStudioError({ scope: "api.studio.summary.instagramPosts", storeId }, igResult.reason);
+  }
+  if (fbResult.status === "rejected") {
+    degraded = true;
+    logStudioError({ scope: "api.studio.summary.facebookPosts", storeId }, fbResult.reason);
+  }
+
+  const stock = stockResult.status === "fulfilled" ? stockResult.value : { rows: [], low: 0 };
+  const activity = activityResult.status === "fulfilled" ? activityResult.value.rows : [];
+  const price = new Map(productRows.map((row) => [row.id, row.priceCents]));
+  const active = productRows.filter((row) => row.active).length;
+
+  return {
+    counts: {
+      total: productRows.length,
+      active,
+      drafts: productRows.length - active,
+      low: stock.low,
+      publishedThisMonth: productRows.filter((row) => {
+        if (!row.active) return false;
+        const created = row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt);
+        return !Number.isNaN(created.getTime()) && created >= start;
+      }).length,
+      inventoryValue: stock.rows.reduce((sum, row) => sum + row.available * (price.get(row.productId) ?? 0), 0),
+      instagramPosts: igResult.status === "fulfilled" ? Number(igResult.value[0]?.value ?? 0) : 0,
+      facebookPosts: fbResult.status === "fulfilled" ? Number(fbResult.value[0]?.value ?? 0) : 0,
     },
-    batch: batch ? { id: batch.id, status: batch.status, done: batch.done, total: batch.total } : null,
-  });
+    capacity: {
+      active,
+      total: productRows.length,
+      left: slotsLeft(plan, active),
+      message: productSlotMessage(plan, active),
+    },
+    activity,
+    degraded,
+  };
+}
+
+function getCachedStudioSummary(storeId: string, plan: string) {
+  return unstable_cache(
+    () => computeStudioSummary(storeId, plan),
+    ["studio-home", storeId, plan],
+    { revalidate: 15, tags: [`studio:${storeId}`] },
+  )();
+}
+
+export async function GET(_request: Request, context: { params: Promise<{ slug: string }> }) {
+  let slug = "";
+  try {
+    ({ slug } = await context.params);
+  } catch (error) {
+    return safeStudioErrorResponse(error, "api.studio.params");
+  }
+
+  const access = await requireCommerce(slug);
+  if (!access.ok) {
+    return Response.json(
+      { error: access.error },
+      {
+        status: access.status,
+        headers: {
+          "Cache-Control": "no-store",
+          ...(access.status === 503 ? { "Retry-After": "10" } : {}),
+        },
+      },
+    );
+  }
+
+  const storeId = access.store.id;
+
+  try {
+    const [summary, batchResult, ordersResult, alertsResult, noticesResult] = await Promise.all([
+      getCachedStudioSummary(storeId, access.store.plan),
+      activeBatch(access.gate).catch((error) => {
+        logStudioError({ scope: "api.studio.activeBatch", slug, storeId }, error);
+        return null;
+      }),
+      countPlacedOrders(storeId).catch((error) => {
+        logStudioError({ scope: "api.studio.placedOrders", slug, storeId }, error);
+        return 0;
+      }),
+      db
+        .select({ value: count() })
+        .from(stockAlerts)
+        .where(and(eq(stockAlerts.storeId, storeId), isNull(stockAlerts.seenAt)))
+        .catch((error) => {
+          logStudioError({ scope: "api.studio.stockAlerts", slug, storeId }, error);
+          return [{ value: 0 }];
+        }),
+      db
+        .select({ value: count() })
+        .from(platformNotices)
+        .where(
+          and(
+            eq(platformNotices.storeId, storeId),
+            ne(platformNotices.target, "instagram"),
+            ne(platformNotices.target, "connection_request"),
+            notExists(
+              db
+                .select({ one: sql`1` })
+                .from(storeNoticeReads)
+                .where(and(eq(storeNoticeReads.storeId, storeId), eq(storeNoticeReads.noticeId, platformNotices.id))),
+            ),
+          ),
+        )
+        .catch((error) => {
+          logStudioError({ scope: "api.studio.unreadNotices", slug, storeId }, error);
+          return [{ value: 0 }];
+        }),
+    ]);
+
+    return Response.json(
+      {
+        shop: {
+          id: storeId,
+          name: access.store.companyName,
+          plan: access.store.plan,
+          slug: access.store.slug,
+          logo: access.store.logo,
+          currency: access.store.currency,
+          timezone: access.store.timezone,
+          industry: access.store.industry,
+          catalogueReady: access.store.catalogueReady,
+        },
+        staff: { fullName: access.gate.staff.fullName, role: access.gate.staff.role },
+        counts: summary.counts,
+        capacity: summary.capacity,
+        activity: summary.activity,
+        badges: {
+          orders: ordersResult,
+          alerts: Number(alertsResult[0]?.value ?? 0) + Number(noticesResult[0]?.value ?? 0),
+        },
+        batch: batchResult ? { id: batchResult.id, status: batchResult.status, done: batchResult.done, total: batchResult.total } : null,
+        ...(summary.degraded ? { degraded: true } : {}),
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (error) {
+    return safeStudioErrorResponse(error, "api.studio.get", { slug, storeId });
+  }
 }

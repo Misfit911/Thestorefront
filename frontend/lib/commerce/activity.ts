@@ -1,4 +1,5 @@
 import { desc, eq } from "drizzle-orm";
+import { toIsoTimestamp } from "@/lib/commerce/errors";
 import { db } from "@/lib/db";
 import { aiGenerationJobs, aiProductLinks, channelPosts, productImages, products } from "@/lib/db/schema";
 
@@ -59,7 +60,7 @@ export async function listActivity(storeId: string, query?: { q?: string; type?:
       type: "generation",
       status: job.status,
       detail: job.detail || `Generated content for ${job.name ?? "a product"}`,
-      createdAt: job.createdAt.toISOString(),
+      createdAt: toIsoTimestamp(job.createdAt),
     });
   }
   for (const post of posts) {
@@ -72,7 +73,7 @@ export async function listActivity(storeId: string, query?: { q?: string; type?:
       type: post.provider,
       status: post.status,
       detail: post.detail || `${post.provider} ${post.status}`,
-      createdAt: post.createdAt.toISOString(),
+      createdAt: toIsoTimestamp(post.createdAt),
     });
   }
   rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));

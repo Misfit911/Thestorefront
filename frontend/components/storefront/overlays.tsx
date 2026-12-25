@@ -1120,13 +1120,13 @@ function InstallPrompt({ receipt }: { receipt: OrderReceipt }) {
   useEffect(() => {
     const standalone = window.matchMedia("(display-mode: standalone)").matches || ("standalone" in navigator && Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
     setInstalled(standalone);
-    function onPrompt(event: Event) {
-      event.preventDefault();
-      (window as Window & { deferredInstall?: InstallPromptEvent }).deferredInstall = event as InstallPromptEvent;
+    function onInstalled() {
+      (window as Window & { deferredInstall?: InstallPromptEvent }).deferredInstall = undefined;
+      setInstalled(true);
     }
-    window.addEventListener("beforeinstallprompt", onPrompt);
+    window.addEventListener("appinstalled", onInstalled);
     if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
-    return () => window.removeEventListener("beforeinstallprompt", onPrompt);
+    return () => window.removeEventListener("appinstalled", onInstalled);
   }, []);
   if (installed) return null;
   async function install() {

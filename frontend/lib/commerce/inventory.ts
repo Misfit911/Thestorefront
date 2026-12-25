@@ -2,18 +2,34 @@ import { unstable_cache } from "next/cache";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { canSaveGeneratedProduct } from "@/lib/ai-studio/roles";
 import type { StaffContext } from "@/lib/ai-studio/guard";
+import { toIsoTimestamp } from "@/lib/commerce/errors";
 import { db } from "@/lib/db";
 import { adminAuditLogs, aiStockProposals, orderItems, orders, productDepartments, productImages, productInventory, products } from "@/lib/db/schema";
 import { setVariantQuantity } from "@/lib/db/mutations";
 
 const OPEN = ["placed", "received", "paid", "packing", "ready", "out_for_delivery"];
 
+export type InventoryProductSummary = {
+  id: string;
+  name: string;
+  active: boolean;
+  sku: string;
+  barcode: string;
+  updatedAt: Date;
+};
+
 export async function inventorySnapshot(storeId: string) {
   return unstable_cache(() => readInventory(storeId), ["inventory", storeId], { revalidate: 20, tags: [`studio:${storeId}`] })();
 }
 
-async function readInventory(storeId: string) {
-  const productRows = (await db.select({ id: products.id, name: products.name, active: products.active, sku: products.sku, barcode: products.barcode, updatedAt: products.updatedAt }).from(products).where(eq(products.storeId, storeId))).filter((product) => product.active);
+export async function readInventory(storeId: string, prefetchedProducts?: InventoryProductSummary[]) {
+  const productRows = (
+    prefetchedProducts ??
+    (await db
+      .select({ id: products.id, name: products.name, active: products.active, sku: products.sku, barcode: products.barcode, updatedAt: products.updatedAt })
+      .from(products)
+      .where(eq(products.storeId, storeId)))
+  ).filter((product) => product.active);
   const ids = productRows.map((product) => product.id);
   const [stockRows, heldOrders, images, departments] = ids.length === 0
     ? [[], [], [], []] as const
@@ -53,7 +69,7 @@ async function readInventory(storeId: string) {
       barcode: names.get(row.productId)?.barcode ?? "",
       category: categories.get(row.productId) ?? "",
       image: thumbs.get(row.productId) ?? "",
-      updatedAt: (row.updatedAt ?? names.get(row.productId)?.updatedAt ?? new Date()).toISOString(),
+      updatedAt: toIsoTimestamp(row.updatedAt ?? names.get(row.productId)?.updatedAt),
       colorName: row.colorName,
       sizeLabel: row.sizeLabel,
       available,
@@ -82,7 +98,7 @@ async function readInventory(storeId: string) {
       proposedQuantity: proposal.proposedQuantity,
       reason: proposal.reason,
       status: proposal.status,
-      createdAt: proposal.createdAt.toISOString(),
+      createdAt: toIsoTimestamp(proposal.createdAt),
     })),
     units: value,
     low: rows.filter((row) => row.low).length,
