@@ -1,6 +1,7 @@
 import { revalidatePath, revalidateTag } from "next/cache";
 import { and, asc, eq } from "drizzle-orm";
 import { authorizeCommerceOrStoreAdmin } from "@/lib/commerce/editor-auth";
+import { safeStudioErrorResponse } from "@/lib/commerce/errors";
 import { publishSavedProduct, publishedChannelsForProduct, type PublishChannelResult } from "@/lib/commerce/instagram";
 import { listStudioProducts } from "@/lib/commerce/product-list";
 import { withIdempotency } from "@/lib/commerce/idempotency";
@@ -14,43 +15,68 @@ import { productInputSchema } from "@/lib/validators";
 import { shillingsFromCents } from "@/lib/money";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const NO_STORE = { "Cache-Control": "no-store" };
 
 export async function GET(request: Request, context: { params: Promise<{ slug: string }> }) {
-  const { slug } = await context.params;
-  const access = await authorizeCommerceOrStoreAdmin(slug);
-  if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
-  const url = new URL(request.url);
-  const id = url.searchParams.get("id");
-  if (id) {
-    const [product] = await db.select().from(products).where(and(eq(products.id, id), eq(products.storeId, access.store.id))).limit(1);
-    if (!product) return Response.json({ error: "Product was not found" }, { status: 404 });
-    const [colors, sizes, stock, images, departments, publishedChannels] = await Promise.all([
-      db.select().from(productColors).where(eq(productColors.productId, id)).orderBy(asc(productColors.sort)),
-      db.select().from(productSizes).where(eq(productSizes.productId, id)).orderBy(asc(productSizes.sort)),
-      db.select().from(productInventory).where(eq(productInventory.productId, id)),
-      db.select().from(productImages).where(eq(productImages.productId, id)).orderBy(asc(productImages.sort)),
-      db.select().from(productDepartments).where(eq(productDepartments.productId, id)),
-      publishedChannelsForProduct(access.store.id, id),
-    ]);
-    return Response.json({ product, colors, sizes, stock, images, departments, publishedChannels, industry: access.store.industry });
+  let slug = "";
+  try {
+    slug = (await context.params).slug;
+    const access = await authorizeCommerceOrStoreAdmin(slug);
+    if (!access.ok) {
+      return Response.json(
+        { error: access.error },
+        { status: access.status, headers: access.status === 503 ? { ...NO_STORE, "Retry-After": "10" } : NO_STORE },
+      );
+    }
+    const url = new URL(request.url);
+    const id = url.searchParams.get("id");
+    if (id) {
+      const [product] = await db.select().from(products).where(and(eq(products.id, id), eq(products.storeId, access.store.id))).limit(1);
+      if (!product) return Response.json({ error: "Product was not found" }, { status: 404, headers: NO_STORE });
+      const [colors, sizes, stock, images, departments, publishedChannels] = await Promise.all([
+        db.select().from(productColors).where(eq(productColors.productId, id)).orderBy(asc(productColors.sort)),
+        db.select().from(productSizes).where(eq(productSizes.productId, id)).orderBy(asc(productSizes.sort)),
+        db.select().from(productInventory).where(eq(productInventory.productId, id)),
+        db.select().from(productImages).where(eq(productImages.productId, id)).orderBy(asc(productImages.sort)),
+        db.select().from(productDepartments).where(eq(productDepartments.productId, id)),
+        publishedChannelsForProduct(access.store.id, id),
+      ]);
+      return Response.json(
+        { product, colors, sizes, stock, images, departments, publishedChannels, industry: access.store.industry },
+        { headers: NO_STORE },
+      );
+    }
+    const rawPage = Number(url.searchParams.get("page") || 1);
+    const rawPageSize = Number(url.searchParams.get("pageSize") || 20);
+    const list = await listStudioProducts(access.store.id, {
+      q: url.searchParams.get("q") ?? "",
+      status: url.searchParams.get("status") ?? "all",
+      page: Number.isFinite(rawPage) ? Math.max(1, Math.trunc(rawPage)) : 1,
+      pageSize: Number.isFinite(rawPageSize) ? Math.min(48, Math.max(1, Math.trunc(rawPageSize))) : 20,
+      sort: url.searchParams.get("sort") ?? "updated",
+    });
+    return Response.json(list, { headers: NO_STORE });
+  } catch (error) {
+    return safeStudioErrorResponse(error, "studio.products.get", { slug });
   }
-  const list = await listStudioProducts(access.store.id, {
-    q: url.searchParams.get("q") ?? "",
-    status: url.searchParams.get("status") ?? "all",
-    page: Number(url.searchParams.get("page") || 1),
-    pageSize: Number(url.searchParams.get("pageSize") || 20),
-    sort: url.searchParams.get("sort") ?? "updated",
-  });
-  return Response.json(list);
 }
 
 export async function POST(request: Request, context: { params: Promise<{ slug: string }> }) {
-  const { slug } = await context.params;
-  const access = await authorizeCommerceOrStoreAdmin(slug, { requirePublish: true });
-  if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
-  if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) {
-    return storeProductPhoto(request);
-  }
+  let slug = "";
+  try {
+    slug = (await context.params).slug;
+    const access = await authorizeCommerceOrStoreAdmin(slug, { requirePublish: true });
+    if (!access.ok) {
+      return Response.json(
+        { error: access.error },
+        { status: access.status, headers: access.status === 503 ? { ...NO_STORE, "Retry-After": "10" } : NO_STORE },
+      );
+    }
+    if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) {
+      return storeProductPhoto(request);
+    }
   const body = (await request.json().catch(() => null)) as {
     action?: string;
     id?: string;
@@ -176,7 +202,10 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
   revalidateTag(`storefront:${CUSTOMS_SLUG}`, "max");
   revalidatePath(`/${slug}`);
   revalidatePath(`/${CUSTOMS_SLUG}`);
-  return Response.json(result.body, { status: result.status });
+  return Response.json(result.body, { status: result.status, headers: NO_STORE });
+  } catch (error) {
+    return safeStudioErrorResponse(error, "studio.products.post", { slug });
+  }
 }
 
 function sniffImage(buffer: Buffer) {

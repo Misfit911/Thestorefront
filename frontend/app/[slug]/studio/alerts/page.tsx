@@ -1,21 +1,54 @@
 import { redirect } from "next/navigation";
+import { and, desc, eq, ne } from "drizzle-orm";
+import { StudioUnavailable } from "@/components/commerce/studio-unavailable";
 import { requireCommerce } from "@/lib/commerce/access";
+import { logStudioError } from "@/lib/commerce/errors";
 import { db } from "@/lib/db";
 import { platformNotices, storeNoticeReads } from "@/lib/db/schema";
-import { and, desc, eq, ne } from "drizzle-orm";
 import { formatShopTime } from "@/lib/money";
 
 export default async function AlertsPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const access = await requireCommerce(slug);
-  if (!access.ok) redirect("/studio");
-  const notices = await db.select().from(platformNotices).where(and(eq(platformNotices.storeId, access.store.id), ne(platformNotices.target, "instagram"), ne(platformNotices.target, "connection_request"))).orderBy(desc(platformNotices.createdAt));
-  // mark as read (clears system-notice dot)
+  if (!access.ok) {
+    if (access.status === 503 || access.status >= 500) {
+      return <StudioUnavailable slug={slug} path="/alerts" />;
+    }
+    redirect("/studio");
+  }
+  let notices: Array<typeof platformNotices.$inferSelect> = [];
+  try {
+    notices = await db
+      .select()
+      .from(platformNotices)
+      .where(
+        and(
+          eq(platformNotices.storeId, access.store.id),
+          ne(platformNotices.target, "instagram"),
+          ne(platformNotices.target, "connection_request"),
+        ),
+      )
+      .orderBy(desc(platformNotices.createdAt));
+  } catch (error) {
+    logStudioError({ scope: "studio.page.alerts.list", slug, storeId: access.store.id }, error);
+    return <StudioUnavailable slug={slug} path="/alerts" />;
+  }
+
+  // mark as read (clears system-notice dot) — best effort so a transient write failure never crashes the page
   if (notices.length > 0) {
-    const now = new Date();
-    await Promise.all(notices.map((notice) =>
-      db.insert(storeNoticeReads).values({ storeId: access.store.id, noticeId: notice.id, seenAt: now }).onConflictDoNothing()
-    ));
+    try {
+      const now = new Date();
+      await Promise.all(
+        notices.map((notice) =>
+          db
+            .insert(storeNoticeReads)
+            .values({ storeId: access.store.id, noticeId: notice.id, seenAt: now })
+            .onConflictDoNothing(),
+        ),
+      );
+    } catch (error) {
+      logStudioError({ scope: "studio.page.alerts.markRead", slug, storeId: access.store.id }, error);
+    }
   }
   return (
     <div className="space-y-4">

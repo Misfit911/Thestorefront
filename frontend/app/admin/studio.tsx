@@ -1442,20 +1442,30 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     void fetch(`/api/studio/${encodeURIComponent(data.settings.slug)}/channels`)
-      .then((r) => (r.ok ? r.json() : { channels: [] }))
-      .then((j: { channels?: { provider: string; connected: boolean; connectable: boolean }[] }) => setChannels(j.channels ?? []))
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
+      .then((j: { channels?: { provider: string; connected: boolean; connectable: boolean }[] } | null) => {
+        if (!cancelled && j && Array.isArray(j.channels)) setChannels(j.channels);
+      })
       .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, [data.settings.slug]);
 
   useEffect(() => {
     if (!form.id) return;
+    let cancelled = false;
     void fetch(`/api/studio/${encodeURIComponent(data.settings.slug)}/products?id=${encodeURIComponent(form.id)}`)
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
       .then((j: { publishedChannels?: string[] } | null) => {
-        if (j?.publishedChannels) setPublishedChannels(j.publishedChannels);
+        if (!cancelled && j?.publishedChannels) setPublishedChannels(j.publishedChannels);
       })
       .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, [data.settings.slug, form.id]);
 
   const channelConnected = (provider: string) => channels.find((c) => c.provider === provider)?.connected ?? false;

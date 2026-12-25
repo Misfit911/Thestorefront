@@ -1,4 +1,5 @@
 import { openInstagramUserId } from "@/lib/commerce/instagram";
+import { logStudioError } from "@/lib/commerce/errors";
 import { unstable_cache } from "next/cache";
 import { and, asc, count, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/index";
@@ -408,8 +409,15 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
   });
 
   const settings = settingsFromRow(settingsRow, !activeOnly);
-  await ensureStoreContent(settingsRow.id, settings, settings.industry, settings.currency === "GBP" ? "GBP" : "KES");
-  if (settingsRow.slug === CUSTOMS_SLUG) await ensureCustomsContent(settingsRow.id);
+  try {
+    await ensureStoreContent(settingsRow.id, settings, settings.industry, settings.currency === "GBP" ? "GBP" : "KES");
+    if (settingsRow.slug === CUSTOMS_SLUG) await ensureCustomsContent(settingsRow.id);
+  } catch (error) {
+    logStudioError(
+      { scope: "db.readCatalog.ensureContent", slug: settingsRow.slug, storeId: settingsRow.id },
+      error,
+    );
+  }
   const [footer, help] = await Promise.all([loadFooter(settingsRow.id), loadHelp(settingsRow.id)]);
   const methods = shopMethods(methodInput(settingsRow));
   if (settingsRow.plan === "link") {

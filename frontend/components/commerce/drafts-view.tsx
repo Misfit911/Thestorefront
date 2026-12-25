@@ -279,10 +279,16 @@ export function DraftsView({ slug, products, catalogue, memberPrices = true, cur
   const [notice, setNotice] = useState<Note | null>(null);
   const [deleting, setDeleting] = useState(false);
   useEffect(() => {
-    void fetch(`/api/studio/${slug}/channels`)
-      .then((response) => response.json())
-      .then((json: { channels?: ChannelRow[] }) => setChannels(json.channels ?? []))
+    let cancelled = false;
+    void fetch(`/api/studio/${encodeURIComponent(slug)}/channels`)
+      .then((response) => (response.ok ? response.json().catch(() => null) : null))
+      .then((json: { channels?: ChannelRow[] } | null) => {
+        if (!cancelled && json && Array.isArray(json.channels)) setChannels(json.channels);
+      })
       .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, [slug]);
   async function removeDraft(product: StudioProductRow) {
     setDeleting(true);

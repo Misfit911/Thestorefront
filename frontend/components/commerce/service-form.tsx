@@ -155,22 +155,30 @@ export function ServiceForm({ data, initial, onDone }: { data: StorefrontPayload
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     void fetch(`/api/studio/${encodeURIComponent(data.settings.slug)}/channels`)
-      .then((response) => (response.ok ? response.json() : { channels: [] }))
-      .then((json: { channels?: { provider: string; connected: boolean; connectable?: boolean }[] }) => {
-        setChannels(json.channels ?? []);
+      .then((response) => (response.ok ? response.json().catch(() => null) : null))
+      .then((json: { channels?: { provider: string; connected: boolean; connectable?: boolean }[] } | null) => {
+        if (!cancelled && json && Array.isArray(json.channels)) setChannels(json.channels);
       })
       .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, [data.settings.slug]);
 
   useEffect(() => {
     if (!serviceId) return;
+    let cancelled = false;
     void fetch(`/api/studio/${encodeURIComponent(data.settings.slug)}/products?id=${encodeURIComponent(serviceId)}`)
-      .then((response) => (response.ok ? response.json() : null))
+      .then((response) => (response.ok ? response.json().catch(() => null) : null))
       .then((json: { publishedChannels?: string[] } | null) => {
-        if (json?.publishedChannels) setPublishedChannels(json.publishedChannels);
+        if (!cancelled && json?.publishedChannels) setPublishedChannels(json.publishedChannels);
       })
       .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, [data.settings.slug, serviceId]);
 
   const channelConnected = (provider: string) => channels.some((channel) => channel.provider === provider && channel.connected);

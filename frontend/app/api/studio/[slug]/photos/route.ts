@@ -1,4 +1,5 @@
 import { requireCommerce } from "@/lib/commerce/access";
+import { safeStudioErrorResponse } from "@/lib/commerce/errors";
 import { finishSignedPhoto, signStudioPhoto } from "@/lib/commerce/photos";
 import { merchantGroups } from "@/lib/commerce/colour-groups";
 import { acceptUpload, canReadSession, uploadFailure, UploadActionError } from "@/lib/ai-studio/upload-actions";
@@ -6,13 +7,22 @@ import { studioLimits } from "@/lib/db/ai-studio";
 import { assignUploadImage, createColourGroup, deleteColourGroup, ensureSessionColour, readUploadSession, removeUploadImage, setUploadBaseline } from "@/lib/db/ai-uploads";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const NO_STORE = { "Cache-Control": "no-store" };
 
 export async function POST(request: Request, context: { params: Promise<{ slug: string }> }) {
-  const { slug } = await context.params;
-  const access = await requireCommerce(slug);
-  if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
-  const contentType = request.headers.get("content-type") ?? "";
+  let slug = "";
   try {
+    slug = (await context.params).slug;
+    const access = await requireCommerce(slug);
+    if (!access.ok) {
+      return Response.json(
+        { error: access.error },
+        { status: access.status, headers: access.status === 503 ? { ...NO_STORE, "Retry-After": "10" } : NO_STORE },
+      );
+    }
+    const contentType = request.headers.get("content-type") ?? "";
     if (contentType.includes("multipart/form-data")) {
       const form = await request.formData();
       const file = form.get("file");
@@ -82,20 +92,31 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     return Response.json(signed);
   } catch (error) {
     if (error instanceof UploadActionError) return uploadFailure(error);
-    console.error(error);
-    return Response.json({ error: "The photograph could not be saved" }, { status: 500 });
+    return safeStudioErrorResponse(error, "studio.photos.post", { slug });
   }
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ slug: string }> }) {
-  const { slug } = await context.params;
-  const access = await requireCommerce(slug);
-  if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
-  const body = (await request.json().catch(() => null)) as { sessionId?: string; imageId?: string } | null;
-  if (!body?.sessionId || !body.imageId) return Response.json({ error: "Choose a photograph" }, { status: 400 });
-  const session = await readUploadSession(body.sessionId);
-  if (!session || !canReadSession(access.gate, session.storeId)) return Response.json({ error: "Photograph was not found" }, { status: 404 });
-  const updated = await removeUploadImage(body.sessionId, body.imageId, { promoteBaseline: false });
-  if (!updated) return Response.json({ error: "Photograph was not found" }, { status: 404 });
-  return Response.json({ ok: true });
+  let slug = "";
+  try {
+    slug = (await context.params).slug;
+    const access = await requireCommerce(slug);
+    if (!access.ok) {
+      return Response.json(
+        { error: access.error },
+        { status: access.status, headers: access.status === 503 ? { ...NO_STORE, "Retry-After": "10" } : NO_STORE },
+      );
+    }
+    const body = (await request.json().catch(() => null)) as { sessionId?: string; imageId?: string } | null;
+    if (!body?.sessionId || !body.imageId) return Response.json({ error: "Choose a photograph" }, { status: 400, headers: NO_STORE });
+    const session = await readUploadSession(body.sessionId);
+    if (!session || !canReadSession(access.gate, session.storeId)) {
+      return Response.json({ error: "Photograph was not found" }, { status: 404, headers: NO_STORE });
+    }
+    const updated = await removeUploadImage(body.sessionId, body.imageId, { promoteBaseline: false });
+    if (!updated) return Response.json({ error: "Photograph was not found" }, { status: 404, headers: NO_STORE });
+    return Response.json({ ok: true }, { headers: NO_STORE });
+  } catch (error) {
+    return safeStudioErrorResponse(error, "studio.photos.delete", { slug });
+  }
 }

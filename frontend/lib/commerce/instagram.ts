@@ -1,5 +1,7 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import sharp from "sharp";
 import { decryptSecret, encryptSecret } from "@/lib/ai-studio/crypto";
+import { logStudioError, toIsoTimestamp } from "@/lib/commerce/errors";
 import { db } from "@/lib/db";
 import { channelPosts, platformNotices, productImages, products, socialAccounts, storeConnectionRequests, stores } from "@/lib/db/schema";
 import { getObject, publicObjectUrl, putPublicObject } from "@/lib/storage";
@@ -40,9 +42,18 @@ export async function listChannels(storeId: string) {
   });
 }
 
+const RECENT_POSTS_LIMIT = 200;
+
 export async function recentPosts(storeId: string, query?: { q?: string; provider?: string; status?: string; page?: number; pageSize?: number }) {
-  const page = Math.max(1, query?.page ?? 1);
-  const pageSize = Math.min(48, Math.max(1, query?.pageSize ?? 20));
+  const page = Number.isFinite(query?.page) ? Math.max(1, Math.trunc(query?.page ?? 1)) : 1;
+  const pageSize = Number.isFinite(query?.pageSize) ? Math.min(48, Math.max(1, Math.trunc(query?.pageSize ?? 20))) : 20;
+  const conditions = [eq(channelPosts.storeId, storeId)];
+  if (query?.provider && query.provider !== "all") {
+    conditions.push(eq(channelPosts.provider, query.provider));
+  }
+  if (query?.status && query.status !== "all") {
+    conditions.push(eq(channelPosts.status, query.status));
+  }
   const rows = await db
     .select({
       id: channelPosts.id,
@@ -52,40 +63,49 @@ export async function recentPosts(storeId: string, query?: { q?: string; provide
       detail: channelPosts.detail,
       createdAt: channelPosts.createdAt,
       name: products.name,
-      image: productImages.image,
     })
     .from(channelPosts)
     .leftJoin(products, eq(channelPosts.productId, products.id))
-    .leftJoin(productImages, eq(productImages.productId, products.id))
-    .where(eq(channelPosts.storeId, storeId))
-    .orderBy(desc(channelPosts.createdAt));
-  const seen = new Set<string>();
-  const unique = rows.filter((row) => {
-    if (seen.has(row.id)) return false;
-    seen.add(row.id);
-    return true;
-  });
+    .where(and(...conditions))
+    .orderBy(desc(channelPosts.createdAt))
+    .limit(RECENT_POSTS_LIMIT);
+
   const q = query?.q?.trim().toLowerCase() ?? "";
-  const filtered = unique.filter((row) => {
-    if (query?.provider && query.provider !== "all" && row.provider !== query.provider) return false;
-    if (query?.status && query.status !== "all" && row.status !== query.status) return false;
-    if (q && !`${row.name ?? ""} ${row.detail} ${row.provider}`.toLowerCase().includes(q)) return false;
+  const filtered = rows.filter((row) => {
+    if (q && !`${row.name ?? ""} ${row.detail ?? ""} ${row.provider ?? ""}`.toLowerCase().includes(q)) return false;
     return true;
   });
   const start = (page - 1) * pageSize;
+  const slice = filtered.slice(start, start + pageSize);
+
+  const productIds = [...new Set(slice.map((row) => row.productId).filter((id): id is string => typeof id === "string" && id.length > 0))];
+  const imageByProduct = new Map<string, string>();
+  if (productIds.length > 0) {
+    const images = await db
+      .select({ productId: productImages.productId, image: productImages.image, sort: productImages.sort })
+      .from(productImages)
+      .where(inArray(productImages.productId, productIds))
+      .orderBy(asc(productImages.sort));
+    for (const img of images) {
+      if (!imageByProduct.has(img.productId) && img.image) {
+        imageByProduct.set(img.productId, img.image);
+      }
+    }
+  }
+
   return {
     total: filtered.length,
     page,
     pageSize,
-    posts: filtered.slice(start, start + pageSize).map((row) => ({
+    posts: slice.map((row) => ({
       id: row.id,
       productId: row.productId,
       productName: row.name ?? "Product",
-      image: row.image ?? "",
+      image: row.productId ? imageByProduct.get(row.productId) ?? "" : "",
       provider: row.provider,
       status: row.status,
-      detail: row.detail,
-      createdAt: row.createdAt.toISOString(),
+      detail: row.detail ?? "",
+      createdAt: toIsoTimestamp(row.createdAt),
     })),
   };
 }
@@ -257,12 +277,114 @@ export async function connectInstagram(storeId: string) {
   return { ok: true as const, accountName: values.accountName };
 }
 
-function graphMessage(body: { error?: { message?: string; code?: number } }, fallback: string) {
+const IG_MIN_ASPECT = 0.8; // 4:5 portrait
+const IG_MAX_ASPECT = 1.91; // 1.91:1 landscape
+const IG_MAX_EDGE = 1440;
+const IG_MAX_BYTES = 8 * 1024 * 1024;
+const GRAPH_TIMEOUT_MS = 20_000;
+
+type GraphErrorBody = {
+  id?: string;
+  status_code?: string;
+  status?: string;
+  error?: { message?: string; code?: number; error_subcode?: number };
+};
+
+class GraphApiError extends Error {
+  code?: number;
+  subcode?: number;
+  constructor(message: string, code?: number, subcode?: number) {
+    super(message);
+    this.name = "GraphApiError";
+    this.code = code;
+    this.subcode = subcode;
+  }
+}
+
+function isMediaNotReadyError(error: unknown): boolean {
+  if (error instanceof GraphApiError) {
+    if (error.code === 9007 || error.subcode === 2207027) return true;
+  }
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /media id is not available|media is not ready/i.test(message);
+}
+
+function graphMessage(body: GraphErrorBody, fallback: string) {
   const message = body.error?.message || fallback;
   if (body.error?.code === 4 || body.error?.code === 17 || body.error?.code === 32 || /rate/i.test(message)) {
     return `Instagram is rate limiting this account. ${message}`;
   }
   return message;
+}
+
+async function parseGraphJson(response: Response): Promise<GraphErrorBody> {
+  const text = await response.text().catch(() => "");
+  if (!text) return {};
+  try {
+    return JSON.parse(text) as GraphErrorBody;
+  } catch {
+    return { error: { message: `Invalid response from Meta (HTTP ${response.status}).` } };
+  }
+}
+
+/**
+ * Converts any input image (including WebP/PNG) into a baseline sRGB JPEG
+ * compatible with Instagram Graph API feed constraints (4:5 to 1.91:1, < 8 MB).
+ */
+export async function prepareInstagramJpeg(input: Buffer): Promise<Buffer> {
+  const oriented = await sharp(input, { failOn: "none" })
+    .rotate()
+    .toColorspace("srgb")
+    .toBuffer({ resolveWithObject: true });
+
+  const srcWidth = oriented.info.width || 1080;
+  const srcHeight = oriented.info.height || 1080;
+  const aspect = srcWidth / srcHeight;
+
+  let targetWidth = srcWidth;
+  let targetHeight = srcHeight;
+  let needsPad = false;
+
+  if (aspect < IG_MIN_ASPECT) {
+    targetWidth = Math.ceil(srcHeight * IG_MIN_ASPECT);
+    needsPad = true;
+  } else if (aspect > IG_MAX_ASPECT) {
+    targetHeight = Math.ceil(srcWidth / IG_MAX_ASPECT);
+    needsPad = true;
+  }
+
+  const scale = Math.min(1, IG_MAX_EDGE / Math.max(targetWidth, targetHeight));
+  const outWidth = Math.max(1, Math.round(targetWidth * scale));
+  const outHeight = Math.max(1, Math.round(targetHeight * scale));
+
+  const render = async (w: number, h: number, quality: number) => {
+    let pipeline = sharp(oriented.data).toColorspace("srgb");
+    if (needsPad) {
+      pipeline = pipeline.resize({
+        width: w,
+        height: h,
+        fit: "contain",
+        background: { r: 255, g: 255, b: 255, alpha: 1 },
+      });
+    } else if (w < srcWidth || h < srcHeight) {
+      pipeline = pipeline.resize({ width: w, height: h, fit: "inside", withoutEnlargement: true });
+    }
+    return pipeline
+      .flatten({ background: { r: 255, g: 255, b: 255 } })
+      .jpeg({ quality, progressive: false, chromaSubsampling: "4:2:0" })
+      .toBuffer();
+  };
+
+  let output = await render(outWidth, outHeight, 88);
+  if (output.length > IG_MAX_BYTES) {
+    const fallbackScale = Math.min(1, 1080 / Math.max(targetWidth, targetHeight));
+    output = await render(
+      Math.max(1, Math.round(targetWidth * fallbackScale)),
+      Math.max(1, Math.round(targetHeight * fallbackScale)),
+      78,
+    );
+  }
+  return output;
 }
 
 async function publicImageUrl(imageKey: string) {
@@ -273,15 +395,128 @@ async function publicImageUrl(imageKey: string) {
   return publicObjectUrl(key);
 }
 
-async function graphPost(path: string, payload: Record<string, unknown>) {
-  const response = await fetch(`https://graph.facebook.com/v21.0/${path}`, {
+async function publicInstagramImageUrl(imageKey: string) {
+  const object = await getObject(imageKey);
+  if (!object) return "";
+  const jpeg = await prepareInstagramJpeg(Buffer.from(object.bytes));
+  const rawName = (imageKey.split("/").pop() || crypto.randomUUID()).replace(/\.[^.]+$/, "") || crypto.randomUUID();
+  const key = `instagram/${rawName}.jpg`;
+  await putPublicObject(key, jpeg, "image/jpeg");
+  return publicObjectUrl(key);
+}
+
+async function graphPost(path: string, payload: Record<string, unknown>, fetchImpl: typeof fetch = fetch) {
+  const response = await fetchImpl(`https://graph.facebook.com/v21.0/${path}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS),
   });
-  const body = (await response.json()) as { id?: string; error?: { message?: string; code?: number } };
-  if (!response.ok || !body.id) throw new Error(graphMessage(body, "Instagram did not accept the photograph"));
+  const body = await parseGraphJson(response);
+  if (!response.ok || !body.id) {
+    throw new GraphApiError(
+      graphMessage(body, "Instagram did not accept the photograph"),
+      body.error?.code,
+      body.error?.error_subcode,
+    );
+  }
   return body.id;
+}
+
+async function graphGet(pathWithQuery: string, fetchImpl: typeof fetch = fetch) {
+  const response = await fetchImpl(`https://graph.facebook.com/v21.0/${pathWithQuery}`, {
+    method: "GET",
+    signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS),
+  });
+  const body = await parseGraphJson(response);
+  if (!response.ok) {
+    throw new GraphApiError(
+      graphMessage(body, "Instagram could not report media processing status"),
+      body.error?.code,
+      body.error?.error_subcode,
+    );
+  }
+  return body;
+}
+
+function defaultSleep(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+export async function waitForInstagramContainerReady(
+  creationId: string,
+  token: string,
+  options?: {
+    maxWaitMs?: number;
+    delaysMs?: number[];
+    fetchImpl?: typeof fetch;
+    sleepImpl?: (ms: number) => Promise<void>;
+  },
+): Promise<void> {
+  const maxWaitMs = options?.maxWaitMs ?? 36_000;
+  const delays = options?.delaysMs ?? [2_000, 3_000, 4_000, 5_000];
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const sleepImpl = options?.sleepImpl ?? defaultSleep;
+  const startedAt = Date.now();
+  let attempt = 0;
+
+  while (true) {
+    const body = await graphGet(
+      `${encodeURIComponent(creationId)}?fields=status_code,status&access_token=${encodeURIComponent(token)}`,
+      fetchImpl,
+    );
+    const statusCode = (body.status_code ?? "").toUpperCase();
+    if (statusCode === "FINISHED" || statusCode === "PUBLISHED") {
+      return;
+    }
+    if (statusCode === "ERROR" || statusCode === "EXPIRED") {
+      const reason = body.status || (statusCode === "EXPIRED" ? "Media container expired." : "Instagram failed to process the image.");
+      throw new Error(`Instagram media processing failed (${statusCode}): ${reason}`);
+    }
+
+    const elapsed = Date.now() - startedAt;
+    const delay = delays[Math.min(attempt, delays.length - 1)] ?? 3_000;
+    if (elapsed + delay > maxWaitMs) {
+      throw new Error("Instagram is still processing this image. Please try publishing again in a moment.");
+    }
+    attempt += 1;
+    await sleepImpl(delay);
+  }
+}
+
+export async function publishInstagramMediaWithRetry(
+  externalId: string,
+  creationId: string,
+  token: string,
+  options?: {
+    retries?: number;
+    delaysMs?: number[];
+    fetchImpl?: typeof fetch;
+    sleepImpl?: (ms: number) => Promise<void>;
+  },
+): Promise<string> {
+  const retries = options?.retries ?? 2;
+  const delays = options?.delaysMs ?? [2_000, 3_500];
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const sleepImpl = options?.sleepImpl ?? defaultSleep;
+
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      return await graphPost(
+        `${externalId}/media_publish`,
+        { creation_id: creationId, access_token: token },
+        fetchImpl,
+      );
+    } catch (error) {
+      if (attempt < retries && isMediaNotReadyError(error)) {
+        const delay = delays[Math.min(attempt, delays.length - 1)] ?? 2_000;
+        await sleepImpl(delay);
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error("Instagram media was not ready to publish.");
 }
 
 export async function publishInstagram(input: { storeId: string; productId: string; imageKeys: string[]; caption: string; operationKey?: string }) {
@@ -304,22 +539,35 @@ export async function publishInstagram(input: { storeId: string; productId: stri
     return { skipped: true as const };
   }
   try {
-    const urls = (await Promise.all(input.imageKeys.map((key) => publicImageUrl(key)))).filter(Boolean);
+    const urls = (await Promise.all(input.imageKeys.map((key) => publicInstagramImageUrl(key)))).filter(Boolean);
     if (urls.length === 0) return { ok: false as const, detail: "Instagram needs a public photograph." };
     const caption = input.caption.slice(0, 2200);
-    const creationId = urls.length === 1
-      ? await graphPost(`${externalId}/media`, { image_url: urls[0], caption, access_token: token })
-      : await graphPost(`${externalId}/media`, {
-          media_type: "CAROUSEL",
-          children: (await Promise.all(urls.map((url) => graphPost(`${externalId}/media`, { image_url: url, is_carousel_item: true, access_token: token })))).join(","),
-          caption,
-          access_token: token,
-        });
-    const mediaId = await graphPost(`${externalId}/media_publish`, { creation_id: creationId, access_token: token });
+    let creationId = "";
+    if (urls.length === 1) {
+      creationId = await graphPost(`${externalId}/media`, { image_url: urls[0], caption, access_token: token });
+      await waitForInstagramContainerReady(creationId, token);
+    } else {
+      const childIds = await Promise.all(
+        urls.map((url) => graphPost(`${externalId}/media`, { image_url: url, is_carousel_item: true, access_token: token })),
+      );
+      await Promise.all(childIds.map((childId) => waitForInstagramContainerReady(childId, token, { maxWaitMs: 24_000 })));
+      creationId = await graphPost(`${externalId}/media`, {
+        media_type: "CAROUSEL",
+        children: childIds.join(","),
+        caption,
+        access_token: token,
+      });
+      await waitForInstagramContainerReady(creationId, token, { maxWaitMs: 24_000 });
+    }
+    const mediaId = await publishInstagramMediaWithRetry(externalId, creationId, token);
     await recordPost({ storeId: input.storeId, productId: input.productId, provider: "instagram", status: "published", detail: mediaId, operationKey: input.operationKey });
     return { ok: true as const, detail: "Posted to Instagram." };
   } catch (error) {
     const detail = error instanceof Error ? error.message : "Instagram could not be reached";
+    logStudioError(
+      { scope: "studio.instagram.publish", storeId: input.storeId, detail: `productId=${input.productId}` },
+      error,
+    );
     await recordPost({ storeId: input.storeId, productId: input.productId, provider: "instagram", status: "failed", detail, operationKey: input.operationKey });
     return { ok: false as const, detail };
   }

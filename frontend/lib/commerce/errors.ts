@@ -70,7 +70,7 @@ export function isDatabaseAvailabilityError(error: unknown): boolean {
       "EHOSTUNREACH",
       "ENETUNREACH",
     ].includes(code) ||
-    /connection terminated|timeout expired|could not connect|server closed the connection|too many clients|remaining connection slots|connection pool/i.test(
+    /connection terminated|timeout expired|could not connect|server closed the connection|too many clients|remaining connection slots|connection pool|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i.test(
       combined,
     )
   );

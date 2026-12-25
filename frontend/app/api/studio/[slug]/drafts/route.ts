@@ -1,5 +1,6 @@
 import { requireCommerce } from "@/lib/commerce/access";
 import { removeBatchItem } from "@/lib/commerce/batches";
+import { safeStudioErrorResponse } from "@/lib/commerce/errors";
 import { withIdempotency } from "@/lib/commerce/idempotency";
 import { approveDraftField, editDraft, publishDraft, readCommerceDraft, regenerateDraft, retryFailedDraft } from "@/lib/commerce/publish";
 import { approveField, draftNeedsAttention, effectiveAttributes, mergeGeneratedDraft, stockIsSellable, type CommerceDraft } from "@/lib/commerce/draft";
@@ -8,12 +9,22 @@ import { saveUnfinishedSession } from "@/lib/ai-studio/save-generation";
 import { GenerationActionError } from "@/lib/ai-studio/run-generation";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const NO_STORE = { "Cache-Control": "no-store" };
 
 export async function POST(request: Request, context: { params: Promise<{ slug: string }> }) {
-  const { slug } = await context.params;
-  const access = await requireCommerce(slug);
-  if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
-  const body = (await request.json().catch(() => null)) as {
+  let slug = "";
+  try {
+    slug = (await context.params).slug;
+    const access = await requireCommerce(slug);
+    if (!access.ok) {
+      return Response.json(
+        { error: access.error },
+        { status: access.status, headers: access.status === 503 ? { ...NO_STORE, "Retry-After": "10" } : NO_STORE },
+      );
+    }
+    const body = (await request.json().catch(() => null)) as {
     action?: string;
     jobId?: string;
     sessionId?: string;
@@ -28,7 +39,6 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     idempotencyKey?: string;
     overwriteCaptions?: boolean;
   } | null;
-  try {
     if (body?.action === "edit" && body.jobId && body.draft) {
       return Response.json({ draft: await editDraft(access.gate, body.jobId, body.draft) });
     }
@@ -97,8 +107,7 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     }
     return Response.json({ error: "Choose an action" }, { status: 400 });
   } catch (error) {
-    if (error instanceof GenerationActionError) return Response.json({ error: error.message }, { status: error.status });
-    console.error(error);
-    return Response.json({ error: "That action could not be completed" }, { status: 500 });
+    if (error instanceof GenerationActionError) return Response.json({ error: error.message }, { status: error.status, headers: NO_STORE });
+    return safeStudioErrorResponse(error, "studio.drafts.post", { slug });
   }
 }

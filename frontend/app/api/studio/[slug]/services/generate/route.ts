@@ -4,6 +4,7 @@ import { decryptSecret } from "@/lib/ai-studio/crypto";
 import { providerSequence } from "@/lib/ai-studio/fallback";
 import { loadOptionalStoreImage } from "@/lib/ai-studio/generate-captions";
 import { authorizeStoreEditor } from "@/lib/commerce/editor-auth";
+import { logStudioError, safeStudioErrorResponse } from "@/lib/commerce/errors";
 import { db } from "@/lib/db";
 import { listProviders, providerSecret } from "@/lib/db/ai-studio";
 import { stores } from "@/lib/db/schema";
@@ -11,6 +12,9 @@ import { buildServiceGenerationRequest, parseServiceAiOutput, SERVICE_AI_RESPONS
 import { SOCIAL_PLATFORM_IDS } from "@/lib/social-captions";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const NO_STORE = { "Cache-Control": "no-store" };
 
 const bodySchema = z.object({
   department: z.string().trim().min(1, "Select a department first").max(120),
@@ -52,14 +56,21 @@ function geminiThinking(model: string, minimal: import("@google/genai").Thinking
 }
 
 export async function POST(request: Request, context: { params: Promise<{ slug: string }> }) {
-  const { slug } = await context.params;
-  const access = await authorizeStoreEditor(slug, "generate service details");
-  if (!access.ok) return Response.json({ error: access.error }, { status: access.status });
+  let slug = "";
+  try {
+    slug = (await context.params).slug;
+    const access = await authorizeStoreEditor(slug, "generate service details");
+    if (!access.ok) {
+      return Response.json(
+        { error: access.error },
+        { status: access.status, headers: access.status === 503 ? { ...NO_STORE, "Retry-After": "10" } : NO_STORE },
+      );
+    }
 
-  const parsed = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) {
-    return Response.json({ error: parsed.error.issues[0]?.message ?? "Check the service details" }, { status: 400 });
-  }
+    const parsed = bodySchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
+      return Response.json({ error: parsed.error.issues[0]?.message ?? "Check the service details" }, { status: 400, headers: NO_STORE });
+    }
 
   const providers = await listProviders();
   const chain = providerSequence(providers, null);
@@ -172,9 +183,12 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
       return Response.json({ generated, provider: provider.label });
     } catch (error) {
       lastError = sanitizeErrorMessage(error, apiKey);
-      console.error("Service AI generation failed", provider.label, lastError);
+      logStudioError({ scope: "studio.services.generate.provider", slug, storeId: access.store.id, detail: provider.label }, error);
     }
   }
 
-  return Response.json({ error: lastError }, { status: 502 });
+  return Response.json({ error: lastError }, { status: 502, headers: NO_STORE });
+  } catch (error) {
+    return safeStudioErrorResponse(error, "studio.services.generate", { slug });
+  }
 }

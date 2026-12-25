@@ -1,5 +1,6 @@
 import { Check } from "lucide-react";
 import { redirect } from "next/navigation";
+import { StudioUnavailable } from "@/components/commerce/studio-unavailable";
 import { requireCommerce } from "@/lib/commerce/access";
 import { HOMEPAGE_FEATURES, planOffer, trialDaysLeft } from "@/lib/plans";
 
@@ -41,7 +42,12 @@ function getPlanFeatures(planId: keyof typeof HOMEPAGE_FEATURES): string[] {
 export default async function SubscriptionsPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const access = await requireCommerce(slug);
-  if (!access.ok) redirect("/studio");
+  if (!access.ok) {
+    if (access.status === 503 || access.status >= 500) {
+      return <StudioUnavailable slug={slug} path="/subscriptions" />;
+    }
+    redirect("/studio");
+  }
   const offer = planOffer(access.store.plan);
   const features = getPlanFeatures(offer.id);
   const trialDays = access.store.subscriptionStatus === "trial" ? trialDaysLeft(access.store.trialEndsAt) : null;

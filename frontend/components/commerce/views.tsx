@@ -189,7 +189,18 @@ export function ProductsView({ slug, initial }: { slug: string; initial?: { prod
     void reload(1).finally(() => setLoading(false));
   }, [slug, query]);
   const [channels, setChannels] = useState<{ provider: string; connected: boolean }[]>([]);
-  useEffect(() => { void fetch(`/api/studio/${slug}/channels`).then((r) => r.json()).then((j: { channels?: { provider: string; connected: boolean }[] }) => setChannels(j.channels ?? [])).catch(() => undefined); }, [slug]);
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(`/api/studio/${encodeURIComponent(slug)}/channels`)
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
+      .then((j: { channels?: { provider: string; connected: boolean }[] } | null) => {
+        if (!cancelled && j && Array.isArray(j.channels)) setChannels(j.channels);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [slug]);
   const channelConnected = (provider: string) => channels.some((c) => c.provider === provider && c.connected);
   async function mutate(action: string, body: Record<string, unknown>, lockName: string) {
     await locks.run(lockName, async () => {
@@ -417,7 +428,7 @@ export function InventoryView({ slug }: { slug: string }) {
 
 export function ChannelsView({ slug, mode = "social" }: { slug: string; mode?: "social" | "publishing" }) {
   type Post = { id: string; provider: string; status: string; detail: string; productName: string; image: string; createdAt: string };
-  const [data, setData] = useState<{ channels: { provider: string; status: string; accountName: string; connectable: boolean; connected: boolean; requested?: boolean }[]; posts: Post[]; total: number } | null>(null);
+  const [data, setData] = useState<{ channels: { provider: string; status: string; accountName: string; connectable: boolean; connected: boolean; requested?: boolean }[]; posts: Post[]; total: number; degraded?: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [sent, setSent] = useState<Record<string, boolean>>({});
@@ -437,14 +448,16 @@ export function ChannelsView({ slug, mode = "social" }: { slug: string; mode?: "
   async function connect(target: "instagram" | "facebook") {
     setError(null); setNotice(null); setSending(target);
     try {
-      const response = await fetch(`/api/studio/${slug}/channels`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: target }) });
-      const json = (await response.json()) as { error?: string; message?: string; requested?: boolean; ok?: boolean };
+      const response = await fetch(`/api/studio/${encodeURIComponent(slug)}/channels`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: target }) });
+      const json = (await response.json().catch(() => ({}))) as { error?: string; message?: string; requested?: boolean; ok?: boolean };
       if (!response.ok) setError(json.error || `Could not connect ${target}`);
       else {
         if (json.requested) setSent((current) => ({ ...current, [target]: true }));
         setNotice(json.message ?? (json.requested ? "connection request sent" : `${target} is connected`));
         await reload();
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Could not connect ${target}`);
     } finally {
       setSending(null);
     }
@@ -484,7 +497,11 @@ export function ChannelsView({ slug, mode = "social" }: { slug: string; mode?: "
         </select>
       </div>
       <h2 className="text-sm font-semibold">{mode === "publishing" ? "Recent publishing" : "Recent posts"}</h2>
-      {data.posts.length === 0 ? <p className="text-sm text-muted">Nothing has been published yet.</p> : null}
+      {data.degraded ? (
+        <p className="text-sm text-muted">Recent posts could not be loaded right now. Try refreshing in a moment.</p>
+      ) : data.posts.length === 0 ? (
+        <p className="text-sm text-muted">Nothing has been published yet.</p>
+      ) : null}
       <ul className="space-y-2">
         {data.posts.map((post) => (
           <li key={post.id} className="flex gap-3 rounded-xl border border-line p-3 text-sm">

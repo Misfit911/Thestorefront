@@ -161,12 +161,16 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   }, [slug, initialBatch]);
 
   useEffect(() => {
-    void fetch(`/api/studio/${slug}/channels`)
-      .then((response) => response.json())
-      .then((json: { channels?: { provider: string; connected: boolean }[] }) => {
-        setChannels(json.channels ?? []);
+    let cancelled = false;
+    void fetch(`/api/studio/${encodeURIComponent(slug)}/channels`)
+      .then((response) => (response.ok ? response.json().catch(() => null) : null))
+      .then((json: { channels?: { provider: string; connected: boolean }[] } | null) => {
+        if (!cancelled && json && Array.isArray(json.channels)) setChannels(json.channels);
       })
       .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, [slug]);
 
   useEffect(() => {
