@@ -224,6 +224,30 @@ summary::-webkit-details-marker {
   }
 }
 
+@keyframes sponsor-marquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.sponsor-marquee {
+  animation: sponsor-marquee 28s linear infinite;
+  will-change: transform;
+}
+
+.sponsor-marquee:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sponsor-marquee {
+    animation: none;
+  }
+}
+
 [aria-invalid="true"] {
   border-color: var(--color-sale);
   box-shadow: 0 0 0 1px var(--color-sale);

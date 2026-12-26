@@ -88,6 +88,7 @@ export type DirectoryStore = {
   logo: string;
   description: string;
   country: "KE" | "GB";
+  industry: string;
 };
 
 function methodInput(row: typeof stores.$inferSelect) {
@@ -243,6 +244,7 @@ export async function listDirectoryStores(): Promise<DirectoryStore[]> {
       logo: store.logo,
       description: store.description,
       country: isCountry(store.country) ? store.country : "KE",
+      industry: store.industry || "apparel",
     }));
 }
 

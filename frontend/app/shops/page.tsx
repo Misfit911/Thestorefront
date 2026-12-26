@@ -2,6 +2,7 @@ import { Bricolage_Grotesque } from "next/font/google";
 import { MediaImage } from "@/components/media-image";
 import { CookieBar } from "@/components/cookie-bar";
 import { ShopsDirectory } from "@/components/shops-directory";
+import { SiteFooter } from "@/components/site-footer";
 import { listDirectoryStores, loadPlatformSettings, type DirectoryStore } from "@/lib/db/queries";
 
 export const revalidate = 60;
@@ -57,6 +58,7 @@ export default async function ShopsPage({ searchParams }: { searchParams: Promis
       <section aria-label="Shops" className="mx-auto max-w-6xl px-6 py-14 sm:py-20">
         <ShopsDirectory stores={stores} initialCountry={initialCountry} />
       </section>
+      <SiteFooter />
       <CookieBar />
     </main>
   );

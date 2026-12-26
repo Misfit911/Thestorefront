@@ -2,6 +2,7 @@ import { CookieBar } from "@/components/cookie-bar";
 import { PackageCarousel } from "@/components/package-carousel";
 import { AnimatedHeadline } from "@/components/homepage/animated-headline";
 import { MediaImage } from "@/components/media-image";
+import { SiteFooter } from "@/components/site-footer";
 import { loadPlatformSettings } from "@/lib/db/queries";
 
 export const revalidate = 60;
@@ -45,6 +46,7 @@ export default async function HomePage() {
           <a className="underline" href="https://wa.me/254704416016" target="_blank" rel="noopener noreferrer">WhatsApp number</a>.
         </p>
       </section>
+      <SiteFooter />
       <CookieBar />
     </main>
   );

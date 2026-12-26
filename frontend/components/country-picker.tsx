@@ -35,13 +35,13 @@ const COUNTRIES: { code: CountryCode; name: string; flag: ReactNode }[] = [
 
 export function CountryPicker({ value, onChange }: { value: CountryCode; onChange: (code: CountryCode) => void }) {
   return (
-    <fieldset className="mb-12">
+    <fieldset className="mb-10">
       <legend className="mb-4 text-3xl font-bold tracking-tight">Where are you shopping?</legend>
-      <div className="grid gap-4 sm:max-w-xl sm:grid-cols-2">
+      <div className="flex flex-row flex-wrap gap-4">
         {COUNTRIES.map((country) => (
           <label
             key={country.code}
-            className="flex cursor-pointer items-center gap-4 rounded-2xl border-2 border-[#14205C]/20 bg-white p-4 text-[#14205C] transition-colors hover:border-[#14205C] has-[:checked]:border-[#14205C] has-[:checked]:bg-[#FFC21A] has-[:focus-visible]:outline has-[:focus-visible]:outline-4 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#2446C7]"
+            className="flex min-w-[220px] flex-1 cursor-pointer items-center gap-4 rounded-2xl border-2 border-[#14205C]/20 bg-white p-4 text-[#14205C] transition-colors hover:border-[#14205C] has-[:checked]:border-[#14205C] has-[:checked]:bg-[#FFC21A] has-[:focus-visible]:outline has-[:focus-visible]:outline-4 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#2446C7] sm:max-w-sm"
           >
             <input
               type="radio"
