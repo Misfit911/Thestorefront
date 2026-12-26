@@ -29,6 +29,7 @@ import { CUSTOMS_SLUG, isPublicSubscription } from "@/lib/stores";
 import { isCountry } from "@/lib/industries";
 import { readServiceMeta } from "@/lib/services";
 import { normalizeSocialCaptions } from "@/lib/social-captions";
+import { readDeliveryEstimateConfig, type DeliveryEstimateConfig } from "@/lib/delivery-estimate";
 import type { Gender, Product, StorefrontPayload, StoreSettings } from "@/lib/types";
 
 export type ManagedStore = {
@@ -76,6 +77,7 @@ export type ManagedStore = {
   stripeSecretKey: string;
   deliveryProviders: unknown;
   pickupLocations: unknown;
+  deliveryEstimateConfig: DeliveryEstimateConfig | null;
   instagramUserId: string;
   instagramAccessToken: string;
   facebookPageId: string;
@@ -143,6 +145,7 @@ function settingsFromRow(row: typeof stores.$inferSelect, revealSecrets: boolean
     mpesaConsumerSecret: revealSecrets ? row.mpesaConsumerSecret : "",
     stripePublishableKey: row.stripePublishableKey,
     stripeSecretKey: revealSecrets ? row.stripeSecretKey : "",
+    deliveryEstimateConfig: readDeliveryEstimateConfig(row.deliveryEstimateConfig, row.timezone),
   };
 }
 
@@ -202,6 +205,7 @@ function mapStore(row: typeof stores.$inferSelect): ManagedStore {
     stripeSecretKey: row.stripeSecretKey,
     deliveryProviders: row.deliveryProviders,
     pickupLocations: row.pickupLocations,
+    deliveryEstimateConfig: readDeliveryEstimateConfig(row.deliveryEstimateConfig, row.timezone),
     instagramUserId: openInstagramUserId(row),
     instagramAccessToken: openSecret({ ciphertext: row.igAccessCiphertext, iv: row.igAccessIv, authTag: row.igAccessAuthTag }),
     facebookPageId: row.fbPageId,
@@ -406,6 +410,7 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
       location: owner.location,
       locationUrl: owner.locationUrl,
       pickupAddress: owner.pickupAddress,
+      deliveryEstimateConfig: readDeliveryEstimateConfig(owner.deliveryEstimateConfig, owner.timezone),
     },
   };
   });

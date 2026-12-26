@@ -21,7 +21,9 @@ import { populatedDetailGroups } from "@/lib/industries";
 import { departmentLabel, type FilterChip, type OrderReceipt, type Product } from "@/lib/types";
 import { MediaImage } from "@/components/media-image";
 import { CheckoutSheet } from "@/components/storefront/checkout";
+import { DeliveryEstimate } from "@/components/storefront/DeliveryEstimate";
 import { HelpSheet } from "@/components/storefront/help";
+import { formatEstimateDateRange } from "@/lib/delivery-estimate";
 import { useStore, type Overlay } from "@/components/storefront/context";
 import { CopyrightLine, Footer } from "@/components/storefront/footer";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -955,9 +957,16 @@ function ProductSheet({ productId }: { productId: string }) {
       {product.listingKind === "service" ? (
         <ServiceBookingFlow product={product} />
       ) : (
-        <button type="button" onClick={add} className="w-full rounded-full bg-ink py-3.5 text-canvas">
-          Add to Bag
-        </button>
+        <>
+          <button type="button" onClick={add} className="w-full rounded-full bg-ink py-3.5 text-canvas">
+            Add to Bag
+          </button>
+          <DeliveryEstimate
+            config={product.sourceShop.deliveryEstimateConfig ?? store.data.settings.deliveryEstimateConfig}
+            variant="product"
+            className="mt-2.5 justify-center"
+          />
+        </>
       )}
       <button type="button" onClick={() => store.toggleFavourite(product.id)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-line py-3 text-sm">
         <IconHeart filled={saved} />
@@ -1084,6 +1093,12 @@ function SuccessSheet({ receipt }: { receipt: OrderReceipt }) {
           {receipt.email}<br />
           {receipt.fulfillment === "pickup" ? receipt.pickupAddress : `${receipt.area}, ${receipt.street}`}
         </p>
+        {receipt.fulfillment !== "pickup" && (receipt.deliveryEstimateMinDate || receipt.deliveryEstimateMaxDate) ? (
+          <p className="mt-2 text-xs text-muted">
+            Estimated delivery: {formatEstimateDateRange(receipt.deliveryEstimateMinDate ?? "", receipt.deliveryEstimateMaxDate ?? "")}
+            {receipt.deliveryZone ? ` (${receipt.deliveryZone})` : ""}
+          </p>
+        ) : null}
         {receipt.mpesaReceipt ? <p className="mt-2 text-sm">M-Pesa receipt {receipt.mpesaReceipt}</p> : null}
       </div>
       <ul className="mt-6 space-y-3 px-5 text-sm">
@@ -1300,6 +1315,11 @@ function ReceiptSummary({ receipt }: { receipt: OrderReceipt }) {
         {unseen ? <span className="h-2 w-2 rounded-full bg-sale" aria-label="Status changed" /> : null}
       </button>
       <p className="text-muted">{orderStatusLabel(receipt.status)}</p>
+      {receipt.fulfillment !== "pickup" && (receipt.deliveryEstimateMinDate || receipt.deliveryEstimateMaxDate) ? (
+        <p className="mt-1 text-xs text-muted">
+          Estimated delivery: {formatEstimateDateRange(receipt.deliveryEstimateMinDate ?? "", receipt.deliveryEstimateMaxDate ?? "")}
+        </p>
+      ) : null}
       <p className="mt-2">{formatMoney(receipt.totalCents, currency)}</p>
       <ul className="mt-2 space-y-1 text-muted">
         {receipt.items.map((item, index) => (

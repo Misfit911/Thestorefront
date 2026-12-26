@@ -10,6 +10,7 @@ import { normalizeShopPhone } from "@/lib/phone";
 import type { OrderReceipt } from "@/lib/types";
 import { MediaImage } from "@/components/media-image";
 import { Footer } from "@/components/storefront/footer";
+import { DeliveryEstimate } from "@/components/storefront/DeliveryEstimate";
 import { IconChevron } from "@/components/storefront/icons";
 import { ProductPrice } from "@/components/storefront/price";
 import { BackLink } from "@/components/storefront/sheet";
@@ -64,6 +65,15 @@ export function CheckoutSheet() {
   const total = subtotal + delivery;
   const providers = data.fulfillmentOptions.deliveryProviders ?? [];
   const locations = data.fulfillmentOptions.pickupLocations ?? [];
+  const deliveryByShop = new Map<string, typeof data.settings.deliveryEstimateConfig>();
+  for (const { product } of lines) {
+    if (!product) continue;
+    if (!deliveryByShop.has(product.sourceShop.id)) {
+      deliveryByShop.set(product.sourceShop.id, product.sourceShop.deliveryEstimateConfig ?? data.settings.deliveryEstimateConfig ?? null);
+    }
+  }
+  const deliveryConfigs =
+    deliveryByShop.size > 0 ? [...deliveryByShop.values()] : [data.settings.deliveryEstimateConfig ?? null];
   const providerReady = fulfillment !== "delivery" || providers.length === 0 || Boolean(deliveryProvider);
   const locationReady = fulfillment !== "pickup" || locations.length === 0 || Boolean(pickupLocationId);
   const contactReady =
@@ -281,6 +291,7 @@ export function CheckoutSheet() {
             <Field label="Email address" value={form.email} onChange={(value) => update("email", value)} type="email" />
             <Field label="Phone number" value={form.phone} onChange={(value) => update("phone", value)} type="tel" />
             <Field label="Area or estate" value={form.area} onChange={(value) => update("area", value)} />
+            <DeliveryEstimate configs={deliveryConfigs} destination={form.area} variant="checkout" />
             <Field label="Street or building" value={form.street} onChange={(value) => update("street", value)} />
             <Field label="Delivery note (optional)" value={form.note} onChange={(value) => update("note", value)} />
             <button
@@ -305,6 +316,7 @@ export function CheckoutSheet() {
             <p>{form.area}</p>
             <p>{form.street}</p>
             {form.note ? <p>{form.note}</p> : null}
+            <DeliveryEstimate configs={deliveryConfigs} destination={form.area} variant="checkout" className="mt-2" />
             <button type="button" className="mt-2 underline underline-offset-4" onClick={() => setSaved(false)}>
               Edit
             </button>

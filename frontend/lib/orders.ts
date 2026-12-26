@@ -6,6 +6,7 @@ import { recordNewOrder, recordSoldOut } from "@/lib/alerts";
 import { sendOrderPush } from "@/lib/alerts";
 import { sendBookingStatusEmail, sendOrderReceipt, sendOrderStatusEmail, sendPlacedOrderNotification } from "@/lib/email";
 import { deliveryFeeFor, shillingsFromCents } from "@/lib/money";
+import { combineDeliveryEstimates, estimateDelivery, readDeliveryEstimateConfig, type DeliveryZone } from "@/lib/delivery-estimate";
 import { pickupLines, shopLocationText } from "@/lib/place";
 import { unitPriceCents } from "@/lib/pricing";
 import { mpesaOutcome, stkQuery } from "@/lib/mpesa";
@@ -62,6 +63,7 @@ export async function priceCheckout(input: CheckoutInput, member = false) {
   const aggregator = settings.slug === CUSTOMS_SLUG;
   const lines = [];
   const stops: { name: string; location: string; email: string }[] = [];
+  const ownerMap = new Map<string, typeof settings>();
   for (const item of input.items) {
     const [product] = await db.select().from(products).where(eq(products.id, item.productId));
     if (!product || !product.active) throw new OrderError("A product in your bag is no longer available");
@@ -77,6 +79,7 @@ export async function priceCheckout(input: CheckoutInput, member = false) {
     } else if (product.storeId !== settings.id) {
       throw new OrderError("A product in your bag is no longer available");
     }
+    ownerMap.set(owner.id, owner);
     stops.push({ name: owner.companyName, location: shopLocationText(owner), email: owner.email });
     const sizes = await db.select().from(productSizes).where(eq(productSizes.productId, product.id));
     const colors = await db.select().from(productColors).where(eq(productColors.productId, product.id));
@@ -103,6 +106,33 @@ export async function priceCheckout(input: CheckoutInput, member = false) {
   }
   const subtotalCents = lines.reduce((sum, line) => sum + line.unitPriceCents * line.quantity, 0);
   const deliveryFeeCents = deliveryFeeFor(subtotalCents, input.fulfillment, settings);
+  const destination = input.fulfillment === "pickup" ? null : input.area.trim() || null;
+  const estimate =
+    input.fulfillment === "pickup"
+      ? null
+      : combineDeliveryEstimates(
+          [...ownerMap.values()].map((owner) =>
+            estimateDelivery(readDeliveryEstimateConfig(owner.deliveryEstimateConfig, owner.timezone), destination, new Date(), owner.timezone),
+          ),
+        );
+  const deliveryEstimate =
+    estimate && estimate.configured
+      ? {
+          destination: estimate.destination ?? destination,
+          zone: estimate.zone,
+          minDate: estimate.minDate,
+          maxDate: estimate.maxDate,
+          minDays: estimate.minDays,
+          maxDays: estimate.maxDays,
+        }
+      : {
+          destination,
+          zone: null as DeliveryZone | null,
+          minDate: null as string | null,
+          maxDate: null as string | null,
+          minDays: null as number | null,
+          maxDays: null as number | null,
+        };
   const notifyEmails = [
     ...new Set(
       [settings.email, ...(aggregator ? stops.map((stop) => stop.email) : [])]
@@ -119,6 +149,7 @@ export async function priceCheckout(input: CheckoutInput, member = false) {
     phone,
     pickupText: pickupLines(stops, aggregator).join("\n"),
     notifyEmails,
+    deliveryEstimate,
   };
 }
 
@@ -154,6 +185,12 @@ export async function createPendingOrder(input: CheckoutInput, paymentMethod: "c
       pickupAddress: input.fulfillment === "pickup" ? input.pickupLocationId || priced.pickupText : null,
       deliveryProvider: input.fulfillment === "delivery" ? input.deliveryProvider || null : null,
       pickupLocationId: input.fulfillment === "pickup" ? input.pickupLocationId || null : null,
+      deliveryDestination: priced.deliveryEstimate.destination,
+      deliveryZone: priced.deliveryEstimate.zone,
+      deliveryEstimateMinDate: priced.deliveryEstimate.minDate,
+      deliveryEstimateMaxDate: priced.deliveryEstimate.maxDate,
+      deliveryEstimateMinDays: priced.deliveryEstimate.minDays,
+      deliveryEstimateMaxDays: priced.deliveryEstimate.maxDays,
       subtotalCents: priced.subtotalCents,
       deliveryFeeCents: priced.deliveryFeeCents,
       totalCents: priced.totalCents,
@@ -216,6 +253,12 @@ export async function createPlacedOrder(input: CheckoutInput, member = false) {
       pickupAddress: input.fulfillment === "pickup" ? input.pickupLocationId || priced.pickupText : priced.settings.pickupAddress,
       deliveryProvider: input.fulfillment === "delivery" ? input.deliveryProvider || null : null,
       pickupLocationId: input.fulfillment === "pickup" ? input.pickupLocationId || null : null,
+      deliveryDestination: priced.deliveryEstimate.destination,
+      deliveryZone: priced.deliveryEstimate.zone,
+      deliveryEstimateMinDate: priced.deliveryEstimate.minDate,
+      deliveryEstimateMaxDate: priced.deliveryEstimate.maxDate,
+      deliveryEstimateMinDays: priced.deliveryEstimate.minDays,
+      deliveryEstimateMaxDays: priced.deliveryEstimate.maxDays,
       subtotalCents: priced.subtotalCents,
       deliveryFeeCents: priced.deliveryFeeCents,
       totalCents: priced.totalCents,
@@ -320,6 +363,12 @@ export async function toReceipt(orderId: string): Promise<OrderReceipt | null> {
     street: order.street,
     note: order.note,
     pickupAddress: order.pickupAddress,
+    deliveryDestination: order.deliveryDestination,
+    deliveryZone: order.deliveryZone === "local" || order.deliveryZone === "major" || order.deliveryZone === "remote" ? order.deliveryZone : null,
+    deliveryEstimateMinDate: order.deliveryEstimateMinDate,
+    deliveryEstimateMaxDate: order.deliveryEstimateMaxDate,
+    deliveryEstimateMinDays: order.deliveryEstimateMinDays,
+    deliveryEstimateMaxDays: order.deliveryEstimateMaxDays,
     subtotalCents: order.subtotalCents,
     deliveryFeeCents: order.deliveryFeeCents,
     totalCents: order.totalCents,

@@ -239,6 +239,13 @@
       "when": 1797772800000,
       "tag": "0033_directory_visible",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797859200000,
+      "tag": "0034_delivery_estimates",
+      "breakpoints": true
     }
   ]
 }

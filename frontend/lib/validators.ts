@@ -6,6 +6,7 @@ import { validateDetailValue } from "@/lib/commerce/draft";
 import { isValidStoreSlug, MAX_PRODUCT_IMAGES } from "@/lib/stores";
 import { serviceMetaSchema } from "@/lib/services";
 import { socialCaptionsSchema } from "@/lib/social-captions";
+import { isValidDateYmd, isValidTimeZone, WEEKDAY_KEYS } from "@/lib/delivery-estimate";
 import { safeWebUrl } from "@/lib/web-url";
 
 export const bagLineSchema = z.object({
@@ -268,6 +269,46 @@ function refineProfile(value: { socialUrl: string; facebookPageLink?: string; lo
 export const profileSettingsSchema = z.object(profileFields).superRefine(refineProfile);
 
 export const paymentSettingsSchema = z.object(paymentFields);
+
+export const deliveryEstimateSettingsSchema = z
+  .object({
+    storeId: z.string().min(1),
+    dispatchTown: z.string().trim().max(120, "Dispatch town: use at most 120 characters").default(""),
+    dispatchCounty: z.string().trim().max(120, "Dispatch county/region: use at most 120 characters").default(""),
+    timezone: z.string().trim().max(80, "Timezone: use a valid IANA timezone").default(""),
+    localMinDays: z.number().int().min(0, "Local min days: enter 0 or more").max(365),
+    localMaxDays: z.number().int().min(0, "Local max days: enter 0 or more").max(365),
+    majorMinDays: z.number().int().min(0, "Major town min days: enter 0 or more").max(365),
+    majorMaxDays: z.number().int().min(0, "Major town max days: enter 0 or more").max(365),
+    remoteMinDays: z.number().int().min(0, "Remote min days: enter 0 or more").max(365),
+    remoteMaxDays: z.number().int().min(0, "Remote max days: enter 0 or more").max(365),
+    cutoffTime: z.string().trim().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Cut-off time: use HH:MM (24-hour)").default("14:00"),
+    dispatchDays: z.array(z.enum(WEEKDAY_KEYS)).default([]),
+    holidays: z.array(z.string().trim()).max(200, "Holidays: add at most 200 dates").default([]),
+    majorTowns: z.array(z.string().trim().min(1).max(120)).max(500, "Major towns: add at most 500 towns").default([]),
+  })
+  .superRefine((value, context) => {
+    if (!value.dispatchTown) return; // empty dispatch town clears config (unconfigured)
+    if (!value.timezone || !isValidTimeZone(value.timezone)) {
+      context.addIssue({ code: "custom", path: ["timezone"], message: "Timezone: enter a valid IANA timezone" });
+    }
+    if (value.localMaxDays < value.localMinDays) {
+      context.addIssue({ code: "custom", path: ["localMaxDays"], message: "Local max days must be at least min days" });
+    }
+    if (value.majorMaxDays < value.majorMinDays) {
+      context.addIssue({ code: "custom", path: ["majorMaxDays"], message: "Major town max days must be at least min days" });
+    }
+    if (value.remoteMaxDays < value.remoteMinDays) {
+      context.addIssue({ code: "custom", path: ["remoteMaxDays"], message: "Remote max days must be at least min days" });
+    }
+    if (value.dispatchDays.length === 0) {
+      context.addIssue({ code: "custom", path: ["dispatchDays"], message: "Dispatch days: choose at least one day" });
+    }
+    const invalidHoliday = value.holidays.find((date) => date && !isValidDateYmd(date));
+    if (invalidHoliday) {
+      context.addIssue({ code: "custom", path: ["holidays"], message: `Holidays: invalid date "${invalidHoliday}" (use YYYY-MM-DD)` });
+    }
+  });
 
 export const settingsInputSchema = z.object({
   ...profileFields,

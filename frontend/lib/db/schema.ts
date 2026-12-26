@@ -65,6 +65,7 @@ export const stores = pgTable("stores", {
   stripeSecretKey: text("stripe_secret_key").notNull().default(""),
   deliveryProviders: jsonb("delivery_providers").notNull().default([]),
   pickupLocations: jsonb("pickup_locations").notNull().default([]),
+  deliveryEstimateConfig: jsonb("delivery_estimate_config"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -308,6 +309,12 @@ export const orders = pgTable("orders", {
   pickupAddress: text("pickup_address"),
   deliveryProvider: text("delivery_provider"),
   pickupLocationId: text("pickup_location_id"),
+  deliveryDestination: text("delivery_destination"),
+  deliveryZone: text("delivery_zone"),
+  deliveryEstimateMinDate: text("delivery_estimate_min_date"),
+  deliveryEstimateMaxDate: text("delivery_estimate_max_date"),
+  deliveryEstimateMinDays: integer("delivery_estimate_min_days"),
+  deliveryEstimateMaxDays: integer("delivery_estimate_max_days"),
   subtotalCents: integer("subtotal_cents").notNull(),
   deliveryFeeCents: integer("delivery_fee_cents").notNull(),
   totalCents: integer("total_cents").notNull(),

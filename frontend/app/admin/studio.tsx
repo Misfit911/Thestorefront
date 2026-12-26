@@ -43,6 +43,8 @@ import { ServiceForm } from "@/components/commerce/service-form";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { uploadImageFile } from "@/components/image-field";
 import { formatMoney } from "@/lib/money";
+import { WEEKDAYS } from "@/lib/hours";
+import type { WeekdayKey } from "@/lib/delivery-estimate";
 import { shouldHideServicePrice } from "@/lib/services";
 import type { StockAlert } from "@/lib/types";
 import { ImageField } from "@/components/image-field";
@@ -838,7 +840,242 @@ export function StoreForm({ data, allowPassword, credentials }: { data: Storefro
           </div>
         </Accordion>
       </form>
+      <DeliveryEstimateForm data={data} />
     </div>
+  );
+}
+
+function DeliveryEstimateForm({ data }: { data: StorefrontPayload }) {
+  const router = useRouter();
+  const initial = data.settings.deliveryEstimateConfig ?? null;
+  const [form, setForm] = useState({
+    dispatchTown: initial?.dispatchTown ?? "",
+    dispatchCounty: initial?.dispatchCounty ?? "",
+    timezone: initial?.timezone ?? data.settings.timezone ?? "",
+    localMinDays: initial ? String(initial.localDays.min) : "1",
+    localMaxDays: initial ? String(initial.localDays.max) : "2",
+    majorMinDays: initial ? String(initial.majorDays.min) : "2",
+    majorMaxDays: initial ? String(initial.majorDays.max) : "4",
+    remoteMinDays: initial ? String(initial.remoteDays.min) : "4",
+    remoteMaxDays: initial ? String(initial.remoteDays.max) : "7",
+    cutoffTime: initial?.cutoffTime ?? "14:00",
+    dispatchDays: (initial?.dispatchDays ?? ["mon", "tue", "wed", "thu", "fri"]) as WeekdayKey[],
+    holidaysText: (initial?.holidays ?? []).join("\n"),
+    majorTownsText: (initial?.majorTowns ?? []).join("\n"),
+  });
+  const save = useSaveNote();
+
+  function setField<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+    save.edit(key);
+  }
+
+  function toggleDispatchDay(day: WeekdayKey) {
+    setForm((current) => ({
+      ...current,
+      dispatchDays: current.dispatchDays.includes(day)
+        ? current.dispatchDays.filter((item) => item !== day)
+        : [...current.dispatchDays, day],
+    }));
+    save.edit("dispatchDays");
+  }
+
+  function parseLines(text: string) {
+    return text
+      .split(/[\n,]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const result = await saveSettingsAction({
+          section: "deliveryEstimate",
+          storeId: data.storeId,
+          dispatchTown: form.dispatchTown.trim(),
+          dispatchCounty: form.dispatchCounty.trim(),
+          timezone: form.timezone.trim(),
+          localMinDays: Number(form.localMinDays),
+          localMaxDays: Number(form.localMaxDays),
+          majorMinDays: Number(form.majorMinDays),
+          majorMaxDays: Number(form.majorMaxDays),
+          remoteMinDays: Number(form.remoteMinDays),
+          remoteMaxDays: Number(form.remoteMaxDays),
+          cutoffTime: form.cutoffTime.trim(),
+          dispatchDays: form.dispatchDays,
+          holidays: parseLines(form.holidaysText),
+          majorTowns: parseLines(form.majorTownsText),
+        });
+        save.report(result);
+        if ("ok" in result) router.refresh();
+      }}
+    >
+      <Accordion title="Delivery estimates">
+        <div className="space-y-3">
+          <p className="text-xs text-muted">
+            Leave dispatch town blank to keep delivery estimates unconfigured. Delivery days skip Sundays and listed holidays.
+          </p>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block text-sm">
+              Dispatch town
+              <input
+                className={inputClass(save.invalid("dispatchTown"))}
+                value={form.dispatchTown}
+                onChange={(event) => setField("dispatchTown", event.target.value)}
+                placeholder="Shop town or city"
+              />
+            </label>
+            <label className="block text-sm">
+              Dispatch county / region
+              <input
+                className={inputClass(save.invalid("dispatchCounty"))}
+                value={form.dispatchCounty}
+                onChange={(event) => setField("dispatchCounty", event.target.value)}
+                placeholder="County or region"
+              />
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block text-sm">
+              Timezone (IANA)
+              <input
+                className={inputClass(save.invalid("timezone"))}
+                value={form.timezone}
+                onChange={(event) => setField("timezone", event.target.value)}
+                placeholder="e.g. Europe/London"
+              />
+            </label>
+            <label className="block text-sm">
+              Cut-off time
+              <input
+                type="time"
+                className={inputClass(save.invalid("cutoffTime"))}
+                value={form.cutoffTime}
+                onChange={(event) => setField("cutoffTime", event.target.value)}
+              />
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block text-sm">
+              Local min days
+              <input
+                type="number"
+                min={0}
+                max={365}
+                className={inputClass(save.invalid("localMinDays"))}
+                value={form.localMinDays}
+                onChange={(event) => setField("localMinDays", event.target.value)}
+              />
+            </label>
+            <label className="block text-sm">
+              Local max days
+              <input
+                type="number"
+                min={0}
+                max={365}
+                className={inputClass(save.invalid("localMaxDays"))}
+                value={form.localMaxDays}
+                onChange={(event) => setField("localMaxDays", event.target.value)}
+              />
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block text-sm">
+              Major town min days
+              <input
+                type="number"
+                min={0}
+                max={365}
+                className={inputClass(save.invalid("majorMinDays"))}
+                value={form.majorMinDays}
+                onChange={(event) => setField("majorMinDays", event.target.value)}
+              />
+            </label>
+            <label className="block text-sm">
+              Major town max days
+              <input
+                type="number"
+                min={0}
+                max={365}
+                className={inputClass(save.invalid("majorMaxDays"))}
+                value={form.majorMaxDays}
+                onChange={(event) => setField("majorMaxDays", event.target.value)}
+              />
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block text-sm">
+              Remote min days
+              <input
+                type="number"
+                min={0}
+                max={365}
+                className={inputClass(save.invalid("remoteMinDays"))}
+                value={form.remoteMinDays}
+                onChange={(event) => setField("remoteMinDays", event.target.value)}
+              />
+            </label>
+            <label className="block text-sm">
+              Remote max days
+              <input
+                type="number"
+                min={0}
+                max={365}
+                className={inputClass(save.invalid("remoteMaxDays"))}
+                value={form.remoteMaxDays}
+                onChange={(event) => setField("remoteMaxDays", event.target.value)}
+              />
+            </label>
+          </div>
+          <fieldset className="space-y-1.5 text-sm">
+            <legend className="font-medium">Dispatch days</legend>
+            <div className="flex flex-wrap gap-2">
+              {WEEKDAYS.map((day) => {
+                const checked = form.dispatchDays.includes(day.id);
+                return (
+                  <label key={day.id} className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${checked ? "border-ink bg-ink text-studio-active" : "border-line"}`}>
+                    <input
+                      type="checkbox"
+                      className="sr-only"
+                      checked={checked}
+                      onChange={() => toggleDispatchDay(day.id)}
+                    />
+                    {day.label}
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+          <label className="block text-sm">
+            Major towns
+            <span className="mt-0.5 block text-xs text-muted">One town per line or comma-separated.</span>
+            <textarea
+              className={inputClass(save.invalid("majorTowns"))}
+              rows={3}
+              value={form.majorTownsText}
+              onChange={(event) => setField("majorTownsText", event.target.value)}
+              placeholder="List major towns for this market"
+            />
+          </label>
+          <label className="block text-sm">
+            Holidays
+            <span className="mt-0.5 block text-xs text-muted">YYYY-MM-DD dates, one per line or comma-separated.</span>
+            <textarea
+              className={inputClass(save.invalid("holidays"))}
+              rows={3}
+              value={form.holidaysText}
+              onChange={(event) => setField("holidaysText", event.target.value)}
+              placeholder="2026-12-25"
+            />
+          </label>
+          <button className="rounded-full bg-ink px-5 py-2 text-sm text-canvas" type="submit">Save delivery estimates</button>
+          <SaveNote note={save.note} />
+        </div>
+      </Accordion>
+    </form>
   );
 }
 

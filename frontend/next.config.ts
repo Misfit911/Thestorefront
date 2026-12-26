@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
   agentRules: false,
+  serverExternalPackages: ["web-push"],
   experimental: {
     serverActions: {
       bodySizeLimit: "6mb",

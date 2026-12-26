@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { listOrdersAction, reconcilePaymentsAction, updateOrderStatusAction } from "@/app/admin/actions";
 import type { AdminOrder } from "@/lib/admin-orders";
 import { formatMoney } from "@/lib/money";
+import { formatEstimateDateRange } from "@/lib/delivery-estimate";
 import { isOpenFulfilment, nextStatuses, orderStatusLabel } from "@/lib/order-status";
 import { bookingStatusLabel, nextBookingActions } from "@/lib/services";
 import type { PaymentReadiness, ReconcileAction } from "@/lib/reconcile";
@@ -79,6 +80,8 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
       order.status,
       order.area,
       order.street,
+      order.deliveryDestination,
+      order.deliveryZone,
       order.note,
       order.mpesaReceipt,
       ...order.items.flatMap((item) => [item.name, item.color, item.size]),
@@ -255,6 +258,19 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
                             ? `Delivery details · ${[order.area, order.street].filter(Boolean).join(", ")}`
                             : `Delivery · ${[order.area, order.street].filter(Boolean).join(", ")}`}
                     </p>
+                    {order.fulfillment !== "pickup" && (order.deliveryZone || order.deliveryEstimateMinDate || order.deliveryEstimateMaxDate) ? (
+                      <p className="text-muted">
+                        {[
+                          order.deliveryDestination ? `Destination: ${order.deliveryDestination}` : null,
+                          order.deliveryZone ? `Zone: ${order.deliveryZone}` : null,
+                          order.deliveryEstimateMinDate || order.deliveryEstimateMaxDate
+                            ? `Est.: ${formatEstimateDateRange(order.deliveryEstimateMinDate ?? "", order.deliveryEstimateMaxDate ?? "")}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    ) : null}
                     {order.note ? <p>Note: {order.note}</p> : null}
                     <ul className="mt-2 space-y-1">
                       {order.items.map((item, index) => (

@@ -1,3 +1,4 @@
+import type { DeliveryEstimateConfig, DeliveryZone } from "@/lib/delivery-estimate";
 import type { BookingMeta, ServiceMeta } from "@/lib/services";
 import type { SocialCaptions } from "@/lib/social-captions";
 
@@ -46,6 +47,7 @@ export type StoreSettings = {
   mpesaConsumerSecret: string;
   stripePublishableKey: string;
   stripeSecretKey: string;
+  deliveryEstimateConfig?: DeliveryEstimateConfig | null;
 };
 
 export type FooterItem = { id: string; kind: string; title: string; body: string; sort: number };
@@ -69,6 +71,7 @@ export type SourceShop = {
   location: string;
   locationUrl: string;
   pickupAddress: string;
+  deliveryEstimateConfig?: DeliveryEstimateConfig | null;
 };
 
 export type Hero = {
@@ -192,6 +195,12 @@ export type OrderReceipt = {
   street: string | null;
   note: string | null;
   pickupAddress: string | null;
+  deliveryDestination?: string | null;
+  deliveryZone?: DeliveryZone | null;
+  deliveryEstimateMinDate?: string | null;
+  deliveryEstimateMaxDate?: string | null;
+  deliveryEstimateMinDays?: number | null;
+  deliveryEstimateMaxDays?: number | null;
   subtotalCents: number;
   deliveryFeeCents: number;
   totalCents: number;

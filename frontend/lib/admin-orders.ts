@@ -26,6 +26,12 @@ export type AdminOrder = {
   street: string | null;
   note: string | null;
   pickupAddress: string | null;
+  deliveryDestination: string | null;
+  deliveryZone: string | null;
+  deliveryEstimateMinDate: string | null;
+  deliveryEstimateMaxDate: string | null;
+  deliveryEstimateMinDays: number | null;
+  deliveryEstimateMaxDays: number | null;
   subtotalCents: number;
   deliveryFeeCents: number;
   totalCents: number;
@@ -62,6 +68,12 @@ export async function listAdminOrders(storeId?: string | null): Promise<AdminOrd
     street: order.street,
     note: order.note,
     pickupAddress: order.pickupAddress,
+    deliveryDestination: order.deliveryDestination,
+    deliveryZone: order.deliveryZone,
+    deliveryEstimateMinDate: order.deliveryEstimateMinDate,
+    deliveryEstimateMaxDate: order.deliveryEstimateMaxDate,
+    deliveryEstimateMinDays: order.deliveryEstimateMinDays,
+    deliveryEstimateMaxDays: order.deliveryEstimateMaxDays,
     subtotalCents: order.subtotalCents,
     deliveryFeeCents: order.deliveryFeeCents,
     totalCents: order.totalCents,

@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { kesToCents } from "@/lib/money";
 import { hashPassword } from "@/lib/passwords";
+import type { DeliveryEstimateConfig } from "@/lib/delivery-estimate";
 import { safeWebUrl } from "@/lib/web-url";
 import { db } from "@/lib/db/index";
 import {
@@ -398,6 +399,18 @@ export async function savePaymentSettings(
       mpesaConsumerSecret: input.mpesaConsumerSecret,
       stripePublishableKey: input.stripePublishableKey,
       stripeSecretKey: input.stripeSecretKey,
+    })
+    .where(eq(stores.id, storeId))
+    .returning({ id: stores.id });
+  if (!updated) throw new StoreEditError("Store was not found");
+}
+
+export async function saveDeliveryEstimateSettings(storeId: string, config: DeliveryEstimateConfig | null) {
+  const [updated] = await db
+    .update(stores)
+    .set({
+      deliveryEstimateConfig: config,
+      ...(config?.timezone ? { timezone: config.timezone } : {}),
     })
     .where(eq(stores.id, storeId))
     .returning({ id: stores.id });

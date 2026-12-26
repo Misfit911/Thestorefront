@@ -26,6 +26,7 @@ import {
   saveHero,
   savePlatformSettings,
   saveAnnouncement,
+  saveDeliveryEstimateSettings,
   savePaymentSettings,
   saveProfileSettings,
   saveSettings,
@@ -58,6 +59,7 @@ import {
   heroInputSchema,
   platformInputSchema,
   productInputSchema,
+  deliveryEstimateSettingsSchema,
   paymentSettingsSchema,
   profileSettingsSchema,
   settingsInputSchema,
@@ -261,6 +263,33 @@ export async function saveSettingsAction(input: unknown) {
       return { ok: true as const };
     } catch (error) {
       return editError(error, "The payment details could not be saved");
+    }
+  }
+  if (section === "deliveryEstimate") {
+    const parsed = deliveryEstimateSettingsSchema.safeParse(input);
+    if (!parsed.success) return zodResult(parsed.error, "Check the delivery estimate settings");
+    await requireStoreEditor(parsed.data.storeId);
+    try {
+      const value = parsed.data;
+      const config = value.dispatchTown
+        ? {
+            dispatchTown: value.dispatchTown,
+            dispatchCounty: value.dispatchCounty,
+            timezone: value.timezone,
+            localDays: { min: value.localMinDays, max: value.localMaxDays },
+            majorDays: { min: value.majorMinDays, max: value.majorMaxDays },
+            remoteDays: { min: value.remoteMinDays, max: value.remoteMaxDays },
+            cutoffTime: value.cutoffTime,
+            dispatchDays: value.dispatchDays,
+            holidays: value.holidays.filter(Boolean),
+            majorTowns: value.majorTowns.filter(Boolean),
+          }
+        : null;
+      await saveDeliveryEstimateSettings(value.storeId, config);
+      refresh((await getStoreById(value.storeId))?.slug);
+      return { ok: true as const };
+    } catch (error) {
+      return editError(error, "The delivery estimate settings could not be saved");
     }
   }
   const parsed = settingsInputSchema.safeParse(input);
