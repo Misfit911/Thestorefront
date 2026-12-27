@@ -2,6 +2,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { requireCommerce, canPublish } from "@/lib/commerce/access";
 import { safeStudioErrorResponse } from "@/lib/commerce/errors";
 import { pickupChoices, readLocations, readProviders } from "@/lib/commerce/fulfilment";
+import { hasCatalogueProviderConfig } from "@/lib/delivery-providers";
 import { withIdempotency } from "@/lib/commerce/idempotency";
 import { saveSettings } from "@/lib/db/mutations";
 import { shillingsFromCents } from "@/lib/money";
@@ -70,6 +71,20 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     payload: body,
     run: async () => {
       const store = access.store;
+      const deliveryFeeKes = Number(body.deliveryFeeKes ?? shillingsFromCents(store.deliveryFeeCents));
+      const freeDeliveryThresholdKes = Number(body.freeDeliveryThresholdKes ?? shillingsFromCents(store.freeDeliveryThresholdCents));
+      if (!Number.isFinite(deliveryFeeKes) || deliveryFeeKes < 0) {
+        return { status: 400, body: { error: "Delivery fee cannot be negative." } };
+      }
+      if (!Number.isFinite(freeDeliveryThresholdKes) || freeDeliveryThresholdKes < 0) {
+        return { status: 400, body: { error: "Free delivery threshold cannot be negative." } };
+      }
+      const nextProviders =
+        Array.isArray(body.deliveryProviders) && body.deliveryProviders.length > 0
+          ? hasCatalogueProviderConfig(store.deliveryProviders, store.country)
+            ? store.deliveryProviders
+            : readProviders(body.deliveryProviders)
+          : store.deliveryProviders;
       await saveSettings(store.id, {
         companyName: store.companyName,
         logo: store.logo,
@@ -77,8 +92,8 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
         socialUrl: store.socialUrl,
         announcement: store.announcement,
         pickupAddress: store.pickupAddress,
-        deliveryFeeKes: Number(body.deliveryFeeKes ?? shillingsFromCents(store.deliveryFeeCents)) || 0,
-        freeDeliveryThresholdKes: Number(body.freeDeliveryThresholdKes ?? shillingsFromCents(store.freeDeliveryThresholdCents)) || 0,
+        deliveryFeeKes,
+        freeDeliveryThresholdKes,
         phone: store.phone,
         email: store.email,
         location: store.location,
@@ -95,7 +110,7 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
         mpesaConsumerSecret: store.mpesaConsumerSecret,
         stripePublishableKey: store.stripePublishableKey,
         stripeSecretKey: store.stripeSecretKey,
-        deliveryProviders: readProviders(body.deliveryProviders),
+        deliveryProviders: nextProviders as never,
         pickupLocations: readLocations(body.pickupLocations),
       });
       return { status: 200, body: { ok: true } };

@@ -22,6 +22,13 @@ import {
 } from "@/lib/db/schema";
 import { nairobiDate } from "@/lib/hours";
 import { pickupChoices, readProviders } from "@/lib/commerce/fulfilment";
+import {
+  activeMtaaniPoints,
+  enabledShopProviders,
+  hasCatalogueProviderConfig,
+  readMtaaniPoints,
+  readShopProviders,
+} from "@/lib/delivery-providers";
 import { shopMethods } from "@/lib/shop-methods";
 import { ensureCustomsStore } from "@/lib/db/customs-store";
 import { ensureCustomsContent, ensureStoreContent, loadFooter, loadHelp } from "@/lib/db/store-content";
@@ -68,7 +75,10 @@ export type ManagedStore = {
   taxDetails: string;
   pickupEnabled: boolean;
   deliveryEnabled: boolean;
+  mtaaniEnabled: boolean;
   mtaaniAccount: string;
+  mtaaniPoints: unknown;
+  vatInclusiveLabel: boolean;
   mpesaShortcode: string;
   mpesaPasskey: string;
   mpesaConsumerKey: string;
@@ -97,7 +107,10 @@ function methodInput(row: typeof stores.$inferSelect) {
   return {
     pickupEnabled: row.pickupEnabled,
     deliveryEnabled: row.deliveryEnabled,
+    country: row.country,
+    mtaaniEnabled: row.mtaaniEnabled,
     mtaaniAccount: row.mtaaniAccount,
+    mtaaniPoints: row.mtaaniPoints,
     mpesaShortcode: row.mpesaShortcode,
     mpesaPasskey: row.mpesaPasskey,
     mpesaConsumerKey: row.mpesaConsumerKey,
@@ -138,7 +151,10 @@ function settingsFromRow(row: typeof stores.$inferSelect, revealSecrets: boolean
     setupPaid: row.setupPaid,
     pickupEnabled: row.pickupEnabled,
     deliveryEnabled: row.deliveryEnabled,
+    mtaaniEnabled: row.mtaaniEnabled,
     mtaaniAccount: row.mtaaniAccount,
+    mtaaniPoints: revealSecrets ? readMtaaniPoints(row.mtaaniPoints) : activeMtaaniPoints(row.mtaaniPoints, row.country, row.mtaaniEnabled),
+    vatInclusiveLabel: row.vatInclusiveLabel,
     mpesaShortcode: revealSecrets ? row.mpesaShortcode : "",
     mpesaPasskey: revealSecrets ? row.mpesaPasskey : "",
     mpesaConsumerKey: revealSecrets ? row.mpesaConsumerKey : "",
@@ -146,6 +162,7 @@ function settingsFromRow(row: typeof stores.$inferSelect, revealSecrets: boolean
     stripePublishableKey: row.stripePublishableKey,
     stripeSecretKey: revealSecrets ? row.stripeSecretKey : "",
     deliveryEstimateConfig: readDeliveryEstimateConfig(row.deliveryEstimateConfig, row.timezone),
+    deliveryProviders: revealSecrets ? readShopProviders(row.deliveryProviders, row.country) : enabledShopProviders(row.deliveryProviders, row.country),
   };
 }
 
@@ -196,7 +213,10 @@ function mapStore(row: typeof stores.$inferSelect): ManagedStore {
     taxDetails: row.taxDetails,
     pickupEnabled: row.pickupEnabled,
     deliveryEnabled: row.deliveryEnabled,
+    mtaaniEnabled: row.mtaaniEnabled,
     mtaaniAccount: row.mtaaniAccount,
+    mtaaniPoints: row.mtaaniPoints,
+    vatInclusiveLabel: row.vatInclusiveLabel,
     mpesaShortcode: row.mpesaShortcode,
     mpesaPasskey: row.mpesaPasskey,
     mpesaConsumerKey: row.mpesaConsumerKey,
@@ -486,13 +506,35 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
       stripePublishableKey: methods.stripePublishableKey,
       mpesa: methods.mpesa,
     },
-    fulfillmentOptions: {
-      pickup: methods.pickup,
-      delivery: methods.delivery,
-      mtaani: methods.mtaani,
-      deliveryProviders: readProviders(settingsRow.deliveryProviders),
-      pickupLocations: pickupChoices(settingsRow),
-    },
+    fulfillmentOptions: (() => {
+      const usesCatalogue = hasCatalogueProviderConfig(settingsRow.deliveryProviders, settingsRow.country);
+      const activeProviders = usesCatalogue
+        ? enabledShopProviders(settingsRow.deliveryProviders, settingsRow.country)
+        : [];
+      const activePoints = activeMtaaniPoints(settingsRow.mtaaniPoints, settingsRow.country, settingsRow.mtaaniEnabled);
+      return {
+        pickup: methods.pickup,
+        delivery: usesCatalogue ? methods.delivery && activeProviders.length > 0 : methods.delivery,
+        mtaani: methods.mtaani && activePoints.length > 0,
+        usesCatalogueProviders: usesCatalogue,
+        deliveryProviders: usesCatalogue
+          ? activeProviders.map((provider) => ({
+              id: provider.id,
+              name: provider.name,
+              instructions: provider.instructions,
+              logoPath: provider.logoPath,
+              enabled: provider.enabled,
+              feeCents: provider.feeCents,
+              minDays: provider.minDays,
+              maxDays: provider.maxDays,
+              zones: provider.zones,
+              displayOrder: provider.displayOrder,
+            }))
+          : readProviders(settingsRow.deliveryProviders),
+        pickupLocations: pickupChoices(settingsRow),
+        mtaaniPoints: activePoints,
+      };
+    })(),
   };
 
   return payload;

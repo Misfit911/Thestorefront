@@ -2,6 +2,14 @@ import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { kesToCents } from "@/lib/money";
 import { hashPassword } from "@/lib/passwords";
 import type { DeliveryEstimateConfig } from "@/lib/delivery-estimate";
+import {
+  catalogueProviderById,
+  coordinatesInCountry,
+  COUNTRY_BOUNDS,
+  normalizeShopCountry,
+  type MtaaniPoint,
+  type ShopDeliveryProviderConfig,
+} from "@/lib/delivery-providers";
 import { safeWebUrl } from "@/lib/web-url";
 import { db } from "@/lib/db/index";
 import {
@@ -415,6 +423,146 @@ export async function saveDeliveryEstimateSettings(storeId: string, config: Deli
     .where(eq(stores.id, storeId))
     .returning({ id: stores.id });
   if (!updated) throw new StoreEditError("Store was not found");
+}
+
+export async function saveDeliveryCollectionSettings(
+  storeId: string,
+  input: {
+    deliveryEnabled: boolean;
+    pickupEnabled: boolean;
+    pickupAddress?: string;
+    freeDeliveryThreshold?: number;
+    vatInclusiveLabel: boolean;
+    mtaaniEnabled: boolean;
+    providers: Array<{
+      id: string;
+      enabled: boolean;
+      fee: number;
+      minDays: number;
+      maxDays: number;
+      zones: ("local" | "major" | "remote")[];
+      displayOrder: number;
+      instructions?: string;
+    }>;
+    mtaaniPoints: Array<{
+      id: string;
+      name: string;
+      town: string;
+      county?: string;
+      address: string;
+      landmark?: string;
+      lat?: number | null;
+      lng?: number | null;
+      contact?: string;
+      fee: number;
+      availabilityEstimate?: string;
+      active: boolean;
+      displayOrder: number;
+    }>;
+  },
+) {
+  const [store] = await db
+    .select({ id: stores.id, country: stores.country, pickupAddress: stores.pickupAddress })
+    .from(stores)
+    .where(eq(stores.id, storeId))
+    .limit(1);
+  if (!store) throw new StoreEditError("Store was not found");
+
+  const country = normalizeShopCountry(store.country);
+  if (!country) throw new StoreEditError("Store country is not configured");
+
+  const effectivePickupAddress = input.pickupAddress !== undefined ? input.pickupAddress.trim() : store.pickupAddress.trim();
+  if (input.pickupEnabled && !effectivePickupAddress) {
+    throw new StoreEditError("Pickup address: add a store pickup address before enabling store pickup");
+  }
+
+  if (input.freeDeliveryThreshold !== undefined && (!Number.isFinite(input.freeDeliveryThreshold) || input.freeDeliveryThreshold < 0)) {
+    throw new StoreEditError("Free delivery threshold cannot be negative");
+  }
+
+  const seenProviders = new Set<string>();
+  const normalizedProviders: ShopDeliveryProviderConfig[] = [];
+  for (const item of input.providers) {
+    const spec = catalogueProviderById(country, item.id);
+    if (!spec) {
+      throw new StoreEditError(`Provider "${item.id}" is not available for ${COUNTRY_BOUNDS[country].label}`);
+    }
+    if (seenProviders.has(spec.id)) continue;
+    if (!Number.isFinite(item.fee) || item.fee < 0) {
+      throw new StoreEditError(`${spec.name}: delivery fee cannot be negative`);
+    }
+    if (!Number.isInteger(item.minDays) || !Number.isInteger(item.maxDays) || item.minDays < 0 || item.minDays > item.maxDays) {
+      throw new StoreEditError(`${spec.name}: max days must be at least min days`);
+    }
+    seenProviders.add(spec.id);
+    normalizedProviders.push({
+      id: spec.id,
+      name: spec.name,
+      logoPath: spec.logoPath,
+      enabled: Boolean(item.enabled),
+      feeCents: kesToCents(item.fee),
+      minDays: item.minDays,
+      maxDays: item.maxDays,
+      zones: [...new Set(item.zones)],
+      displayOrder: Math.max(0, Math.round(item.displayOrder)),
+      instructions: (item.instructions ?? "").trim().slice(0, 300),
+    });
+  }
+  normalizedProviders.sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
+
+  if (country !== "KE" && (input.mtaaniEnabled || input.mtaaniPoints.length > 0)) {
+    throw new StoreEditError("Pickup Mtaani is only available for Kenya shops");
+  }
+
+  const seenPoints = new Set<string>();
+  const normalizedPoints: MtaaniPoint[] = [];
+  for (const point of input.mtaaniPoints) {
+    const id = point.id.trim();
+    if (!id || seenPoints.has(id)) continue;
+    if (!Number.isFinite(point.fee) || point.fee < 0) {
+      throw new StoreEditError(`${point.name}: fee cannot be negative`);
+    }
+    let lat: number | null = null;
+    let lng: number | null = null;
+    if (point.lat !== null && point.lat !== undefined && point.lng !== null && point.lng !== undefined) {
+      if (!coordinatesInCountry(point.lat, point.lng, "KE")) {
+        throw new StoreEditError(`${point.name}: coordinates must be inside Kenya`);
+      }
+      lat = point.lat;
+      lng = point.lng;
+    }
+    seenPoints.add(id);
+    normalizedPoints.push({
+      id,
+      name: point.name.trim().slice(0, 120),
+      town: point.town.trim().slice(0, 100),
+      county: (point.county ?? "").trim().slice(0, 100),
+      address: point.address.trim().slice(0, 240),
+      landmark: (point.landmark ?? "").trim().slice(0, 200),
+      lat,
+      lng,
+      contact: (point.contact ?? "").trim().slice(0, 80),
+      feeCents: kesToCents(point.fee),
+      availabilityEstimate: (point.availabilityEstimate ?? "").trim().slice(0, 120),
+      active: Boolean(point.active),
+      displayOrder: Math.max(0, Math.round(point.displayOrder)),
+    });
+  }
+  normalizedPoints.sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
+
+  await db
+    .update(stores)
+    .set({
+      deliveryEnabled: input.deliveryEnabled,
+      pickupEnabled: input.pickupEnabled,
+      ...(input.pickupAddress !== undefined ? { pickupAddress: effectivePickupAddress } : {}),
+      ...(input.freeDeliveryThreshold !== undefined ? { freeDeliveryThresholdCents: kesToCents(input.freeDeliveryThreshold) } : {}),
+      vatInclusiveLabel: input.vatInclusiveLabel,
+      mtaaniEnabled: country === "KE" ? input.mtaaniEnabled : false,
+      deliveryProviders: normalizedProviders,
+      mtaaniPoints: country === "KE" ? normalizedPoints : [],
+    })
+    .where(eq(stores.id, storeId));
 }
 
 export async function saveAnnouncement(storeId: string, announcement: string) {

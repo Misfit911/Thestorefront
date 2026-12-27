@@ -26,12 +26,24 @@ export type AdminOrder = {
   street: string | null;
   note: string | null;
   pickupAddress: string | null;
+  deliveryProvider: string | null;
+  deliveryProviderName: string | null;
+  pickupLocationId: string | null;
+  pickupPointId: string | null;
+  pickupPointName: string | null;
+  pickupPointAddress: string | null;
   deliveryDestination: string | null;
   deliveryZone: string | null;
+  deliveryEstimateLabel: string | null;
   deliveryEstimateMinDate: string | null;
   deliveryEstimateMaxDate: string | null;
   deliveryEstimateMinDays: number | null;
   deliveryEstimateMaxDays: number | null;
+  deliveryLat: number | null;
+  deliveryLng: number | null;
+  deliveryBuilding: string | null;
+  deliveryInstructions: string | null;
+  vatInclusiveLabel: boolean;
   subtotalCents: number;
   deliveryFeeCents: number;
   totalCents: number;
@@ -68,12 +80,24 @@ export async function listAdminOrders(storeId?: string | null): Promise<AdminOrd
     street: order.street,
     note: order.note,
     pickupAddress: order.pickupAddress,
+    deliveryProvider: order.deliveryProvider,
+    deliveryProviderName: order.deliveryProviderName,
+    pickupLocationId: order.pickupLocationId,
+    pickupPointId: order.pickupPointId,
+    pickupPointName: order.pickupPointName,
+    pickupPointAddress: order.pickupPointAddress,
     deliveryDestination: order.deliveryDestination,
     deliveryZone: order.deliveryZone,
+    deliveryEstimateLabel: order.deliveryEstimateLabel,
     deliveryEstimateMinDate: order.deliveryEstimateMinDate,
     deliveryEstimateMaxDate: order.deliveryEstimateMaxDate,
     deliveryEstimateMinDays: order.deliveryEstimateMinDays,
     deliveryEstimateMaxDays: order.deliveryEstimateMaxDays,
+    deliveryLat: order.deliveryLat,
+    deliveryLng: order.deliveryLng,
+    deliveryBuilding: order.deliveryBuilding,
+    deliveryInstructions: order.deliveryInstructions,
+    vatInclusiveLabel: Boolean(order.vatInclusiveLabel),
     subtotalCents: order.subtotalCents,
     deliveryFeeCents: order.deliveryFeeCents,
     totalCents: order.totalCents,

@@ -1,6 +1,14 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
+import { resolveDeliveryZone } from "@/lib/delivery-estimate";
+import {
+  isProviderEligibleForZone,
+  mtaaniDirectionsHref,
+  providerEstimate,
+  type MtaaniPoint,
+  type ShopDeliveryProviderConfig,
+} from "@/lib/delivery-providers";
 import { deliveryFeeFor, formatMoney } from "@/lib/money";
 import { placeOf } from "@/lib/place";
 import { CUSTOMS_SLUG } from "@/lib/stores";
@@ -11,6 +19,8 @@ import type { OrderReceipt } from "@/lib/types";
 import { MediaImage } from "@/components/media-image";
 import { Footer } from "@/components/storefront/footer";
 import { DeliveryEstimate } from "@/components/storefront/DeliveryEstimate";
+import { LocationPicker } from "@/components/storefront/LocationPicker";
+import { ProviderLogo } from "@/components/storefront/ProviderLogo";
 import { IconChevron } from "@/components/storefront/icons";
 import { ProductPrice } from "@/components/storefront/price";
 import { BackLink } from "@/components/storefront/sheet";
@@ -18,8 +28,9 @@ import { useStore } from "@/components/storefront/context";
 
 type Fulfillment = "delivery" | "pickup" | "details" | "mtaani";
 
-function initialFulfillment(options: { pickup: boolean; delivery: boolean; mtaani: boolean }): Fulfillment {
-  if (!options.pickup && !options.delivery && !options.mtaani) return "details";
+function initialFulfillment(options: { pickup: boolean; delivery: boolean; mtaani: boolean; mtaaniPoints?: MtaaniPoint[] }): Fulfillment {
+  const mtaaniReady = options.mtaani && (options.mtaaniPoints?.length ?? 0) > 0;
+  if (!options.pickup && !options.delivery && !mtaaniReady) return "details";
   if (options.delivery) return "delivery";
   if (options.pickup) return "pickup";
   return "mtaani";
@@ -31,17 +42,49 @@ type FormState = {
   phone: string;
   area: string;
   street: string;
+  building: string;
+  instructions: string;
   note: string;
+  lat: number | null;
+  lng: number | null;
 };
 
-const emptyForm: FormState = { fullName: "", email: "", phone: "", area: "", street: "", note: "" };
+const emptyForm: FormState = {
+  fullName: "",
+  email: "",
+  phone: "",
+  area: "",
+  street: "",
+  building: "",
+  instructions: "",
+  note: "",
+  lat: null,
+  lng: null,
+};
 
 export function CheckoutSheet() {
   const store = useStore();
   const { data, bag, back, clearBag, rememberOrder, showSuccess, push } = store;
-  const [fulfillment, setFulfillment] = useState<Fulfillment>(() => initialFulfillment(data.fulfillmentOptions));
+
+  const currency = data.settings.currency === "GBP" ? "GBP" : "KES";
+  const vatInclusive = Boolean(data.settings.vatInclusiveLabel);
+  const mtaaniPoints = useMemo(() => (data.fulfillmentOptions.mtaaniPoints ?? []).filter((p) => p.active !== false), [data.fulfillmentOptions.mtaaniPoints]);
+  const mtaaniAvailable = Boolean(data.fulfillmentOptions.mtaani && mtaaniPoints.length > 0);
+  const deliveryAvailable = Boolean(data.fulfillmentOptions.delivery);
+  const pickupAvailable = Boolean(data.fulfillmentOptions.pickup);
+
+  const [selectedFulfillment, setFulfillment] = useState<Fulfillment>(() =>
+    initialFulfillment({
+      delivery: deliveryAvailable,
+      pickup: pickupAvailable,
+      mtaani: mtaaniAvailable,
+      mtaaniPoints,
+    }),
+  );
   const [deliveryProvider, setDeliveryProvider] = useState("");
   const [pickupLocationId, setPickupLocationId] = useState("");
+  const [pickupPointId, setPickupPointId] = useState("");
+  const [mtaaniQuery, setMtaaniQuery] = useState("");
   const orderKey = useRef("");
   const placing = useRef(false);
   const [form, setForm] = useState<FormState>(emptyForm);
@@ -49,6 +92,21 @@ export function CheckoutSheet() {
   const [bagOpen, setBagOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Derive valid method synchronously so ineligible methods are never used.
+  const fulfillmentValid =
+    (selectedFulfillment === "delivery" && deliveryAvailable) ||
+    (selectedFulfillment === "pickup" && pickupAvailable) ||
+    (selectedFulfillment === "mtaani" && mtaaniAvailable) ||
+    (selectedFulfillment === "details" && !deliveryAvailable && !pickupAvailable && !mtaaniAvailable);
+  const fulfillment: Fulfillment = fulfillmentValid
+    ? selectedFulfillment
+    : initialFulfillment({
+        delivery: deliveryAvailable,
+        pickup: pickupAvailable,
+        mtaani: mtaaniAvailable,
+        mtaaniPoints,
+      });
 
   const lines = bag.map((line) => ({
     line,
@@ -61,10 +119,83 @@ export function CheckoutSheet() {
   const oversold = Boolean(stockShort);
   const signedIn = Boolean(store.member);
   const subtotal = lines.reduce((sum, entry) => sum + (entry.product ? unitPriceCents(entry.product, signedIn) * entry.line.quantity : 0), 0);
-  const delivery = deliveryFeeFor(subtotal, fulfillment, data.settings);
-  const total = subtotal + delivery;
-  const providers = data.fulfillmentOptions.deliveryProviders ?? [];
+
+  const usesCatalogueProviders = Boolean(data.fulfillmentOptions.usesCatalogueProviders);
+  const rawProviders = useMemo(() => data.fulfillmentOptions.deliveryProviders ?? [], [data.fulfillmentOptions.deliveryProviders]);
+  const estimateConfig = data.settings.deliveryEstimateConfig ?? null;
+  const resolvedZone = useMemo(() => {
+    if (!estimateConfig || !form.area.trim()) return null;
+    return resolveDeliveryZone(form.area.trim(), estimateConfig);
+  }, [estimateConfig, form.area]);
+
+  const eligibleProviders = useMemo(() => {
+    if (!usesCatalogueProviders) return rawProviders;
+    return rawProviders.filter((provider) => {
+      if (provider.enabled === false) return false;
+      const zones = provider.zones ?? [];
+      if (zones.length === 0 || !resolvedZone) return true;
+      return isProviderEligibleForZone(
+        {
+          id: provider.id,
+          name: provider.name,
+          logoPath: provider.logoPath ?? "",
+          enabled: true,
+          feeCents: provider.feeCents ?? 0,
+          minDays: provider.minDays ?? 0,
+          maxDays: provider.maxDays ?? 0,
+          zones,
+          displayOrder: provider.displayOrder ?? 0,
+          instructions: provider.instructions ?? "",
+        } satisfies ShopDeliveryProviderConfig,
+        resolvedZone,
+      );
+    });
+  }, [rawProviders, resolvedZone, usesCatalogueProviders]);
+
+  const selectedProvider = useMemo(
+    () => eligibleProviders.find((provider) => provider.id === deliveryProvider) ?? null,
+    [deliveryProvider, eligibleProviders],
+  );
+
+  // Derive valid selections synchronously so ineligible selections clear immediately.
+  const effectiveDeliveryProvider = selectedProvider ? selectedProvider.id : "";
+
   const locations = data.fulfillmentOptions.pickupLocations ?? [];
+  const effectivePickupLocationId = locations.some((loc) => loc.id === pickupLocationId) ? pickupLocationId : "";
+
+  const filteredMtaaniPoints = useMemo(() => {
+    const q = mtaaniQuery.trim().toLowerCase();
+    if (!q) return mtaaniPoints;
+    return mtaaniPoints.filter((point) =>
+      [point.name, point.town, point.county, point.address, point.landmark].some((part) => part.toLowerCase().includes(q)),
+    );
+  }, [mtaaniPoints, mtaaniQuery]);
+
+  const selectedMtaaniPoint = useMemo(
+    () => mtaaniPoints.find((point) => point.id === pickupPointId) ?? null,
+    [mtaaniPoints, pickupPointId],
+  );
+  const effectivePickupPointId = selectedMtaaniPoint ? selectedMtaaniPoint.id : "";
+
+  const qualifiesFreeDoorstep =
+    fulfillment === "delivery" &&
+    subtotal > 0 &&
+    data.settings.freeDeliveryThresholdCents > 0 &&
+    subtotal >= data.settings.freeDeliveryThresholdCents;
+
+  let deliveryFeeCents = 0;
+  if (fulfillment === "pickup") {
+    deliveryFeeCents = 0;
+  } else if (fulfillment === "mtaani") {
+    deliveryFeeCents = selectedMtaaniPoint ? selectedMtaaniPoint.feeCents : 0;
+  } else if (fulfillment === "delivery" && usesCatalogueProviders) {
+    deliveryFeeCents = selectedProvider ? (qualifiesFreeDoorstep ? 0 : (selectedProvider.feeCents ?? 0)) : 0;
+  } else {
+    deliveryFeeCents = deliveryFeeFor(subtotal, fulfillment, data.settings);
+  }
+
+  const total = subtotal + deliveryFeeCents;
+
   const deliveryByShop = new Map<string, typeof data.settings.deliveryEstimateConfig>();
   for (const { product } of lines) {
     if (!product) continue;
@@ -74,38 +205,58 @@ export function CheckoutSheet() {
   }
   const deliveryConfigs =
     deliveryByShop.size > 0 ? [...deliveryByShop.values()] : [data.settings.deliveryEstimateConfig ?? null];
-  const providerReady = fulfillment !== "delivery" || providers.length === 0 || Boolean(deliveryProvider);
-  const locationReady = fulfillment !== "pickup" || locations.length === 0 || Boolean(pickupLocationId);
-  const contactReady =
+
+  const customerReady =
     form.fullName.trim().length >= 2 &&
     /^\S+@\S+\.\S+$/.test(form.email.trim()) &&
-    Boolean(normalizeShopPhone(form.phone, data.settings.country)) &&
-    providerReady &&
-    locationReady &&
-    (fulfillment === "pickup" || (form.area.trim().length > 0 && form.street.trim().length > 0));
-  const reviewOpen = fulfillment === "pickup" ? contactReady : saved;
+    Boolean(normalizeShopPhone(form.phone, data.settings.country));
 
-  const payload = useMemo(
-    () => ({
-      storeSlug: data.settings.slug,
-      items: bag.map((line) => ({
-        productId: line.productId,
-        size: line.size,
-        color: line.color,
-        quantity: line.quantity,
-      })),
-      fullName: form.fullName.trim(),
-      email: form.email.trim(),
-      phone: form.phone.trim(),
-      fulfillment,
-      area: form.area.trim(),
-      street: form.street.trim(),
-      note: form.note.trim(),
-      deliveryProvider,
-      pickupLocationId,
-    }),
-    [bag, data.settings.slug, form, fulfillment, deliveryProvider, pickupLocationId],
-  );
+  const providerReady = fulfillment !== "delivery" || (usesCatalogueProviders ? Boolean(selectedProvider) : eligibleProviders.length === 0 || Boolean(selectedProvider));
+  const locationReady = fulfillment !== "pickup" || locations.length === 0 || Boolean(pickupLocationId);
+  const mtaaniReady = fulfillment !== "mtaani" || Boolean(selectedMtaaniPoint);
+  const addressReady =
+    fulfillment === "pickup" ||
+    fulfillment === "mtaani" ||
+    (form.area.trim().length > 0 && form.street.trim().length > 0);
+
+  const contactReady = customerReady && providerReady && locationReady && mtaaniReady && addressReady;
+  const reviewOpen = fulfillment === "pickup" || fulfillment === "mtaani" ? contactReady : saved && contactReady;
+
+  const selectedProviderEstimateLabel = useMemo(() => {
+    if (!selectedProvider || !usesCatalogueProviders) return null;
+    if (selectedProvider.minDays === undefined || selectedProvider.maxDays === undefined) return null;
+    return providerEstimate(
+      { minDays: selectedProvider.minDays, maxDays: selectedProvider.maxDays },
+      estimateConfig,
+      form.area,
+      new Date(),
+      data.settings.timezone,
+    ).label;
+  }, [data.settings.timezone, estimateConfig, form.area, selectedProvider, usesCatalogueProviders]);
+
+  const payload = {
+    storeSlug: data.settings.slug,
+    items: bag.map((line) => ({
+      productId: line.productId,
+      size: line.size,
+      color: line.color,
+      quantity: line.quantity,
+    })),
+    fullName: form.fullName.trim(),
+    email: form.email.trim(),
+    phone: form.phone.trim(),
+    fulfillment,
+    area: fulfillment === "mtaani" ? (selectedMtaaniPoint?.town ?? "") : form.area.trim(),
+    street: fulfillment === "mtaani" ? (selectedMtaaniPoint?.address ?? "") : form.street.trim(),
+    building: form.building.trim(),
+    instructions: form.instructions.trim(),
+    note: form.note.trim(),
+    deliveryProvider: fulfillment === "delivery" ? effectiveDeliveryProvider : "",
+    pickupLocationId: fulfillment === "pickup" ? effectivePickupLocationId : "",
+    pickupPointId: fulfillment === "mtaani" ? effectivePickupPointId : "",
+    lat: fulfillment === "delivery" || fulfillment === "details" ? form.lat : null,
+    lng: fulfillment === "delivery" || fulfillment === "details" ? form.lng : null,
+  };
 
   function finish(receipt: OrderReceipt) {
     clearBag();
@@ -115,11 +266,31 @@ export function CheckoutSheet() {
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [key]: value }));
-    if (fulfillment !== "pickup") setSaved(false);
+    if (fulfillment !== "pickup" && fulfillment !== "mtaani") setSaved(false);
+  }
+
+  function patchLocation(patch: {
+    area?: string;
+    street?: string;
+    building?: string;
+    instructions?: string;
+    lat?: number | null;
+    lng?: number | null;
+  }) {
+    setForm((current) => ({
+      ...current,
+      ...(patch.area !== undefined ? { area: patch.area } : {}),
+      ...(patch.street !== undefined ? { street: patch.street } : {}),
+      ...(patch.building !== undefined ? { building: patch.building } : {}),
+      ...(patch.instructions !== undefined ? { instructions: patch.instructions } : {}),
+      ...(patch.lat !== undefined ? { lat: patch.lat } : {}),
+      ...(patch.lng !== undefined ? { lng: patch.lng } : {}),
+    }));
+    setSaved(false);
   }
 
   async function payMpesa() {
-    if (oversold || unavailable) return;
+    if (oversold || unavailable || !contactReady) return;
     setBusy(true);
     setError(null);
     const response = await fetch("/api/checkout/mpesa", {
@@ -137,7 +308,7 @@ export function CheckoutSheet() {
   }
 
   async function payCard() {
-    if (oversold || unavailable) return;
+    if (oversold || unavailable || !contactReady) return;
     setBusy(true);
     setError(null);
     const response = await fetch("/api/checkout/stripe", {
@@ -166,7 +337,7 @@ export function CheckoutSheet() {
   }
 
   async function placeOrder() {
-    if (placing.current || oversold || unavailable) return;
+    if (placing.current || oversold || unavailable || !contactReady) return;
     placing.current = true;
     if (!orderKey.current) orderKey.current = crypto.randomUUID();
     setBusy(true);
@@ -189,6 +360,12 @@ export function CheckoutSheet() {
     placing.current = false;
   }
 
+  const availableMethodChoices = ([
+    deliveryAvailable ? ["delivery", "Delivery"] : null,
+    pickupAvailable ? ["pickup", "Store pickup"] : null,
+    mtaaniAvailable ? ["mtaani", "Pickup Mtaani"] : null,
+  ] as Array<[Fulfillment, string] | null>).flatMap((option) => (option ? [option] : []));
+
   return (
     <div className="min-h-full">
       <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-white px-4 py-3">
@@ -201,7 +378,8 @@ export function CheckoutSheet() {
         <BackLink onClick={back} />
         <h2 className="mt-4 text-3xl font-medium">Checkout</h2>
         <p className="mt-1 text-sm text-muted">
-          {lines.reduce((sum, entry) => sum + entry.line.quantity, 0)} items | {formatMoney(total, data.settings.currency === "GBP" ? "GBP" : "KES")}
+          {lines.reduce((sum, entry) => sum + entry.line.quantity, 0)} items | {formatMoney(total, currency)}
+          {vatInclusive ? " · VAT inclusive" : ""}
         </p>
       </div>
       <div className="border-t border-line px-5">
@@ -227,15 +405,23 @@ export function CheckoutSheet() {
           </ul>
         ) : null}
       </div>
+
+      {/* Step 1: Customer details */}
       <section className="border-t border-line px-5 py-6">
-        <h3 className="text-2xl font-medium">{fulfillment === "details" ? "Delivery details" : "Delivery options"}</h3>
+        <h3 className="text-2xl font-medium">Your details</h3>
+        <div className="mt-4 space-y-3">
+          <Field label="Full name" value={form.fullName} autoComplete="name" onChange={(value) => update("fullName", value)} />
+          <Field label="Email address" value={form.email} autoComplete="email" onChange={(value) => update("email", value)} type="email" />
+          <Field label="Phone number" value={form.phone} autoComplete="tel" onChange={(value) => update("phone", value)} type="tel" />
+        </div>
+      </section>
+
+      {/* Step 2 & 3: Method and method-specific details */}
+      <section className="border-t border-line px-5 py-6">
+        <h3 className="text-2xl font-medium">{fulfillment === "details" ? "Delivery details" : "Delivery & collection"}</h3>
         {fulfillment === "details" ? null : (
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            {([
-              data.fulfillmentOptions.delivery ? ["delivery", "Delivery"] : null,
-              data.fulfillmentOptions.pickup ? ["pickup", "Pick-Up"] : null,
-              data.fulfillmentOptions.mtaani ? ["mtaani", "Pickup Mtaani"] : null,
-            ] as Array<[Fulfillment, string] | null>).flatMap((option) => (option ? [option] : [])).map(([option, label]) => (
+          <div className={`mt-4 grid gap-3 ${availableMethodChoices.length >= 3 ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-2"}`}>
+            {availableMethodChoices.map(([option, label]) => (
               <button
                 key={option}
                 type="button"
@@ -243,56 +429,209 @@ export function CheckoutSheet() {
                   setFulfillment(option);
                   setSaved(false);
                   setError(null);
+                  if (option !== "delivery") setDeliveryProvider("");
+                  if (option !== "pickup") setPickupLocationId("");
+                  if (option !== "mtaani") setPickupPointId("");
                 }}
-                className={`rounded-xl border px-3 py-4 text-sm font-medium ${fulfillment === option ? "border-ink" : "border-line"}`}
+                className={`rounded-xl border px-3 py-4 text-sm font-medium ${fulfillment === option ? "border-ink bg-canvas" : "border-line"}`}
               >
                 {label}
               </button>
             ))}
           </div>
         )}
-        {fulfillment === "delivery" && providers.length > 0 ? (
-          <fieldset className="mt-4 space-y-2">
-            <legend className="text-sm font-medium">Delivery provider</legend>
-            {providers.map((provider) => (
-              <label key={provider.id} className="flex items-start gap-2 text-sm">
-                <input type="radio" name="delivery-provider" checked={deliveryProvider === provider.id} onChange={() => setDeliveryProvider(provider.id)} />
-                <span>
-                  {provider.name}
-                  {provider.instructions ? <span className="block text-xs text-muted">{provider.instructions}</span> : null}
-                </span>
-              </label>
-            ))}
-            {!providerReady ? <p className="text-sm text-sale">Choose a delivery provider.</p> : null}
-          </fieldset>
-        ) : null}
-        {fulfillment === "pickup" && locations.length > 0 ? (
-          <fieldset className="mt-4 space-y-2">
-            <legend className="text-sm font-medium">Pickup location</legend>
-            {locations.map((location) => (
-              <label key={location.id} className="flex items-start gap-2 text-sm">
-                <input type="radio" name="pickup-location" checked={pickupLocationId === location.id} onChange={() => setPickupLocationId(location.id)} />
-                <span>
-                  {location.name}{location.isDefault ? " · Store location" : ""}
-                  <span className="block text-xs text-muted">{location.address}</span>
-                  {pickupLocationId === location.id && location.instructions ? <span className="block text-xs text-muted">{location.instructions}</span> : null}
-                </span>
-              </label>
-            ))}
-            {!locationReady ? <p className="text-sm text-sale">Choose a pickup location.</p> : null}
-          </fieldset>
-        ) : null}
-        {fulfillment !== "pickup" && !saved ? (
+
+        {/* Store pickup (existing free behaviour) */}
+        {fulfillment === "pickup" ? (
           <div className="mt-5 space-y-3">
-            {/* <p className="text-sm leading-6">
-              Pickup address: <span className="font-medium">{data.settings.pickupAddress}</span>
-            </p> */}
-            <Field label="Full name" value={form.fullName} onChange={(value) => update("fullName", value)} />
-            <Field label="Email address" value={form.email} onChange={(value) => update("email", value)} type="email" />
-            <Field label="Phone number" value={form.phone} onChange={(value) => update("phone", value)} type="tel" />
-            <Field label="Area or estate" value={form.area} onChange={(value) => update("area", value)} />
-            <DeliveryEstimate configs={deliveryConfigs} destination={form.area} variant="checkout" />
-            <Field label="Street or building" value={form.street} onChange={(value) => update("street", value)} />
+            <p className="text-sm text-muted">Store pickup is free.</p>
+            <PickupPlaces lines={lines} grouped={data.settings.slug === CUSTOMS_SLUG} fallback={data.settings} />
+            {locations.length > 0 ? (
+              <fieldset className="mt-2 space-y-2">
+                <legend className="text-sm font-medium">Pickup location</legend>
+                {locations.map((location) => (
+                  <label
+                    key={location.id}
+                    className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-sm ${
+                      pickupLocationId === location.id ? "border-ink bg-canvas" : "border-line"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="pickup-location"
+                      className="mt-1"
+                      checked={pickupLocationId === location.id}
+                      onChange={() => setPickupLocationId(location.id)}
+                    />
+                    <span>
+                      <span className="font-medium">
+                        {location.name}
+                        {location.isDefault ? " · Store location" : ""}
+                      </span>
+                      <span className="block text-xs text-muted">{location.address}</span>
+                      {pickupLocationId === location.id && location.instructions ? (
+                        <span className="block text-xs text-muted">{location.instructions}</span>
+                      ) : null}
+                    </span>
+                  </label>
+                ))}
+                {!locationReady ? <p className="text-sm text-sale">Choose a pickup location.</p> : null}
+              </fieldset>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Pickup Mtaani (KE only; no street address required) */}
+        {fulfillment === "mtaani" ? (
+          <div className="mt-5 space-y-3">
+            <label className="block text-sm">
+              <span className="mb-1 block text-muted">Search Pickup Mtaani points</span>
+              <input
+                type="search"
+                value={mtaaniQuery}
+                onChange={(event) => setMtaaniQuery(event.target.value)}
+                placeholder="Search by point name or town"
+                className="w-full rounded-xl border border-line px-3 py-3 text-sm outline-none"
+              />
+            </label>
+            {filteredMtaaniPoints.length === 0 ? (
+              <p className="text-sm text-muted">No active Pickup Mtaani points match your search.</p>
+            ) : (
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium">Choose a collection point</legend>
+                {filteredMtaaniPoints.map((point) => {
+                  const active = pickupPointId === point.id;
+                  const directions = mtaaniDirectionsHref(point);
+                  return (
+                    <label
+                      key={point.id}
+                      className={`block cursor-pointer rounded-xl border p-3.5 text-sm ${
+                        active ? "border-ink bg-canvas" : "border-line"
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <input
+                          type="radio"
+                          name="mtaani-point"
+                          className="mt-1"
+                          checked={active}
+                          onChange={() => {
+                            setPickupPointId(point.id);
+                            setError(null);
+                          }}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <span className="font-medium">{point.name}</span>
+                            <span className="font-medium">{point.feeCents === 0 ? "Free" : formatMoney(point.feeCents, currency)}</span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-muted">
+                            {[point.address, point.town, point.county].filter(Boolean).join(", ")}
+                          </p>
+                          {point.landmark ? <p className="mt-0.5 text-xs text-muted">Landmark: {point.landmark}</p> : null}
+                          {point.availabilityEstimate ? (
+                            <p className="mt-1 text-xs text-ink">Estimated availability: {point.availabilityEstimate}</p>
+                          ) : null}
+                          {point.contact ? <p className="mt-0.5 text-xs text-muted">Contact: {point.contact}</p> : null}
+                          {directions ? (
+                            <a
+                              href={directions}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mt-1.5 inline-block text-xs text-link-600 underline underline-offset-2"
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              Directions
+                            </a>
+                          ) : null}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </fieldset>
+            )}
+            {!mtaaniReady ? <p className="text-sm text-sale">Choose a Pickup Mtaani point.</p> : null}
+          </div>
+        ) : null}
+
+        {/* Delivery / details */}
+        {(fulfillment === "delivery" || fulfillment === "details") && !saved ? (
+          <div className="mt-5 space-y-4">
+            <LocationPicker
+              country={data.settings.country}
+              area={form.area}
+              street={form.street}
+              building={form.building}
+              instructions={form.instructions}
+              lat={form.lat}
+              lng={form.lng}
+              onChange={patchLocation}
+              onClearCoords={() => patchLocation({ lat: null, lng: null })}
+            />
+            {!usesCatalogueProviders ? (
+              <DeliveryEstimate configs={deliveryConfigs} destination={form.area} variant="checkout" />
+            ) : null}
+
+            {fulfillment === "delivery" && eligibleProviders.length > 0 ? (
+              <fieldset className="space-y-2 pt-1">
+                <legend className="text-sm font-medium">Delivery provider</legend>
+                {eligibleProviders.map((provider) => {
+                  const isSelected = deliveryProvider === provider.id;
+                  const baseFee = provider.feeCents ?? data.settings.deliveryFeeCents;
+                  const displayFee = qualifiesFreeDoorstep ? 0 : baseFee;
+                  const estimate =
+                    usesCatalogueProviders && provider.minDays !== undefined && provider.maxDays !== undefined
+                      ? providerEstimate(
+                          { minDays: provider.minDays, maxDays: provider.maxDays },
+                          estimateConfig,
+                          form.area,
+                          new Date(),
+                          data.settings.timezone,
+                        ).label
+                      : null;
+                  return (
+                    <label
+                      key={provider.id}
+                      className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm ${
+                        isSelected ? "border-ink bg-canvas" : "border-line"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="delivery-provider"
+                        checked={isSelected}
+                        onChange={() => {
+                          setDeliveryProvider(provider.id);
+                          setError(null);
+                        }}
+                      />
+                      <ProviderLogo name={provider.name} logoPath={provider.logoPath} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <span className="font-medium">{provider.name}</span>
+                          <span className="font-medium">
+                            {usesCatalogueProviders
+                              ? displayFee === 0
+                                ? "Free"
+                                : formatMoney(displayFee, currency)
+                              : null}
+                          </span>
+                        </div>
+                        {estimate ? <p className="text-xs text-muted">{estimate}</p> : null}
+                        {provider.instructions ? <p className="text-xs text-muted">{provider.instructions}</p> : null}
+                      </div>
+                    </label>
+                  );
+                })}
+                {!providerReady ? <p className="text-sm text-sale">Choose a delivery provider.</p> : null}
+              </fieldset>
+            ) : null}
+
+            {fulfillment === "delivery" && usesCatalogueProviders && eligibleProviders.length === 0 ? (
+              <p className="text-sm text-sale">No delivery providers cover this destination. Choose another area or collection option.</p>
+            ) : null}
+
             <Field label="Delivery note (optional)" value={form.note} onChange={(value) => update("note", value)} />
             <button
               type="button"
@@ -307,34 +646,47 @@ export function CheckoutSheet() {
             </button>
           </div>
         ) : null}
-        {fulfillment !== "pickup" && saved ? (
+
+        {(fulfillment === "delivery" || fulfillment === "details") && saved ? (
           <div className="mt-5 text-sm leading-6">
-            {/* <p>Pickup address: <span className="font-medium">{data.settings.pickupAddress}</span></p> */}
             <p className="font-medium">{form.fullName}</p>
             <p>{form.email}</p>
             <p>{form.phone}</p>
             <p>{form.area}</p>
             <p>{form.street}</p>
-            {form.note ? <p>{form.note}</p> : null}
-            <DeliveryEstimate configs={deliveryConfigs} destination={form.area} variant="checkout" className="mt-2" />
+            {form.building ? <p>{form.building}</p> : null}
+            {form.instructions ? <p className="text-muted">{form.instructions}</p> : null}
+            {form.lat !== null && form.lng !== null ? (
+              <p className="text-xs text-muted">
+                Pinned location: {form.lat.toFixed(5)}, {form.lng.toFixed(5)}
+              </p>
+            ) : null}
+            {selectedProvider ? (
+              <p className="mt-1 font-medium">
+                Provider: {selectedProvider.name}
+                {selectedProviderEstimateLabel ? ` · ${selectedProviderEstimateLabel}` : ""}
+              </p>
+            ) : null}
+            {!usesCatalogueProviders ? (
+              <DeliveryEstimate configs={deliveryConfigs} destination={form.area} variant="checkout" className="mt-2" />
+            ) : null}
+            {form.note ? <p className="mt-1">{form.note}</p> : null}
             <button type="button" className="mt-2 underline underline-offset-4" onClick={() => setSaved(false)}>
               Edit
             </button>
           </div>
         ) : null}
-        {fulfillment === "pickup" ? (
-          <div className="mt-5 space-y-3">
-            <PickupPlaces lines={lines} grouped={data.settings.slug === CUSTOMS_SLUG} fallback={data.settings} />
-            <Field label="Full name" value={form.fullName} onChange={(value) => update("fullName", value)} />
-            <Field label="Email address" value={form.email} onChange={(value) => update("email", value)} type="email" />
-            <Field label="Phone number" value={form.phone} onChange={(value) => update("phone", value)} type="tel" />
-          </div>
-        ) : null}
+
         {reviewOpen ? (
           <Review
             subtotal={subtotal}
-            delivery={delivery}
+            delivery={deliveryFeeCents}
             total={total}
+            fulfillment={fulfillment}
+            providerName={selectedProvider?.name ?? null}
+            mtaaniPoint={selectedMtaaniPoint}
+            estimateLabel={selectedProviderEstimateLabel}
+            vatInclusive={vatInclusive}
             busy={busy || oversold || unavailable}
             onBuy={() => void placeOrder()}
             onMpesa={data.payments.mpesa ? () => void payMpesa() : null}
@@ -399,11 +751,13 @@ function Field({
   value,
   onChange,
   type = "text",
+  autoComplete,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   type?: string;
+  autoComplete?: string;
 }) {
   return (
     <label className="block text-sm">
@@ -411,6 +765,7 @@ function Field({
       <input
         type={type}
         value={value}
+        autoComplete={autoComplete}
         onChange={(event) => onChange(event.target.value)}
         className="w-full rounded-xl border border-line px-3 py-3 outline-none"
       />
@@ -422,6 +777,11 @@ function Review({
   subtotal,
   delivery,
   total,
+  fulfillment,
+  providerName,
+  mtaaniPoint,
+  estimateLabel,
+  vatInclusive,
   onBuy,
   onMpesa,
   onCard,
@@ -430,6 +790,11 @@ function Review({
   subtotal: number;
   delivery: number;
   total: number;
+  fulfillment: Fulfillment;
+  providerName: string | null;
+  mtaaniPoint: MtaaniPoint | null;
+  estimateLabel: string | null;
+  vatInclusive: boolean;
   onBuy: () => void;
   onMpesa: (() => void) | null;
   onCard: (() => void) | null;
@@ -439,10 +804,24 @@ function Review({
   const signedIn = Boolean(member);
   const currency = data.settings.currency === "GBP" ? "GBP" : "KES";
   const membersPrompt = !signedIn && bag.some((line) => data.products.find((product) => product.id === line.productId)?.membersOnly);
+  const feeLabel =
+    fulfillment === "pickup"
+      ? "Store pickup"
+      : fulfillment === "mtaani"
+        ? `Pickup Mtaani${mtaaniPoint ? ` (${mtaaniPoint.name})` : ""}`
+        : providerName
+          ? `Delivery (${providerName})`
+          : "Delivery";
+
   return (
     <div className="mt-6 border-t border-line pt-5">
       <h3 className="text-2xl font-medium">Order Review</h3>
-      {/* <p className="mt-3 text-sm">Pickup address: {data.settings.pickupAddress}</p> */}
+      {estimateLabel && fulfillment === "delivery" ? (
+        <p className="mt-2 text-xs text-muted">Estimated delivery: {estimateLabel}</p>
+      ) : null}
+      {fulfillment === "mtaani" && mtaaniPoint?.availabilityEstimate ? (
+        <p className="mt-2 text-xs text-muted">Estimated availability: {mtaaniPoint.availabilityEstimate}</p>
+      ) : null}
       <ul className="mt-4 space-y-3 text-sm">
         {bag.map((line) => {
           const product = data.products.find((item) => item.id === line.productId);
@@ -458,13 +837,18 @@ function Review({
       </ul>
       <div className="mt-4 space-y-1 text-sm">
         <p className="flex justify-between"><span>Subtotal</span><span>{formatMoney(subtotal, currency)}</span></p>
-        <p className="flex justify-between"><span>Delivery</span><span>{delivery === 0 ? "Free" : formatMoney(delivery, currency)}</span></p>
-        <p className="flex justify-between text-base font-medium"><span>Total</span><span>{formatMoney(total, currency)}</span></p>
+        <p className="flex justify-between"><span>{feeLabel}</span><span>{delivery === 0 ? "Free" : formatMoney(delivery, currency)}</span></p>
+        <p className="flex justify-between text-base font-medium">
+          <span>
+            Total{vatInclusive ? <span className="ml-2 text-xs font-normal text-muted">VAT inclusive</span> : null}
+          </span>
+          <span>{formatMoney(total, currency)}</span>
+        </p>
       </div>
       <button type="button" disabled={busy} onClick={onBuy} className="mt-5 w-full rounded-full bg-ink py-3.5 text-canvas disabled:opacity-50">
         {busy ? "Placing order…" : "Place order"}
       </button>
-      {membersPrompt ? <p className="mt-2 text-xs text-muted">claim members' only price discount by signing in</p> : null}
+      {membersPrompt ? <p className="mt-2 text-xs text-muted">claim members&apos; only price discount by signing in</p> : null}
       {onMpesa && currency !== "GBP" ? (
         <button type="button" disabled={busy} onClick={onMpesa} className="mt-3 w-full rounded-full border border-ink py-3.5 disabled:opacity-50">
           Pay with M-Pesa

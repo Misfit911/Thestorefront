@@ -80,8 +80,16 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
       order.status,
       order.area,
       order.street,
+      order.deliveryProvider,
+      order.deliveryProviderName,
+      order.pickupPointId,
+      order.pickupPointName,
+      order.pickupPointAddress,
       order.deliveryDestination,
       order.deliveryZone,
+      order.deliveryEstimateLabel,
+      order.deliveryBuilding,
+      order.deliveryInstructions,
       order.note,
       order.mpesaReceipt,
       ...order.items.flatMap((item) => [item.name, item.color, item.size]),
@@ -251,24 +259,57 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
                   <>
                     <p>
                       {order.fulfillment === "pickup"
-                        ? `Pickup · ${order.pickupAddress ?? "Store"}`
+                        ? `Store pickup · ${order.pickupPointName ? `${order.pickupPointName} · ` : ""}${order.pickupPointAddress || order.pickupAddress || "Store"}`
                         : order.fulfillment === "mtaani"
-                          ? `Pickup Mtaani · ${[order.area, order.street].filter(Boolean).join(", ")}`
+                          ? `Pickup Mtaani · ${[order.pickupPointName, order.pickupPointAddress || [order.area, order.street].filter(Boolean).join(", ")].filter(Boolean).join(" — ")}`
                           : order.fulfillment === "details"
                             ? `Delivery details · ${[order.area, order.street].filter(Boolean).join(", ")}`
-                            : `Delivery · ${[order.area, order.street].filter(Boolean).join(", ")}`}
+                            : `Delivery${order.deliveryProviderName || order.deliveryProvider ? ` (${order.deliveryProviderName || order.deliveryProvider})` : ""} · ${[order.area, order.street].filter(Boolean).join(", ")}`}
                     </p>
-                    {order.fulfillment !== "pickup" && (order.deliveryZone || order.deliveryEstimateMinDate || order.deliveryEstimateMaxDate) ? (
+                    {order.fulfillment === "mtaani" && order.pickupPointId ? (
+                      <p className="text-xs text-muted">Point ID: {order.pickupPointId}</p>
+                    ) : null}
+                    {order.fulfillment !== "pickup" && (order.deliveryBuilding || order.deliveryInstructions) ? (
+                      <p className="text-muted">
+                        {[
+                          order.deliveryBuilding ? `Building/flat: ${order.deliveryBuilding}` : null,
+                          order.deliveryInstructions ? `Instructions: ${order.deliveryInstructions}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    ) : null}
+                    {order.fulfillment !== "pickup" &&
+                    (order.deliveryDestination ||
+                      order.deliveryZone ||
+                      order.deliveryEstimateLabel ||
+                      order.deliveryEstimateMinDate ||
+                      order.deliveryEstimateMaxDate) ? (
                       <p className="text-muted">
                         {[
                           order.deliveryDestination ? `Destination: ${order.deliveryDestination}` : null,
                           order.deliveryZone ? `Zone: ${order.deliveryZone}` : null,
-                          order.deliveryEstimateMinDate || order.deliveryEstimateMaxDate
-                            ? `Est.: ${formatEstimateDateRange(order.deliveryEstimateMinDate ?? "", order.deliveryEstimateMaxDate ?? "")}`
-                            : null,
+                          order.deliveryEstimateLabel
+                            ? `Est.: ${order.deliveryEstimateLabel}`
+                            : order.deliveryEstimateMinDate || order.deliveryEstimateMaxDate
+                              ? `Est.: ${formatEstimateDateRange(order.deliveryEstimateMinDate ?? "", order.deliveryEstimateMaxDate ?? "")}`
+                              : null,
                         ]
                           .filter(Boolean)
                           .join(" · ")}
+                      </p>
+                    ) : null}
+                    {order.deliveryLat !== null && order.deliveryLng !== null ? (
+                      <p className="text-xs text-muted">
+                        Coords: {order.deliveryLat.toFixed(5)}, {order.deliveryLng.toFixed(5)}{" "}
+                        <a
+                          href={`https://www.openstreetmap.org/?mlat=${encodeURIComponent(String(order.deliveryLat))}&mlon=${encodeURIComponent(String(order.deliveryLng))}#map=16/${encodeURIComponent(String(order.deliveryLat))}/${encodeURIComponent(String(order.deliveryLng))}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline underline-offset-2 text-link-600"
+                        >
+                          Map
+                        </a>
                       </p>
                     ) : null}
                     {order.note ? <p>Note: {order.note}</p> : null}
@@ -283,8 +324,15 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
                       ))}
                     </ul>
                     <p className="mt-2 font-medium">
-                      {formatMoney(order.totalCents, order.currency)} · {order.paymentMethod === "mpesa" ? "M-Pesa" : order.paymentMethod === "card" ? "Card" : "Unpaid"}
-                      {order.deliveryFeeCents > 0 ? ` · delivery ${formatMoney(order.deliveryFeeCents, order.currency)}` : ""}
+                      {formatMoney(order.totalCents, order.currency)}
+                      {order.vatInclusiveLabel ? <span className="ml-2 text-xs font-normal text-muted">VAT inclusive</span> : null}
+                      {" · "}
+                      {order.paymentMethod === "mpesa" ? "M-Pesa" : order.paymentMethod === "card" ? "Card" : "Unpaid"}
+                      {order.deliveryFeeCents > 0
+                        ? ` · ${order.fulfillment === "mtaani" ? "Pickup Mtaani fee" : "delivery"} ${formatMoney(order.deliveryFeeCents, order.currency)}`
+                        : order.fulfillment === "pickup"
+                          ? " · Free store pickup"
+                          : ""}
                     </p>
                     {order.mpesaReceipt ? <p>M-Pesa receipt {order.mpesaReceipt}</p> : null}
                     {order.stripePaymentIntentId ? <p className="break-all text-muted">Card reference {order.stripePaymentIntentId}</p> : null}

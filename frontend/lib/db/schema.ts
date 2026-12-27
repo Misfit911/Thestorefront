@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
+import { bigint, boolean, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
 
 export { subscribers } from "@/lib/db/subscribers-table";
 
@@ -56,7 +56,10 @@ export const stores = pgTable("stores", {
   taxDetails: text("tax_details").notNull().default(""),
   pickupEnabled: boolean("pickup_enabled").notNull().default(true),
   deliveryEnabled: boolean("delivery_enabled").notNull().default(true),
+  mtaaniEnabled: boolean("mtaani_enabled").notNull().default(false),
   mtaaniAccount: text("mtaani_account").notNull().default(""),
+  mtaaniPoints: jsonb("mtaani_points").notNull().default([]),
+  vatInclusiveLabel: boolean("vat_inclusive_label").notNull().default(false),
   mpesaShortcode: text("mpesa_shortcode").notNull().default(""),
   mpesaPasskey: text("mpesa_passkey").notNull().default(""),
   mpesaConsumerKey: text("mpesa_consumer_key").notNull().default(""),
@@ -308,13 +311,23 @@ export const orders = pgTable("orders", {
   note: text("note"),
   pickupAddress: text("pickup_address"),
   deliveryProvider: text("delivery_provider"),
+  deliveryProviderName: text("delivery_provider_name"),
   pickupLocationId: text("pickup_location_id"),
+  pickupPointId: text("pickup_point_id"),
+  pickupPointName: text("pickup_point_name"),
+  pickupPointAddress: text("pickup_point_address"),
   deliveryDestination: text("delivery_destination"),
   deliveryZone: text("delivery_zone"),
+  deliveryEstimateLabel: text("delivery_estimate_label"),
   deliveryEstimateMinDate: text("delivery_estimate_min_date"),
   deliveryEstimateMaxDate: text("delivery_estimate_max_date"),
   deliveryEstimateMinDays: integer("delivery_estimate_min_days"),
   deliveryEstimateMaxDays: integer("delivery_estimate_max_days"),
+  deliveryLat: doublePrecision("delivery_lat"),
+  deliveryLng: doublePrecision("delivery_lng"),
+  deliveryBuilding: text("delivery_building"),
+  deliveryInstructions: text("delivery_instructions"),
+  vatInclusiveLabel: boolean("vat_inclusive_label").notNull().default(false),
   subtotalCents: integer("subtotal_cents").notNull(),
   deliveryFeeCents: integer("delivery_fee_cents").notNull(),
   totalCents: integer("total_cents").notNull(),

@@ -5,8 +5,8 @@ import { ensureStock, releaseStock, takeStock } from "@/lib/inventory";
 import { recordNewOrder, recordSoldOut } from "@/lib/alerts";
 import { sendOrderPush } from "@/lib/alerts";
 import { sendBookingStatusEmail, sendOrderReceipt, sendOrderStatusEmail, sendPlacedOrderNotification } from "@/lib/email";
-import { deliveryFeeFor, shillingsFromCents } from "@/lib/money";
-import { combineDeliveryEstimates, estimateDelivery, readDeliveryEstimateConfig, type DeliveryZone } from "@/lib/delivery-estimate";
+import { shillingsFromCents } from "@/lib/money";
+import { resolveOrderFulfillment } from "@/lib/delivery-providers";
 import { pickupLines, shopLocationText } from "@/lib/place";
 import { unitPriceCents } from "@/lib/pricing";
 import { mpesaOutcome, stkQuery } from "@/lib/mpesa";
@@ -14,7 +14,6 @@ import { nextStatuses } from "@/lib/order-status";
 import { normalizeShopPhone } from "@/lib/phone";
 import { decideMpesa, decideStripe, type StripeView } from "@/lib/reconcile";
 import { getStripe } from "@/lib/stripe";
-import { pickupChoices, readProviders } from "@/lib/commerce/fulfilment";
 import { mpesaAccount } from "@/lib/shop-methods";
 import {
   bookingStatusLabel,
@@ -42,30 +41,24 @@ function orderNumber() {
   return `CK-${ymd}-${suffix}`;
 }
 
-async function settingsRow(slug: string) {
-  const [row] = await db.select().from(stores).where(eq(stores.slug, slug)).limit(1);
+type DbReader = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function settingsRow(slug: string, reader: DbReader = db) {
+  const [row] = await reader.select().from(stores).where(eq(stores.slug, slug)).limit(1);
   if (!row || !isPublicSubscription(row.subscriptionStatus, row.trialEndsAt)) throw new OrderError("The store is not ready for checkout", 503);
   return row;
 }
 
-export async function priceCheckout(input: CheckoutInput, member = false) {
-  const settings = await settingsRow(input.storeSlug);
+export async function priceCheckout(input: CheckoutInput, member = false, reader: DbReader = db) {
+  const settings = await settingsRow(input.storeSlug, reader);
   const phone = normalizeShopPhone(input.phone, settings.country);
   if (!phone) throw new OrderError(settings.country === "GB" ? "Enter a valid UK phone number" : "Enter a valid Kenyan phone number");
-  if (input.fulfillment === "delivery") {
-    const providers = readProviders(settings.deliveryProviders);
-    if (providers.length > 0 && !providers.some((provider) => provider.id === input.deliveryProvider)) throw new OrderError("Choose a delivery provider");
-  }
-  if (input.fulfillment === "pickup") {
-    const locations = pickupChoices(settings);
-    if (locations.length > 0 && !locations.some((location) => location.id === input.pickupLocationId)) throw new OrderError("Choose a pickup location");
-  }
   const aggregator = settings.slug === CUSTOMS_SLUG;
   const lines = [];
   const stops: { name: string; location: string; email: string }[] = [];
   const ownerMap = new Map<string, typeof settings>();
   for (const item of input.items) {
-    const [product] = await db.select().from(products).where(eq(products.id, item.productId));
+    const [product] = await reader.select().from(products).where(eq(products.id, item.productId));
     if (!product || !product.active) throw new OrderError("A product in your bag is no longer available");
     if (product.listingKind === "service") {
       throw new OrderError("Services are booked separately and cannot be checked out");
@@ -73,7 +66,7 @@ export async function priceCheckout(input: CheckoutInput, member = false) {
     let owner = settings;
     if (aggregator) {
       if (product.storeId === settings.id) throw new OrderError("A product in your bag is no longer available");
-      const [shop] = await db.select().from(stores).where(eq(stores.id, product.storeId)).limit(1);
+      const [shop] = await reader.select().from(stores).where(eq(stores.id, product.storeId)).limit(1);
       if (!shop || !isPublicSubscription(shop.subscriptionStatus, shop.trialEndsAt)) throw new OrderError("A product in your bag is no longer available");
       owner = shop;
     } else if (product.storeId !== settings.id) {
@@ -81,8 +74,8 @@ export async function priceCheckout(input: CheckoutInput, member = false) {
     }
     ownerMap.set(owner.id, owner);
     stops.push({ name: owner.companyName, location: shopLocationText(owner), email: owner.email });
-    const sizes = await db.select().from(productSizes).where(eq(productSizes.productId, product.id));
-    const colors = await db.select().from(productColors).where(eq(productColors.productId, product.id));
+    const sizes = await reader.select().from(productSizes).where(eq(productSizes.productId, product.id));
+    const colors = await reader.select().from(productColors).where(eq(productColors.productId, product.id));
     if (sizes.length > 0) {
       const size = sizes.find((entry) => entry.label === item.size);
       if (!size) throw new OrderError(`Choose a size for ${product.name}`);
@@ -90,7 +83,7 @@ export async function priceCheckout(input: CheckoutInput, member = false) {
     if (colors.length > 0 && !colors.some((entry) => entry.name === item.color)) {
       throw new OrderError(`Choose a colour for ${product.name}`);
     }
-    const images = await db.select().from(productImages).where(eq(productImages.productId, product.id));
+    const images = await reader.select().from(productImages).where(eq(productImages.productId, product.id));
     const color = colors.find((entry) => entry.name === item.color);
     const image = images.find((entry) => color && entry.colorId === color.id)?.image ?? images[0]?.image ?? "";
     lines.push({
@@ -105,34 +98,47 @@ export async function priceCheckout(input: CheckoutInput, member = false) {
     });
   }
   const subtotalCents = lines.reduce((sum, line) => sum + line.unitPriceCents * line.quantity, 0);
-  const deliveryFeeCents = deliveryFeeFor(subtotalCents, input.fulfillment, settings);
-  const destination = input.fulfillment === "pickup" ? null : input.area.trim() || null;
-  const estimate =
-    input.fulfillment === "pickup"
-      ? null
-      : combineDeliveryEstimates(
-          [...ownerMap.values()].map((owner) =>
-            estimateDelivery(readDeliveryEstimateConfig(owner.deliveryEstimateConfig, owner.timezone), destination, new Date(), owner.timezone),
-          ),
-        );
-  const deliveryEstimate =
-    estimate && estimate.configured
-      ? {
-          destination: estimate.destination ?? destination,
-          zone: estimate.zone,
-          minDate: estimate.minDate,
-          maxDate: estimate.maxDate,
-          minDays: estimate.minDays,
-          maxDays: estimate.maxDays,
-        }
-      : {
-          destination,
-          zone: null as DeliveryZone | null,
-          minDate: null as string | null,
-          maxDate: null as string | null,
-          minDays: null as number | null,
-          maxDays: null as number | null,
-        };
+  const legacyPickupText = pickupLines(stops, aggregator).join("\n");
+  const resolved = resolveOrderFulfillment({
+    store: {
+      country: settings.country,
+      timezone: settings.timezone,
+      location: settings.location,
+      pickupAddress: settings.pickupAddress,
+      deliveryEnabled: settings.deliveryEnabled,
+      pickupEnabled: settings.pickupEnabled,
+      mtaaniEnabled: settings.mtaaniEnabled,
+      deliveryFeeCents: settings.deliveryFeeCents,
+      freeDeliveryThresholdCents: settings.freeDeliveryThresholdCents,
+      deliveryProviders: settings.deliveryProviders,
+      pickupLocations: settings.pickupLocations,
+      mtaaniPoints: settings.mtaaniPoints,
+      deliveryEstimateConfig: settings.deliveryEstimateConfig,
+      vatInclusiveLabel: settings.vatInclusiveLabel,
+    },
+    ownerEstimateConfigs: [...ownerMap.values()].map((owner) => ({
+      config: owner.deliveryEstimateConfig,
+      timezone: owner.timezone,
+    })),
+    subtotalCents,
+    request: {
+      fulfillment: input.fulfillment,
+      deliveryProvider: input.deliveryProvider,
+      pickupLocationId: input.pickupLocationId,
+      pickupPointId: input.pickupPointId,
+      area: input.area,
+      street: input.street,
+      building: input.building,
+      instructions: input.instructions,
+      lat: input.lat ?? null,
+      lng: input.lng ?? null,
+    },
+    legacyPickupText,
+  });
+  if (!resolved.ok) {
+    throw new OrderError(resolved.message, resolved.status ?? 400);
+  }
+  const fulfillment = resolved.value;
   const notifyEmails = [
     ...new Set(
       [settings.email, ...(aggregator ? stops.map((stop) => stop.email) : [])]
@@ -144,20 +150,21 @@ export async function priceCheckout(input: CheckoutInput, member = false) {
     settings,
     lines,
     subtotalCents,
-    deliveryFeeCents,
-    totalCents: subtotalCents + deliveryFeeCents,
+    deliveryFeeCents: fulfillment.deliveryFeeCents,
+    totalCents: subtotalCents + fulfillment.deliveryFeeCents,
+    vatInclusiveLabel: Boolean(settings.vatInclusiveLabel),
     phone,
-    pickupText: pickupLines(stops, aggregator).join("\n"),
+    pickupText: legacyPickupText,
     notifyEmails,
-    deliveryEstimate,
+    fulfillment,
   };
 }
 
 export async function createPendingOrder(input: CheckoutInput, paymentMethod: "card" | "mpesa", member = false) {
-  const priced = await priceCheckout(input, member);
   const id = crypto.randomUUID();
   const number = orderNumber();
-  await db.transaction(async (tx) => {
+  const settingsId = await db.transaction(async (tx) => {
+    const priced = await priceCheckout(input, member, tx);
     const available = await ensureStock(
       tx,
       priced.lines.map((line) => ({
@@ -169,6 +176,7 @@ export async function createPendingOrder(input: CheckoutInput, paymentMethod: "c
       })),
     );
     if (!available.ok) throw new OrderError(available.message);
+    const f = priced.fulfillment;
     await tx.insert(orders).values({
       id,
       storeId: priced.settings.id,
@@ -178,19 +186,29 @@ export async function createPendingOrder(input: CheckoutInput, paymentMethod: "c
       fullName: input.fullName,
       email: input.email.toLowerCase(),
       phone: priced.phone,
-      fulfillment: input.fulfillment,
-      area: input.fulfillment === "pickup" ? null : input.area,
-      street: input.fulfillment === "pickup" ? null : input.street,
+      fulfillment: f.method,
+      area: f.area,
+      street: f.street,
       note: input.note || null,
-      pickupAddress: input.fulfillment === "pickup" ? input.pickupLocationId || priced.pickupText : null,
-      deliveryProvider: input.fulfillment === "delivery" ? input.deliveryProvider || null : null,
-      pickupLocationId: input.fulfillment === "pickup" ? input.pickupLocationId || null : null,
-      deliveryDestination: priced.deliveryEstimate.destination,
-      deliveryZone: priced.deliveryEstimate.zone,
-      deliveryEstimateMinDate: priced.deliveryEstimate.minDate,
-      deliveryEstimateMaxDate: priced.deliveryEstimate.maxDate,
-      deliveryEstimateMinDays: priced.deliveryEstimate.minDays,
-      deliveryEstimateMaxDays: priced.deliveryEstimate.maxDays,
+      pickupAddress: f.pickupAddress,
+      deliveryProvider: f.deliveryProviderId,
+      deliveryProviderName: f.deliveryProviderName,
+      pickupLocationId: f.pickupLocationId,
+      pickupPointId: f.pickupPointId,
+      pickupPointName: f.pickupPointName,
+      pickupPointAddress: f.pickupPointAddress,
+      deliveryDestination: f.destination,
+      deliveryZone: f.zone,
+      deliveryEstimateLabel: f.estimateLabel,
+      deliveryEstimateMinDate: f.estimateMinDate,
+      deliveryEstimateMaxDate: f.estimateMaxDate,
+      deliveryEstimateMinDays: f.estimateMinDays,
+      deliveryEstimateMaxDays: f.estimateMaxDays,
+      deliveryLat: f.lat,
+      deliveryLng: f.lng,
+      deliveryBuilding: f.building,
+      deliveryInstructions: f.instructions,
+      vatInclusiveLabel: priced.vatInclusiveLabel,
       subtotalCents: priced.subtotalCents,
       deliveryFeeCents: priced.deliveryFeeCents,
       totalCents: priced.totalCents,
@@ -210,11 +228,12 @@ export async function createPendingOrder(input: CheckoutInput, paymentMethod: "c
         image: line.image,
       })),
     );
+    return priced.settings.id;
   });
   const order = await getOrder(id);
   if (!order) throw new OrderError("The order could not be created", 500);
   try {
-    await recordNewOrder(priced.settings.id, id, number);
+    await recordNewOrder(settingsId, id, number);
   } catch (error) {
     console.error("Order notification failed", error);
   }
@@ -222,10 +241,10 @@ export async function createPendingOrder(input: CheckoutInput, paymentMethod: "c
 }
 
 export async function createPlacedOrder(input: CheckoutInput, member = false) {
-  const priced = await priceCheckout(input, member);
   const id = crypto.randomUUID();
   const number = orderNumber();
-  await db.transaction(async (tx) => {
+  const meta = await db.transaction(async (tx) => {
+    const priced = await priceCheckout(input, member, tx);
     const available = await ensureStock(
       tx,
       priced.lines.map((line) => ({
@@ -237,6 +256,7 @@ export async function createPlacedOrder(input: CheckoutInput, member = false) {
       })),
     );
     if (!available.ok) throw new OrderError(available.message);
+    const f = priced.fulfillment;
     await tx.insert(orders).values({
       id,
       storeId: priced.settings.id,
@@ -246,19 +266,29 @@ export async function createPlacedOrder(input: CheckoutInput, member = false) {
       fullName: input.fullName,
       email: input.email.toLowerCase(),
       phone: priced.phone,
-      fulfillment: input.fulfillment,
-      area: input.fulfillment === "pickup" ? null : input.area,
-      street: input.fulfillment === "pickup" ? null : input.street,
+      fulfillment: f.method,
+      area: f.area,
+      street: f.street,
       note: input.note || null,
-      pickupAddress: input.fulfillment === "pickup" ? input.pickupLocationId || priced.pickupText : priced.settings.pickupAddress,
-      deliveryProvider: input.fulfillment === "delivery" ? input.deliveryProvider || null : null,
-      pickupLocationId: input.fulfillment === "pickup" ? input.pickupLocationId || null : null,
-      deliveryDestination: priced.deliveryEstimate.destination,
-      deliveryZone: priced.deliveryEstimate.zone,
-      deliveryEstimateMinDate: priced.deliveryEstimate.minDate,
-      deliveryEstimateMaxDate: priced.deliveryEstimate.maxDate,
-      deliveryEstimateMinDays: priced.deliveryEstimate.minDays,
-      deliveryEstimateMaxDays: priced.deliveryEstimate.maxDays,
+      pickupAddress: f.pickupAddress,
+      deliveryProvider: f.deliveryProviderId,
+      deliveryProviderName: f.deliveryProviderName,
+      pickupLocationId: f.pickupLocationId,
+      pickupPointId: f.pickupPointId,
+      pickupPointName: f.pickupPointName,
+      pickupPointAddress: f.pickupPointAddress,
+      deliveryDestination: f.destination,
+      deliveryZone: f.zone,
+      deliveryEstimateLabel: f.estimateLabel,
+      deliveryEstimateMinDate: f.estimateMinDate,
+      deliveryEstimateMaxDate: f.estimateMaxDate,
+      deliveryEstimateMinDays: f.estimateMinDays,
+      deliveryEstimateMaxDays: f.estimateMaxDays,
+      deliveryLat: f.lat,
+      deliveryLng: f.lng,
+      deliveryBuilding: f.building,
+      deliveryInstructions: f.instructions,
+      vatInclusiveLabel: priced.vatInclusiveLabel,
       subtotalCents: priced.subtotalCents,
       deliveryFeeCents: priced.deliveryFeeCents,
       totalCents: priced.totalCents,
@@ -278,12 +308,13 @@ export async function createPlacedOrder(input: CheckoutInput, member = false) {
         image: line.image,
       })),
     );
+    return { storeId: priced.settings.id, notifyEmails: priced.notifyEmails };
   });
   const order = await getOrder(id);
   if (!order) throw new OrderError("The order could not be created", 500);
   try {
-    await notifyOrderShops(id, priced.notifyEmails);
-    await recordNewOrder(priced.settings.id, id, number);
+    await notifyOrderShops(id, meta.notifyEmails);
+    await recordNewOrder(meta.storeId, id, number);
   } catch (error) {
     console.error("Order notification failed", error);
   }
@@ -358,17 +389,35 @@ export async function toReceipt(orderId: string): Promise<OrderReceipt | null> {
     email: order.email,
     fullName: order.fullName,
     phone: order.phone,
-    fulfillment: order.fulfillment === "pickup" ? "pickup" : "delivery",
+    fulfillment:
+      order.fulfillment === "pickup"
+        ? "pickup"
+        : order.fulfillment === "mtaani"
+          ? "mtaani"
+          : order.fulfillment === "details"
+            ? "details"
+            : "delivery",
     area: order.area,
     street: order.street,
     note: order.note,
     pickupAddress: order.pickupAddress,
+    deliveryProvider: order.deliveryProvider,
+    deliveryProviderName: order.deliveryProviderName,
+    pickupPointId: order.pickupPointId,
+    pickupPointName: order.pickupPointName,
+    pickupPointAddress: order.pickupPointAddress,
     deliveryDestination: order.deliveryDestination,
     deliveryZone: order.deliveryZone === "local" || order.deliveryZone === "major" || order.deliveryZone === "remote" ? order.deliveryZone : null,
+    deliveryEstimateLabel: order.deliveryEstimateLabel,
     deliveryEstimateMinDate: order.deliveryEstimateMinDate,
     deliveryEstimateMaxDate: order.deliveryEstimateMaxDate,
     deliveryEstimateMinDays: order.deliveryEstimateMinDays,
     deliveryEstimateMaxDays: order.deliveryEstimateMaxDays,
+    deliveryLat: order.deliveryLat,
+    deliveryLng: order.deliveryLng,
+    deliveryBuilding: order.deliveryBuilding,
+    deliveryInstructions: order.deliveryInstructions,
+    vatInclusiveLabel: Boolean(order.vatInclusiveLabel),
     subtotalCents: order.subtotalCents,
     deliveryFeeCents: order.deliveryFeeCents,
     totalCents: order.totalCents,

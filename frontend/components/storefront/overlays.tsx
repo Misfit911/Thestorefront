@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { AnimatePresence } from "framer-motion";
 import { categoriesForDepartment, filterOptions, PRICE_LABELS } from "@/lib/catalog";
-import { deliveryFeeFor, formatMoney } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { orderStatusLabel } from "@/lib/order-status";
 import { bagDeliveryNote } from "@/lib/policy";
 import { unitPriceCents } from "@/lib/pricing";
@@ -1009,8 +1009,8 @@ function BagSheet({ review = false }: { review?: boolean }) {
     const product = store.data.products.find((item) => item.id === line.productId);
     return sum + (product ? unitPriceCents(product, signedIn) * line.quantity : 0);
   }, 0);
-  const delivery = deliveryFeeFor(subtotal, "delivery", store.data.settings);
   const currency = store.data.settings.currency === "GBP" ? "GBP" : "KES";
+  const vatInclusive = Boolean(store.data.settings.vatInclusiveLabel);
   return (
     <div className="flex min-h-full flex-col">
       <div className="px-5 pt-5 text-center">
@@ -1018,6 +1018,7 @@ function BagSheet({ review = false }: { review?: boolean }) {
         <h2 className="mt-4 text-3xl font-medium">Bag</h2>
         <p className="mt-1 text-sm text-muted">
           {store.bagCount} {store.bagCount === 1 ? "item" : "items"} | {formatMoney(subtotal, currency)}
+          {vatInclusive ? " · VAT inclusive" : ""}
         </p>
       </div>
       {store.bag.length === 0 ? (
@@ -1029,9 +1030,18 @@ function BagSheet({ review = false }: { review?: boolean }) {
         <>
           <div className="mx-5 mt-4 rounded-md border border-line p-4 text-sm leading-6">
             {bagDeliveryNote({
-              feeLabel: formatMoney(delivery, currency),
-              thresholdLabel: formatMoney(store.data.settings.freeDeliveryThresholdCents, currency),
-              free: delivery === 0,
+              country: store.data.settings.country,
+              currency,
+              timezone: store.data.settings.timezone,
+              deliveryEnabled: store.data.fulfillmentOptions.delivery,
+              pickupEnabled: store.data.fulfillmentOptions.pickup,
+              mtaaniEnabled: store.data.fulfillmentOptions.mtaani,
+              deliveryFeeCents: store.data.settings.deliveryFeeCents,
+              freeDeliveryThresholdCents: store.data.settings.freeDeliveryThresholdCents,
+              deliveryProviders: store.data.fulfillmentOptions.deliveryProviders,
+              mtaaniPoints: store.data.fulfillmentOptions.mtaaniPoints,
+              deliveryEstimateConfig: store.data.settings.deliveryEstimateConfig ?? null,
+              subtotalCents: subtotal,
             })}
           </div>
           <ul className="mt-4 space-y-5 px-5">
@@ -1081,7 +1091,12 @@ function BagSheet({ review = false }: { review?: boolean }) {
 
 function SuccessSheet({ receipt }: { receipt: OrderReceipt }) {
   const { back, data } = useStore();
-  const currency = data.settings.currency === "GBP" ? "GBP" : "KES";
+  const currency = receipt.currency ?? (data.settings.currency === "GBP" ? "GBP" : "KES");
+  const estimateText =
+    receipt.deliveryEstimateLabel ||
+    (receipt.deliveryEstimateMinDate || receipt.deliveryEstimateMaxDate
+      ? formatEstimateDateRange(receipt.deliveryEstimateMinDate ?? "", receipt.deliveryEstimateMaxDate ?? "")
+      : "");
   return (
     <div>
       <div className="px-5 pt-5">
@@ -1091,11 +1106,25 @@ function SuccessSheet({ receipt }: { receipt: OrderReceipt }) {
         <p className="mt-4 text-sm leading-6">
           {receipt.fullName}<br />
           {receipt.email}<br />
-          {receipt.fulfillment === "pickup" ? receipt.pickupAddress : `${receipt.area}, ${receipt.street}`}
+          {receipt.fulfillment === "pickup" ? (
+            <>Store pickup: {receipt.pickupPointAddress || receipt.pickupAddress}</>
+          ) : receipt.fulfillment === "mtaani" ? (
+            <>
+              Pickup Mtaani: {receipt.pickupPointName || "Collection point"}
+              {receipt.pickupPointAddress ? <><br />{receipt.pickupPointAddress}</> : null}
+            </>
+          ) : (
+            <>
+              {receipt.deliveryProviderName ? <>Provider: {receipt.deliveryProviderName}<br /></> : null}
+              {[receipt.area, receipt.street].filter(Boolean).join(", ")}
+              {receipt.deliveryBuilding ? <><br />{receipt.deliveryBuilding}</> : null}
+              {receipt.deliveryInstructions ? <><br />{receipt.deliveryInstructions}</> : null}
+            </>
+          )}
         </p>
-        {receipt.fulfillment !== "pickup" && (receipt.deliveryEstimateMinDate || receipt.deliveryEstimateMaxDate) ? (
+        {estimateText && receipt.fulfillment !== "pickup" ? (
           <p className="mt-2 text-xs text-muted">
-            Estimated delivery: {formatEstimateDateRange(receipt.deliveryEstimateMinDate ?? "", receipt.deliveryEstimateMaxDate ?? "")}
+            {receipt.fulfillment === "mtaani" ? "Estimated availability" : "Estimated delivery"}: {estimateText}
             {receipt.deliveryZone ? ` (${receipt.deliveryZone})` : ""}
           </p>
         ) : null}
@@ -1109,10 +1138,24 @@ function SuccessSheet({ receipt }: { receipt: OrderReceipt }) {
           </li>
         ))}
       </ul>
-      <p className="mt-4 flex justify-between px-5 text-base font-medium">
-        <span>Total</span>
-        <span>{formatMoney(receipt.totalCents, currency)}</span>
-      </p>
+      <div className="mt-4 space-y-1 px-5 text-sm">
+        <p className="flex justify-between text-muted">
+          <span>
+            {receipt.fulfillment === "pickup"
+              ? "Store pickup"
+              : receipt.fulfillment === "mtaani"
+                ? "Pickup Mtaani fee"
+                : "Delivery"}
+          </span>
+          <span>{receipt.deliveryFeeCents === 0 ? "Free" : formatMoney(receipt.deliveryFeeCents, currency)}</span>
+        </p>
+        <p className="flex justify-between text-base font-medium">
+          <span>
+            Total{receipt.vatInclusiveLabel ? <span className="ml-2 text-xs font-normal text-muted">VAT inclusive</span> : null}
+          </span>
+          <span>{formatMoney(receipt.totalCents, currency)}</span>
+        </p>
+      </div>
       <InstallPrompt receipt={receipt} />
     </div>
   );
@@ -1315,12 +1358,27 @@ function ReceiptSummary({ receipt }: { receipt: OrderReceipt }) {
         {unseen ? <span className="h-2 w-2 rounded-full bg-sale" aria-label="Status changed" /> : null}
       </button>
       <p className="text-muted">{orderStatusLabel(receipt.status)}</p>
-      {receipt.fulfillment !== "pickup" && (receipt.deliveryEstimateMinDate || receipt.deliveryEstimateMaxDate) ? (
+      {receipt.deliveryProviderName ? (
+        <p className="mt-1 text-xs text-muted">Provider: {receipt.deliveryProviderName}</p>
+      ) : null}
+      {receipt.fulfillment === "mtaani" && receipt.pickupPointName ? (
         <p className="mt-1 text-xs text-muted">
-          Estimated delivery: {formatEstimateDateRange(receipt.deliveryEstimateMinDate ?? "", receipt.deliveryEstimateMaxDate ?? "")}
+          Pickup Mtaani: {receipt.pickupPointName}
+          {receipt.pickupPointAddress ? ` · ${receipt.pickupPointAddress}` : ""}
         </p>
       ) : null}
-      <p className="mt-2">{formatMoney(receipt.totalCents, currency)}</p>
+      {receipt.fulfillment !== "pickup" &&
+      (receipt.deliveryEstimateLabel || receipt.deliveryEstimateMinDate || receipt.deliveryEstimateMaxDate) ? (
+        <p className="mt-1 text-xs text-muted">
+          {receipt.fulfillment === "mtaani" ? "Estimated availability" : "Estimated delivery"}:{" "}
+          {receipt.deliveryEstimateLabel ||
+            formatEstimateDateRange(receipt.deliveryEstimateMinDate ?? "", receipt.deliveryEstimateMaxDate ?? "")}
+        </p>
+      ) : null}
+      <p className="mt-2">
+        {formatMoney(receipt.totalCents, currency)}
+        {receipt.vatInclusiveLabel ? <span className="ml-2 text-xs text-muted">VAT inclusive</span> : null}
+      </p>
       <ul className="mt-2 space-y-1 text-muted">
         {receipt.items.map((item, index) => (
           <li key={`${item.name}-${index}`}>{item.name} × {item.quantity}</li>

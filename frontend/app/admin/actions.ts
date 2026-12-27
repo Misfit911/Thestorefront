@@ -26,6 +26,7 @@ import {
   saveHero,
   savePlatformSettings,
   saveAnnouncement,
+  saveDeliveryCollectionSettings,
   saveDeliveryEstimateSettings,
   savePaymentSettings,
   saveProfileSettings,
@@ -59,6 +60,7 @@ import {
   heroInputSchema,
   platformInputSchema,
   productInputSchema,
+  deliveryCollectionSettingsSchema,
   deliveryEstimateSettingsSchema,
   paymentSettingsSchema,
   profileSettingsSchema,
@@ -305,6 +307,19 @@ export async function saveSettingsAction(input: unknown) {
     return { ok: true as const };
   } catch (error) {
     return editError(error, "The store could not be saved");
+  }
+}
+
+export async function saveDeliveryCollectionAction(input: unknown) {
+  const parsed = deliveryCollectionSettingsSchema.safeParse(input);
+  if (!parsed.success) return zodResult(parsed.error, "Check the delivery and collection settings");
+  await requireStoreEditor(parsed.data.storeId);
+  try {
+    await saveDeliveryCollectionSettings(parsed.data.storeId, parsed.data);
+    refresh((await getStoreById(parsed.data.storeId))?.slug);
+    return { ok: true as const };
+  } catch (error) {
+    return editError(error, "Delivery and collection settings could not be saved");
   }
 }
 

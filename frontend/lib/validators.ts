@@ -24,17 +24,32 @@ export const checkoutSchema = z
     email: z.string().trim().email().max(200),
     phone: z.string().trim().min(8).max(20),
     fulfillment: z.enum(["delivery", "pickup", "details", "mtaani"]),
-    area: z.string().trim().max(120).optional().default(""),
-    street: z.string().trim().max(160).optional().default(""),
+    area: z.string().trim().max(200).optional().default(""),
+    street: z.string().trim().max(200).optional().default(""),
+    building: z.string().trim().max(160).optional().default(""),
+    instructions: z.string().trim().max(300).optional().default(""),
     note: z.string().trim().max(300).optional().default(""),
     deliveryProvider: z.string().trim().max(80).optional().default(""),
     pickupLocationId: z.string().trim().max(80).optional().default(""),
+    pickupPointId: z.string().trim().max(80).optional().default(""),
+    lat: z.number().finite().min(-90).max(90).nullable().optional(),
+    lng: z.number().finite().min(-180).max(180).nullable().optional(),
     idempotencyKey: z.string().trim().max(80).optional().default(""),
   })
   .superRefine((value, context) => {
-    if (value.fulfillment !== "pickup") {
+    if (value.fulfillment === "delivery" || value.fulfillment === "details") {
       if (!value.area) context.addIssue({ code: "custom", path: ["area"], message: "Area or estate is required" });
       if (!value.street) context.addIssue({ code: "custom", path: ["street"], message: "Street or building is required" });
+    }
+    if (value.fulfillment === "mtaani") {
+      if (!value.pickupPointId && !value.pickupLocationId) {
+        context.addIssue({ code: "custom", path: ["pickupPointId"], message: "Choose a Pickup Mtaani point" });
+      }
+    }
+    const hasLat = value.lat !== undefined && value.lat !== null;
+    const hasLng = value.lng !== undefined && value.lng !== null;
+    if (hasLat !== hasLng) {
+      context.addIssue({ code: "custom", path: ["lat"], message: "Provide both latitude and longitude" });
     }
     if (!normalizeKePhone(value.phone) && !normalizeGbPhone(value.phone)) {
       context.addIssue({ code: "custom", path: ["phone"], message: "Enter a valid phone number" });
@@ -308,6 +323,60 @@ export const deliveryEstimateSettingsSchema = z
     if (invalidHoliday) {
       context.addIssue({ code: "custom", path: ["holidays"], message: `Holidays: invalid date "${invalidHoliday}" (use YYYY-MM-DD)` });
     }
+  });
+
+export const deliveryProviderSettingSchema = z
+  .object({
+    id: z.string().trim().min(1).max(80),
+    enabled: z.boolean(),
+    fee: z.number().finite().min(0, "Provider fee cannot be negative").max(1_000_000),
+    minDays: z.number().int().min(0, "Min days cannot be negative").max(365),
+    maxDays: z.number().int().min(0, "Max days cannot be negative").max(365),
+    zones: z.array(z.enum(["local", "major", "remote"])).max(3).default([]),
+    displayOrder: z.number().int().min(0).max(1000).default(0),
+    instructions: z.string().trim().max(300).optional().default(""),
+  })
+  .superRefine((value, context) => {
+    if (value.minDays > value.maxDays) {
+      context.addIssue({ code: "custom", path: ["maxDays"], message: `${value.id}: max days must be at least min days` });
+    }
+  });
+
+export const mtaaniPointSettingSchema = z
+  .object({
+    id: z.string().trim().min(1).max(80),
+    name: z.string().trim().min(1, "Point name is required").max(120),
+    town: z.string().trim().min(1, "Point town is required").max(100),
+    county: z.string().trim().max(100).optional().default(""),
+    address: z.string().trim().min(1, "Point address is required").max(240),
+    landmark: z.string().trim().max(200).optional().default(""),
+    lat: z.number().finite().min(-90).max(90).nullable().optional(),
+    lng: z.number().finite().min(-180).max(180).nullable().optional(),
+    contact: z.string().trim().max(80).optional().default(""),
+    fee: z.number().finite().min(0, "Point fee cannot be negative").max(1_000_000),
+    availabilityEstimate: z.string().trim().max(120).optional().default(""),
+    active: z.boolean().default(true),
+    displayOrder: z.number().int().min(0).max(1000).default(0),
+  })
+  .superRefine((value, context) => {
+    const hasLat = value.lat !== undefined && value.lat !== null;
+    const hasLng = value.lng !== undefined && value.lng !== null;
+    if (hasLat !== hasLng) {
+      context.addIssue({ code: "custom", path: ["lat"], message: `${value.name}: enter both latitude and longitude or leave both blank` });
+    }
+  });
+
+export const deliveryCollectionSettingsSchema = z
+  .object({
+    storeId: z.string().min(1),
+    deliveryEnabled: z.boolean(),
+    pickupEnabled: z.boolean(),
+    pickupAddress: z.string().trim().max(400).optional(),
+    freeDeliveryThreshold: z.number().finite().min(0, "Free delivery threshold cannot be negative").max(10_000_000).optional(),
+    vatInclusiveLabel: z.boolean().default(false),
+    mtaaniEnabled: z.boolean().default(false),
+    providers: z.array(deliveryProviderSettingSchema).max(20).default([]),
+    mtaaniPoints: z.array(mtaaniPointSettingSchema).max(200).default([]),
   });
 
 export const settingsInputSchema = z.object({

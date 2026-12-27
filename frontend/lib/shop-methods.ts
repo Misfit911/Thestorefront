@@ -1,9 +1,13 @@
 import { stripeMode } from "@/lib/stripe";
+import { activeMtaaniPoints } from "@/lib/delivery-providers";
 
 export type MethodInput = {
   pickupEnabled: boolean;
   deliveryEnabled: boolean;
+  country?: string;
+  mtaaniEnabled?: boolean;
   mtaaniAccount: string;
+  mtaaniPoints?: unknown;
   mpesaShortcode: string;
   mpesaPasskey: string;
   mpesaConsumerKey: string;
@@ -33,10 +37,14 @@ export function cardAccount(input: Pick<MethodInput, "stripePublishableKey" | "s
 
 export function shopMethods(input: MethodInput) {
   const card = cardAccount(input);
+  const mtaani =
+    input.mtaaniEnabled !== undefined
+      ? activeMtaaniPoints(input.mtaaniPoints, input.country ?? "KE", input.mtaaniEnabled).length > 0
+      : false;
   return {
     pickup: input.pickupEnabled,
     delivery: input.deliveryEnabled,
-    mtaani: Boolean(input.mtaaniAccount.trim()),
+    mtaani,
     mpesa: Boolean(mpesaAccount(input)),
     stripe: Boolean(card),
     stripePublishableKey: card?.publishable ?? null,

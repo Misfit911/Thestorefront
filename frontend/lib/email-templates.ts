@@ -100,9 +100,22 @@ export function welcomeEmail(input: { fullName: string; to: string }) {
   return { subject, html, text };
 }
 
-function fulfillmentLine(receipt: Pick<OrderReceipt, "fulfillment" | "pickupAddress" | "area" | "street">) {
-  if (receipt.fulfillment === "pickup") return `Pickup: ${receipt.pickupAddress ?? "the store"}`;
-  return `Delivery: ${[receipt.area, receipt.street].filter(Boolean).join(", ")}`;
+function fulfillmentLine(
+  receipt: Pick<
+    OrderReceipt,
+    "fulfillment" | "pickupAddress" | "pickupPointName" | "pickupPointAddress" | "deliveryProviderName" | "area" | "street" | "deliveryEstimateLabel"
+  >,
+) {
+  if (receipt.fulfillment === "pickup") {
+    return `Store pickup: ${receipt.pickupPointAddress || receipt.pickupAddress || "the store"}`;
+  }
+  if (receipt.fulfillment === "mtaani") {
+    const label = [receipt.pickupPointName, receipt.pickupPointAddress || receipt.pickupAddress].filter(Boolean).join(" — ");
+    return `Pickup Mtaani: ${label || "Selected point"}${receipt.deliveryEstimateLabel ? ` (${receipt.deliveryEstimateLabel})` : ""}`;
+  }
+  const provider = receipt.deliveryProviderName ? ` via ${receipt.deliveryProviderName}` : "";
+  const estimate = receipt.deliveryEstimateLabel ? ` (${receipt.deliveryEstimateLabel})` : "";
+  return `Delivery${provider}: ${[receipt.area, receipt.street].filter(Boolean).join(", ")}${estimate}`;
 }
 
 function paymentLine(receipt: Pick<OrderReceipt, "paymentMethod" | "mpesaReceipt">) {
@@ -144,7 +157,7 @@ export function orderReceiptEmail(receipt: OrderReceipt) {
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${itemRows(receipt)}
         <tr><td style="padding:12px 0 4px;font-size:14px;color:#707072;">Subtotal</td><td style="padding:12px 0 4px;font-size:14px;text-align:right;">${escapeHtml(money(receipt.subtotalCents, receipt.currency))}</td></tr>
         <tr><td style="padding:4px 0;font-size:14px;color:#707072;">Delivery</td><td style="padding:4px 0;font-size:14px;text-align:right;">${receipt.deliveryFeeCents === 0 ? "Free" : escapeHtml(money(receipt.deliveryFeeCents, receipt.currency))}</td></tr>
-        <tr><td style="padding:12px 0 0;font-size:16px;font-weight:700;">Total</td><td style="padding:12px 0 0;font-size:16px;font-weight:700;text-align:right;">${escapeHtml(money(receipt.totalCents, receipt.currency))}</td></tr>
+        <tr><td style="padding:12px 0 0;font-size:16px;font-weight:700;">Total${receipt.vatInclusiveLabel ? ` <span style="font-weight:400;font-size:12px;color:#707072;">(VAT inclusive)</span>` : ""}</td><td style="padding:12px 0 0;font-size:16px;font-weight:700;text-align:right;">${escapeHtml(money(receipt.totalCents, receipt.currency))}</td></tr>
       </table>`,
       paragraph(escapeHtml(fulfillmentLine(receipt))),
       paragraph(`Payment: ${escapeHtml(paymentLine(receipt))}`),
@@ -160,7 +173,7 @@ export function orderReceiptEmail(receipt: OrderReceipt) {
     "",
     `Subtotal: ${money(receipt.subtotalCents, receipt.currency)}`,
     `Delivery: ${receipt.deliveryFeeCents === 0 ? "Free" : money(receipt.deliveryFeeCents, receipt.currency)}`,
-    `Total: ${money(receipt.totalCents, receipt.currency)}`,
+    `Total: ${money(receipt.totalCents, receipt.currency)}${receipt.vatInclusiveLabel ? " (VAT inclusive)" : ""}`,
     "",
     fulfillmentLine(receipt),
     `Payment: ${paymentLine(receipt)}`,
@@ -278,8 +291,10 @@ export function placedOrderNotificationEmail(input: {
   const receipt = input.receipt;
   const destination =
     receipt.fulfillment === "pickup"
-      ? `Pickup: ${input.pickupAddress}`
-      : `Delivery: ${[receipt.area, receipt.street].filter(Boolean).join(", ") || "Address not provided"}\nPickup address: ${input.pickupAddress}`;
+      ? `Store pickup: ${receipt.pickupPointAddress || input.pickupAddress}`
+      : receipt.fulfillment === "mtaani"
+        ? `Pickup Mtaani: ${[receipt.pickupPointName, receipt.pickupPointAddress || input.pickupAddress].filter(Boolean).join(" — ")}`
+        : `Delivery${receipt.deliveryProviderName ? ` (${receipt.deliveryProviderName})` : ""}: ${[receipt.area, receipt.street].filter(Boolean).join(", ") || "Address not provided"}\nPickup address: ${input.pickupAddress}`;
   const items = itemLines(receipt);
   const subject = `New order ${receipt.orderNumber} · ${input.storeName}`;
   const text = [
@@ -294,7 +309,7 @@ export function placedOrderNotificationEmail(input: {
     "",
     ...items,
     "",
-    `Total: ${money(receipt.totalCents, receipt.currency)}`,
+    `Total: ${money(receipt.totalCents, receipt.currency)}${receipt.vatInclusiveLabel ? " (VAT inclusive)" : ""}`,
   ]
     .filter((line, index, lines) => line !== "" || lines[index - 1] !== "")
     .join("\n");

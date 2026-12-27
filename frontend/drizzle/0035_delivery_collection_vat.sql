@@ -1,0 +1,13 @@
+ALTER TABLE "stores" ADD COLUMN IF NOT EXISTS "mtaani_enabled" boolean DEFAULT false NOT NULL;
+ALTER TABLE "stores" ADD COLUMN IF NOT EXISTS "mtaani_points" jsonb DEFAULT '[]'::jsonb NOT NULL;
+ALTER TABLE "stores" ADD COLUMN IF NOT EXISTS "vat_inclusive_label" boolean DEFAULT false NOT NULL;
+ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "delivery_provider_name" text;
+ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "pickup_point_id" text;
+ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "pickup_point_name" text;
+ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "pickup_point_address" text;
+ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "delivery_estimate_label" text;
+ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "delivery_lat" double precision;
+ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "delivery_lng" double precision;
+ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "delivery_building" text;
+ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "delivery_instructions" text;
+ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "vat_inclusive_label" boolean DEFAULT false NOT NULL;

@@ -12,5 +12,11 @@
     "build": "npm run build --workspace=nike-nairobi",
     "start": "npm run start --workspace=nike-nairobi",
     "lint": "npm run lint --workspace=nike-nairobi"
+  },
+  "dependencies": {
+    "leaflet": "^1.9.4"
+  },
+  "devDependencies": {
+    "@types/leaflet": "^1.9.23"
   }
 }

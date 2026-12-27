@@ -38,6 +38,7 @@ import { IconPlus } from "@/components/storefront/icons";
 import { OrdersPanel } from "@/app/admin/orders-panel";
 import { Accordion, ApplicationsPanel, DashboardPanel, FooterEditor, OnboardingPanel, SeenDot, StudioPush } from "@/components/admin/studio-extra";
 import { AiStudioPanel } from "@/components/admin/ai-studio-panel";
+import { DeliveryCollectionPanel } from "@/components/admin/delivery-collection-panel";
 import { inputClass, SaveNote, useSaveNote } from "@/components/commerce/save-note";
 import { ServiceForm } from "@/components/commerce/service-form";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -506,7 +507,22 @@ function StoresPanel({ stores }: { stores: ManagedStore[] }) {
       <StoreRegistryForm />
       {stores.map((store) => (
         <Accordion key={store.id} title={store.companyName} action={<StoreDirectoryToggle store={store} />}>
-          <StoreRegistryForm store={store} />
+          <div className="space-y-4">
+            <StoreRegistryForm store={store} />
+            <DeliveryCollectionPanel
+              storeId={store.id}
+              country={store.country}
+              currency={store.currency}
+              deliveryEnabled={store.deliveryEnabled}
+              pickupEnabled={store.pickupEnabled}
+              pickupAddress={store.pickupAddress}
+              freeDeliveryThresholdCents={store.freeDeliveryThresholdCents}
+              vatInclusiveLabel={store.vatInclusiveLabel}
+              mtaaniEnabled={store.mtaaniEnabled}
+              rawProviders={store.deliveryProviders}
+              rawMtaaniPoints={store.mtaaniPoints}
+            />
+          </div>
         </Accordion>
       ))}
     </div>
@@ -840,6 +856,19 @@ export function StoreForm({ data, allowPassword, credentials }: { data: Storefro
           </div>
         </Accordion>
       </form>
+      <DeliveryCollectionPanel
+        storeId={data.storeId}
+        country={data.settings.country}
+        currency={data.settings.currency}
+        deliveryEnabled={data.settings.deliveryEnabled}
+        pickupEnabled={data.settings.pickupEnabled}
+        pickupAddress={data.settings.pickupAddress}
+        freeDeliveryThresholdCents={data.settings.freeDeliveryThresholdCents}
+        vatInclusiveLabel={Boolean(data.settings.vatInclusiveLabel)}
+        mtaaniEnabled={Boolean(data.settings.mtaaniEnabled)}
+        rawProviders={data.settings.deliveryProviders ?? data.fulfillmentOptions.deliveryProviders}
+        rawMtaaniPoints={data.settings.mtaaniPoints ?? data.fulfillmentOptions.mtaaniPoints ?? []}
+      />
       <DeliveryEstimateForm data={data} />
     </div>
   );

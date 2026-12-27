@@ -1,4 +1,5 @@
 import type { DeliveryEstimateConfig, DeliveryZone } from "@/lib/delivery-estimate";
+import type { MtaaniPoint, ShopDeliveryProviderConfig } from "@/lib/delivery-providers";
 import type { BookingMeta, ServiceMeta } from "@/lib/services";
 import type { SocialCaptions } from "@/lib/social-captions";
 
@@ -40,7 +41,10 @@ export type StoreSettings = {
   setupPaid: boolean;
   pickupEnabled: boolean;
   deliveryEnabled: boolean;
+  mtaaniEnabled?: boolean;
   mtaaniAccount: string;
+  mtaaniPoints?: MtaaniPoint[];
+  vatInclusiveLabel?: boolean;
   mpesaShortcode: string;
   mpesaPasskey: string;
   mpesaConsumerKey: string;
@@ -48,6 +52,7 @@ export type StoreSettings = {
   stripePublishableKey: string;
   stripeSecretKey: string;
   deliveryEstimateConfig?: DeliveryEstimateConfig | null;
+  deliveryProviders?: ShopDeliveryProviderConfig[];
 };
 
 export type FooterItem = { id: string; kind: string; title: string; body: string; sort: number };
@@ -140,8 +145,21 @@ export type StorefrontPayload = {
     pickup: boolean;
     delivery: boolean;
     mtaani: boolean;
-    deliveryProviders: { id: string; name: string; instructions: string }[];
+    deliveryProviders: {
+      id: string;
+      name: string;
+      instructions: string;
+      logoPath?: string;
+      enabled?: boolean;
+      feeCents?: number;
+      minDays?: number;
+      maxDays?: number;
+      zones?: DeliveryZone[];
+      displayOrder?: number;
+    }[];
+    usesCatalogueProviders?: boolean;
     pickupLocations: { id: string; name: string; address: string; instructions: string; isDefault?: boolean }[];
+    mtaaniPoints?: MtaaniPoint[];
   };
 };
 
@@ -190,17 +208,28 @@ export type OrderReceipt = {
   email: string;
   fullName: string;
   phone: string;
-  fulfillment: "delivery" | "pickup";
+  fulfillment: "delivery" | "pickup" | "mtaani" | "details";
   area: string | null;
   street: string | null;
   note: string | null;
   pickupAddress: string | null;
+  deliveryProvider?: string | null;
+  deliveryProviderName?: string | null;
+  pickupPointId?: string | null;
+  pickupPointName?: string | null;
+  pickupPointAddress?: string | null;
   deliveryDestination?: string | null;
   deliveryZone?: DeliveryZone | null;
+  deliveryEstimateLabel?: string | null;
   deliveryEstimateMinDate?: string | null;
   deliveryEstimateMaxDate?: string | null;
   deliveryEstimateMinDays?: number | null;
   deliveryEstimateMaxDays?: number | null;
+  deliveryLat?: number | null;
+  deliveryLng?: number | null;
+  deliveryBuilding?: string | null;
+  deliveryInstructions?: string | null;
+  vatInclusiveLabel?: boolean;
   subtotalCents: number;
   deliveryFeeCents: number;
   totalCents: number;
