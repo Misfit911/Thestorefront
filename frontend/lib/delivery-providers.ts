@@ -24,18 +24,20 @@ export const DELIVERY_ZONES: readonly DeliveryZone[] = ["local", "major", "remot
 
 export const PROVIDER_CATALOGUE: Record<ShopCountry, readonly ProviderCatalogueEntry[]> = {
   KE: [
-    { id: "fargo", name: "Fargo", country: "KE", logoPath: "/delivery-logos/fargo.png" },
-    { id: "g4s", name: "G4S", country: "KE", logoPath: "/delivery-logos/g4s.png" },
-    { id: "posta-kenya", name: "Posta Kenya", country: "KE", logoPath: "/delivery-logos/posta-kenya.png" },
-    { id: "dhl-express", name: "DHL Express", country: "KE", logoPath: "/delivery-logos/dhl-express.png" },
+    { id: "fargo", name: "Fargo", country: "KE", logoPath: "/delivery-logos/wellsfargo_logo.jpg" },
+    { id: "g4s", name: "G4S", country: "KE", logoPath: "/delivery-logos/g4s_logo.jpg" },
+    { id: "posta-kenya", name: "Posta Kenya", country: "KE", logoPath: "/delivery-logos/posta_kenya.jpg" },
+    { id: "dhl-express", name: "DHL Express", country: "KE", logoPath: "/delivery-logos/dhl_logo.jpg" },
     { id: "siginon", name: "Siginon", country: "KE", logoPath: "/delivery-logos/siginon.png" },
+    { id: "easy-coach", name: "Easy Coach", country: "KE", logoPath: "/delivery-logos/easy-coach.png" },
+    { id: "modern-coast", name: "Modern Coast", country: "KE", logoPath: "/delivery-logos/modern-coast.png" },
   ],
   GB: [
-    { id: "royal-mail", name: "Royal Mail", country: "GB", logoPath: "/delivery-logos/royal-mail.png" },
-    { id: "evri", name: "Evri", country: "GB", logoPath: "/delivery-logos/evri.png" },
-    { id: "dpd", name: "DPD", country: "GB", logoPath: "/delivery-logos/dpd.png" },
-    { id: "inpost", name: "InPost", country: "GB", logoPath: "/delivery-logos/inpost.png" },
-    { id: "parcelforce", name: "Parcelforce", country: "GB", logoPath: "/delivery-logos/parcelforce.png" },
+    { id: "royal-mail", name: "Royal Mail", country: "GB", logoPath: "/delivery-logos/royal_mail.jpg" },
+    { id: "evri", name: "Evri", country: "GB", logoPath: "/delivery-logos/evri_logo.jpg" },
+    { id: "dpd", name: "DPD", country: "GB", logoPath: "/delivery-logos/dpd_logo.jpg" },
+    { id: "inpost", name: "InPost", country: "GB", logoPath: "/delivery-logos/inpost.jpg" },
+    { id: "parcelforce", name: "Parcelforce", country: "GB", logoPath: "/delivery-logos/parcelforce.jpg" },
   ],
 };
 
@@ -118,8 +120,22 @@ export function providerCatalogueForCountry(country: string | null | undefined):
   return PROVIDER_CATALOGUE[normalized];
 }
 
+/** Legacy CSV/SQL provider names used in imported rate and zone cards. */
+const PROVIDER_ALIASES: Record<string, string> = {
+  "wells fargo": "fargo",
+  "wells fargo courier": "fargo",
+  "fargo courier": "fargo",
+  "easy coach": "easy-coach",
+  "modern coast": "modern-coast",
+};
+
+export function canonicalProviderId(raw: string): string {
+  const key = raw.trim().toLowerCase();
+  return PROVIDER_ALIASES[key] ?? key;
+}
+
 export function catalogueProviderById(country: string | null | undefined, id: string): ProviderCatalogueEntry | null {
-  const key = id.trim().toLowerCase();
+  const key = canonicalProviderId(id);
   return providerCatalogueForCountry(country).find((entry) => entry.id === key) ?? null;
 }
 

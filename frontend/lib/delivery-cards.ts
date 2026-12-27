@@ -1,5 +1,5 @@
 import { isValidDateYmd } from "./delivery-estimate";
-import { providerCatalogueForCountry } from "./delivery-providers";
+import { canonicalProviderId, providerCatalogueForCountry } from "./delivery-providers";
 import type { RateBandRow, ZoneRule } from "./delivery-pricing";
 import { safeWebUrl } from "./web-url";
 
@@ -272,7 +272,7 @@ function parseStrictNumber(raw: string): { blank: true } | { blank: false; ok: t
 }
 
 function matchProviderId(raw: string, country: string): string | null {
-  const key = raw.trim().toLowerCase();
+  const key = canonicalProviderId(raw);
   if (!key) return null;
   const catalogue = providerCatalogueForCountry(country);
   const byId = catalogue.find((entry) => entry.id.toLowerCase() === key);

@@ -8,10 +8,19 @@ import {
   type DeliveryEstimateConfig,
 } from "./delivery-estimate";
 import {
+  canonicalProviderId,
   catalogueProviderById,
   isProviderEligibleForZone,
   type ShopDeliveryProviderConfig,
 } from "./delivery-providers";
+import {
+  haversineKm,
+  kenyaPlaceAliases,
+  lookupKenyaPlace,
+  normalizeGeographyName,
+  resolveKenyaDestinationPoint,
+  type GeoPoint,
+} from "./delivery-geography";
 
 export type PackagingPreset = {
   id: string;
@@ -51,6 +60,8 @@ export type ZoneRule = {
   townOrPostcodePrefix: string;
   destinationZone: string;
   isRemote: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
 };
 
 export type RateBandRow = {
@@ -97,6 +108,8 @@ export type DestinationInput = {
   town?: string | null;
   area?: string | null;
   postcode?: string | null;
+  lat?: number | null;
+  lng?: number | null;
 };
 
 export type DeliveryPriceBreakdown = {
@@ -135,6 +148,8 @@ export type QuotedDeliveryOption = {
   freeThresholdApplied: boolean;
   isEstimated: boolean;
   estimateReason: string | null;
+  zoneMatch?: "exact" | "nearest" | null;
+  nearestZoneDistanceKm?: number | null;
   breakdown: DeliveryPriceBreakdown | null;
   minDays: number;
   maxDays: number;
@@ -316,7 +331,7 @@ function destinationTokens(destination: DestinationInput): {
   const postcode = normalizePlace(destination.postcode ?? "").replace(/\s+/g, "");
   const rawParts = [destination.town ?? "", destination.area ?? ""]
     .flatMap((part) => part.split(","))
-    .map(normalizePlace)
+    .flatMap((part) => [normalizePlace(part), ...kenyaPlaceAliases(part)])
     .filter(Boolean);
   const places = [...new Set(rawParts)];
   return { country, county, places, postcode };
@@ -397,6 +412,125 @@ export function matchDestinationZone(
   }
 
   return best?.rule ?? null;
+}
+
+export type NearestZoneResult = {
+  rule: ZoneRule;
+  distanceKm: number | null;
+  matchedBy: "distance" | "similarity";
+};
+
+export type NearestZoneOptions = {
+  /** Only consider zones backed by rate rows in the provider's active rate card. */
+  allowedDestinationZones?: Set<string>;
+  /** Optional maximum distance (km) for coordinate-based matching. */
+  maxDistanceKm?: number;
+};
+
+function zonePoint(rule: ZoneRule): GeoPoint | null {
+  if (
+    typeof rule.latitude === "number" &&
+    Number.isFinite(rule.latitude) &&
+    typeof rule.longitude === "number" &&
+    Number.isFinite(rule.longitude)
+  ) {
+    return { lat: rule.latitude, lng: rule.longitude };
+  }
+  for (const candidate of [rule.townOrPostcodePrefix, rule.county, rule.destinationZone]) {
+    const place = lookupKenyaPlace(candidate ?? "");
+    if (place) return { lat: place.lat, lng: place.lng };
+  }
+  return null;
+}
+
+function textSimilarity(left: string, right: string): number {
+  const a = normalizeGeographyName(left);
+  const b = normalizeGeographyName(right);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (a.includes(b) || b.includes(a)) {
+    if (Math.min(a.length, b.length) >= 3) return 0.85;
+  }
+  const bigrams = (value: string) => {
+    const set = new Set<string>();
+    for (let i = 0; i < value.length - 1; i += 1) set.add(value.slice(i, i + 2));
+    return set;
+  };
+  const x = bigrams(a);
+  const y = bigrams(b);
+  if (x.size === 0 || y.size === 0) return 0;
+  let shared = 0;
+  for (const gram of x) if (y.has(gram)) shared += 1;
+  return (2 * shared) / (x.size + y.size);
+}
+
+/**
+ * Fallback for destinations not listed verbatim in a zone card: picks the closest
+ * covered zone by distance (using a pin or a known Kenya town/estate centroid),
+ * or by name similarity when coordinates are unavailable.
+ */
+export function findNearestZone(
+  zones: ZoneRule[],
+  destination: DestinationInput,
+  options: NearestZoneOptions = {},
+): NearestZoneResult | null {
+  if (zones.length === 0) return null;
+  const tokens = destinationTokens(destination);
+  if (!tokens.country && !tokens.county && tokens.places.length === 0 && !tokens.postcode) return null;
+
+  const allowed = options.allowedDestinationZones;
+  const candidates = zones.filter((rule) => {
+    const ruleCountry = rule.country.trim().toUpperCase();
+    if (ruleCountry && tokens.country && ruleCountry !== tokens.country) return false;
+    if (allowed && allowed.size > 0 && !allowed.has(rule.destinationZone.trim().toLowerCase())) return false;
+    return true;
+  });
+  if (candidates.length === 0) return null;
+
+  if (tokens.country === "KE" || !tokens.country) {
+    const destPoint = resolveKenyaDestinationPoint(destination);
+    if (destPoint) {
+      let best: { rule: ZoneRule; distanceKm: number; similarity: number } | null = null;
+      for (const rule of candidates) {
+        const point = zonePoint(rule);
+        if (!point) continue;
+        const distanceKm = haversineKm(destPoint, point);
+        if (options.maxDistanceKm !== undefined && distanceKm > options.maxDistanceKm) continue;
+        const similarity = Math.max(
+          0,
+          ...tokens.places.map((place) =>
+            textSimilarity(place, rule.townOrPostcodePrefix || rule.county || rule.destinationZone),
+          ),
+        );
+        if (
+          !best ||
+          distanceKm < best.distanceKm - 0.1 ||
+          (Math.abs(distanceKm - best.distanceKm) <= 0.1 && similarity > best.similarity)
+        ) {
+          best = { rule, distanceKm, similarity };
+        }
+      }
+      if (best) {
+        return {
+          rule: best.rule,
+          distanceKm: Math.round(best.distanceKm * 10) / 10,
+          matchedBy: "distance",
+        };
+      }
+    }
+  }
+
+  const searchTexts = [...tokens.places, tokens.county].filter(Boolean);
+  let bestText: { rule: ZoneRule; score: number } | null = null;
+  for (const rule of candidates) {
+    const ruleTexts = [rule.townOrPostcodePrefix, rule.county, rule.destinationZone]
+      .map(normalizePlace)
+      .filter(Boolean);
+    const score = Math.max(0, ...searchTexts.flatMap((text) => ruleTexts.map((target) => textSimilarity(text, target))));
+    if (score < 0.6) continue;
+    if (!bestText || score > bestText.score) bestText = { rule, score };
+  }
+  return bestText ? { rule: bestText.rule, distanceKm: null, matchedBy: "similarity" } : null;
 }
 
 function isEffective(row: RateBandRow, todayYmd: string): boolean {
@@ -546,7 +680,7 @@ function todayYmdInTz(now: Date, timezone: string): string {
 export function indexCardsByProvider<T extends { providerId: string }>(cards: T[]): Map<string, T> {
   const map = new Map<string, T>();
   for (const card of cards) {
-    const key = card.providerId.trim().toLowerCase();
+    const key = canonicalProviderId(card.providerId);
     if (!key) continue;
     const existing = map.get(key);
     if (!existing) {
@@ -721,6 +855,8 @@ export function quoteDeliveryOptions(input: {
           freeThresholdApplied: applied.applied,
           isEstimated: true,
           estimateReason: reason,
+          zoneMatch: null,
+          nearestZoneDistanceKm: null,
           breakdown: null,
           minDays,
           maxDays,
@@ -741,7 +877,15 @@ export function quoteDeliveryOptions(input: {
         continue;
       }
 
-      const matchedZone = matchDestinationZone(zoneCard.zones, destination);
+      const rateZoneNames = new Set(
+        rateCard.rows.map((row) => row.destinationZone.trim().toLowerCase()).filter(Boolean),
+      );
+      const exactZone = matchDestinationZone(zoneCard.zones, destination);
+      const nearest = exactZone
+        ? null
+        : findNearestZone(zoneCard.zones, destination, { allowedDestinationZones: rateZoneNames });
+      const matchedZone = exactZone ?? nearest?.rule ?? null;
+      const zoneMatch = exactZone ? "exact" : nearest ? "nearest" : null;
       if (!matchedZone) {
         pushFallback("Destination not mapped in zone card");
         continue;
@@ -825,6 +969,8 @@ export function quoteDeliveryOptions(input: {
           freeThresholdApplied: applied.applied,
           isEstimated: false,
           estimateReason: null,
+          zoneMatch,
+          nearestZoneDistanceKm: nearest?.distanceKm ?? null,
           breakdown,
           minDays,
           maxDays,
@@ -870,6 +1016,8 @@ export function quoteDeliveryOptions(input: {
         freeThresholdApplied: applied.applied,
         isEstimated: true,
         estimateReason: "Flat shop fee",
+        zoneMatch: null,
+        nearestZoneDistanceKm: null,
         breakdown: null,
         minDays,
         maxDays,

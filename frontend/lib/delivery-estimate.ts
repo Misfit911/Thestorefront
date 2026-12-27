@@ -1,3 +1,5 @@
+import { kenyaPlaceAliases } from "./delivery-geography";
+
 export const WEEKDAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 export type WeekdayKey = (typeof WEEKDAY_KEYS)[number];
 
@@ -228,7 +230,7 @@ function placeCandidates(destination: string): string[] {
   if (!full) return [];
   const parts = destination
     .split(",")
-    .map(normalizePlace)
+    .flatMap((part) => [normalizePlace(part), ...kenyaPlaceAliases(part)])
     .filter(Boolean);
   return [...new Set([full, ...parts])];
 }

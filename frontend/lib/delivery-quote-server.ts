@@ -88,7 +88,7 @@ export async function loadVariantShipping(
 export async function computeStoreCheckoutQuote(input: {
   storeSlug: string;
   items: QuoteBagLine[];
-  destination: { area?: string; county?: string; town?: string; postcode?: string };
+  destination: { area?: string; county?: string; town?: string; postcode?: string; lat?: number | null; lng?: number | null };
   member?: boolean;
   reader?: DbReader;
 }): Promise<{ ok: true; quote: DeliveryQuoteResult; subtotalCents: number; currency: "KES" | "GBP" } | { ok: false; error: string; status: number }> {
@@ -142,6 +142,8 @@ export async function computeStoreCheckoutQuote(input: {
       county: input.destination.county ?? "",
       town: input.destination.town ?? "",
       postcode: input.destination.postcode ?? "",
+      lat: input.destination.lat ?? null,
+      lng: input.destination.lng ?? null,
     },
   });
 

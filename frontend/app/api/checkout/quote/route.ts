@@ -57,6 +57,8 @@ export async function POST(request: NextRequest) {
       county: parsed.data.county,
       town: parsed.data.town,
       postcode: parsed.data.postcode,
+      lat: parsed.data.lat,
+      lng: parsed.data.lng,
     },
     member: Boolean(memberSession),
   });

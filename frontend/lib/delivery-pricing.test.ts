@@ -13,6 +13,7 @@ import {
   computeRateBreakdown,
   fastestDeliveryDuration,
   fitsSizeLimits,
+  findNearestZone,
   indexCardsByProvider,
   matchDestinationZone,
   quoteDeliveryOptions,
@@ -521,6 +522,24 @@ test("indexCardsByProvider prefers exact lowercase slug over stale mixed-case du
   assert.equal(indexedReversed.get("g4s")?.id, "canonical-id");
 });
 
+test("legacy Wells Fargo cards resolve to the Fargo catalogue provider", () => {
+  const legacy = makeZoneCard("Wells Fargo", [], "legacy-id", 1);
+  assert.equal(indexCardsByProvider([legacy]).get("fargo")?.id, "legacy-id");
+  const res = validateZoneImport({
+    table: parseCsvTable(
+      "provider,country,county,town_or_postcode_prefix,destination_zone,is_remote\nWells Fargo,KE,,Nakuru,Nakuru,false",
+    ),
+    mapping: autoMapColumns(
+      ["provider", "country", "county", "town_or_postcode_prefix", "destination_zone", "is_remote"],
+      "zones",
+    ),
+    country: "KE",
+    expectedProviderId: "fargo",
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.rows[0].provider, "fargo");
+});
+
 test("fastestDeliveryDuration and bagDeliveryDurationNote show only fastest duration without any fees", () => {
   const dpdCard = makeRateCard("dpd", [
     {
@@ -578,5 +597,92 @@ test("fastestDeliveryDuration and bagDeliveryDurationNote show only fastest dura
 
   const emptyNote = bagDeliveryDurationNote({ deliveryEnabled: true, fastestDeliveryDays: null });
   assert.equal(emptyNote, "Delivery options are shown at checkout.");
+});
+
+test("findNearestZone maps an unlisted Kenyan location to the closest covered zone", () => {
+  const zones: ZoneRule[] = [
+    { provider: "g4s", country: "KE", county: "", townOrPostcodePrefix: "Athi River", destinationZone: "Athi River", isRemote: false },
+    { provider: "g4s", country: "KE", county: "", townOrPostcodePrefix: "Eldoret", destinationZone: "Eldoret", isRemote: false },
+  ];
+  const fromText = findNearestZone(zones, { country: "KE", area: "Westlands, Nairobi" });
+  assert.equal(fromText?.rule.destinationZone, "Athi River");
+  assert.equal(fromText?.matchedBy, "distance");
+  assert.ok(typeof fromText?.distanceKm === "number" && fromText.distanceKm < 40);
+
+  // A pin overrides the text place name and picks the zone nearest the pin.
+  const fromPin = findNearestZone(zones, {
+    country: "KE",
+    area: "Westlands, Nairobi",
+    lat: 0.5143,
+    lng: 35.2698,
+  });
+  assert.equal(fromPin?.rule.destinationZone, "Eldoret");
+
+  // Restricting to zones that actually have rates prevents dead-end matches.
+  const restricted = findNearestZone(zones, { country: "KE", area: "Westlands, Nairobi" }, {
+    allowedDestinationZones: new Set(["eldoret"]),
+  });
+  assert.equal(restricted?.rule.destinationZone, "Eldoret");
+});
+
+test("quoteDeliveryOptions prices an unlisted area using the nearest rate-card zone instead of an estimated fee", () => {
+  const zoneCard = makeZoneCard("g4s", [
+    { provider: "g4s", country: "KE", county: "", townOrPostcodePrefix: "Athi River", destinationZone: "Athi River", isRemote: false },
+  ]);
+  const rateCard = makeRateCard("g4s", [
+    {
+      provider: "g4s",
+      service: "Parcel",
+      originZone: null,
+      destinationZone: "Athi River",
+      minWeightKg: 0,
+      maxWeightKg: 5,
+      basePriceCents: 45_600,
+      extraPerKgCents: null,
+      fuelSurchargePct: null,
+      remoteSurchargeCents: null,
+      vatIncluded: true,
+      currency: "KES",
+      maxLengthCm: null,
+      maxLengthGirthCm: null,
+      volumetricDivisor: null,
+      minDays: 1,
+      maxDays: 2,
+      effectiveFrom: null,
+      sourceUrl: null,
+    },
+  ]);
+  const shop = baseShop({
+    providers: [
+      {
+        id: "g4s",
+        name: "G4S Courier",
+        logoPath: "",
+        enabled: true,
+        feeCents: 45_000,
+        minDays: 2,
+        maxDays: 4,
+        zones: [],
+        displayOrder: 0,
+        instructions: "",
+      },
+    ],
+    rateCards: [rateCard],
+    zoneCards: [zoneCard],
+  });
+  const quote = quoteDeliveryOptions({
+    shop,
+    items: [{ productId: "p1", quantity: 1, product: { weightKg: 0.5 } }],
+    subtotalCents: 100_000,
+    destination: { country: "KE", area: "Westlands, Nairobi" },
+  });
+  assert.equal(quote.unavailable, false);
+  assert.equal(quote.options.length, 1);
+  assert.equal(quote.options[0].isEstimated, false);
+  assert.equal(quote.options[0].estimateReason, null);
+  assert.equal(quote.options[0].zoneMatch, "nearest");
+  assert.equal(quote.options[0].zone, "Athi River");
+  assert.equal(quote.options[0].feeCents, 50_600); // 45,600 + 5,000 handling
+  assert.ok(quote.options[0].breakdown !== null);
 });
 

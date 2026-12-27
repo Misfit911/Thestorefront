@@ -222,6 +222,8 @@ export async function priceCheckout(input: CheckoutInput, member = false, reader
         county: input.county,
         town: input.town,
         postcode: input.postcode,
+        lat: input.lat ?? null,
+        lng: input.lng ?? null,
       },
     });
     if (quote.unavailable || quote.options.length === 0) {

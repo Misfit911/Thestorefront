@@ -582,7 +582,7 @@ export function CheckoutSheet() {
                     <span>
                       <span className="font-medium">
                         {location.name}
-                        {location.isDefault ? " · Store location" : ""}
+                        {location.isDefault ? " · Location" : ""}
                       </span>
                       <span className="block text-xs text-muted">{location.address}</span>
                       {pickupLocationId === location.id && location.instructions ? (
@@ -741,6 +741,9 @@ export function CheckoutSheet() {
                         </div>
                         {option.isEstimated && option.estimateReason ? (
                           <p className="text-xs text-muted">{option.estimateReason}</p>
+                        ) : null}
+                        {option.zoneMatch === "nearest" && option.zone ? (
+                          <p className="text-xs text-muted">Nearest covered zone: {option.zone}</p>
                         ) : null}
                         {option.estimateLabel ? <p className="text-xs text-muted">{option.estimateLabel}</p> : null}
                         {option.instructions ? <p className="text-xs text-muted">{option.instructions}</p> : null}
