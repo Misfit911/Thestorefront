@@ -521,6 +521,10 @@ function StoresPanel({ stores }: { stores: ManagedStore[] }) {
               mtaaniEnabled={store.mtaaniEnabled}
               rawProviders={store.deliveryProviders}
               rawMtaaniPoints={store.mtaaniPoints}
+              packagingPresets={store.packagingPresets}
+              defaultPackagingWeightKg={store.defaultPackagingWeightKg}
+              handlingFeeCents={store.handlingFeeCents}
+              vatRatePct={store.vatRatePct}
             />
           </div>
         </Accordion>
@@ -868,6 +872,10 @@ export function StoreForm({ data, allowPassword, credentials }: { data: Storefro
         mtaaniEnabled={Boolean(data.settings.mtaaniEnabled)}
         rawProviders={data.settings.deliveryProviders ?? data.fulfillmentOptions.deliveryProviders}
         rawMtaaniPoints={data.settings.mtaaniPoints ?? data.fulfillmentOptions.mtaaniPoints ?? []}
+        packagingPresets={data.settings.packagingPresets}
+        defaultPackagingWeightKg={data.settings.defaultPackagingWeightKg}
+        handlingFeeCents={data.settings.handlingFeeCents}
+        vatRatePct={data.settings.vatRatePct}
       />
       <DeliveryEstimateForm data={data} />
     </div>
@@ -1382,6 +1390,11 @@ function blankProduct(data: StorefrontPayload): ProductDraft {
     sourceShop: null,
     details: {},
     socialCaptions: {},
+    weightKg: "",
+    lengthCm: "",
+    widthCm: "",
+    heightCm: "",
+    shippingCategory: "",
   };
 }
 
@@ -1401,12 +1414,27 @@ type ProductDraft = {
   departments: { department: Department; category: string }[];
   colors: { name: string; hex: string }[];
   sizes: { label: string }[];
-  stock: { colorName: string; sizeLabel: string; quantity: number }[];
+  stock: {
+    colorName: string;
+    sizeLabel: string;
+    quantity: number;
+    hidden?: boolean;
+    weightKg?: number | null;
+    lengthCm?: number | null;
+    widthCm?: number | null;
+    heightCm?: number | null;
+    shippingCategory?: string | null;
+  }[];
   images: { image: string; alt: string; colorName: string }[];
   tags: string[];
   sourceShop: SourceShop | null;
   details: Record<string, string>;
   socialCaptions: SocialCaptions;
+  weightKg: string;
+  lengthCm: string;
+  widthCm: string;
+  heightCm: string;
+  shippingCategory: string;
 };
 
 function fromProduct(product: Product): ProductDraft {
@@ -1436,6 +1464,11 @@ function fromProduct(product: Product): ProductDraft {
     details: product.details ?? {},
     socialCaptions: product.socialCaptions ?? {},
     sourceShop: product.sourceShop,
+    weightKg: product.weightKg != null ? String(product.weightKg) : "",
+    lengthCm: product.lengthCm != null ? String(product.lengthCm) : "",
+    widthCm: product.widthCm != null ? String(product.widthCm) : "",
+    heightCm: product.heightCm != null ? String(product.heightCm) : "",
+    shippingCategory: product.shippingCategory ?? "",
   };
 }
 
@@ -1789,6 +1822,11 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
       tags: form.tags,
       details: form.details,
       socialCaptions: form.socialCaptions,
+      weightKg: form.weightKg.trim() ? Number(form.weightKg) : null,
+      lengthCm: form.lengthCm.trim() ? Number(form.lengthCm) : null,
+      widthCm: form.widthCm.trim() ? Number(form.widthCm) : null,
+      heightCm: form.heightCm.trim() ? Number(form.heightCm) : null,
+      shippingCategory: form.shippingCategory.trim() ? form.shippingCategory.trim() : null,
       membersOnly: data.settings.plan === "link" ? false : form.membersOnly,
       listingKind: "product" as const,
     };
@@ -1955,6 +1993,69 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
         values={form.details}
         onChange={(key, value) => setForm({ ...form, details: { ...form.details, [key]: value } })}
       />
+      <div className="space-y-2 rounded-xl border border-line bg-canvas/30 p-3">
+        <div>
+          <p className="text-sm font-medium">Shipping (optional)</p>
+          <p className="text-xs text-muted">Blank means unknown. Variants inherit these values unless overridden below.</p>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          <label className="block text-xs">
+            Weight (kg)
+            <input
+              type="number"
+              min="0"
+              step="any"
+              className="mt-1 w-full rounded-lg border border-line bg-white px-2 py-1.5 text-sm"
+              value={form.weightKg}
+              placeholder="e.g. 0.45"
+              onChange={(event) => setForm({ ...form, weightKg: event.target.value })}
+            />
+          </label>
+          <label className="block text-xs">
+            Length (cm)
+            <input
+              type="number"
+              min="0"
+              step="any"
+              className="mt-1 w-full rounded-lg border border-line bg-white px-2 py-1.5 text-sm"
+              value={form.lengthCm}
+              onChange={(event) => setForm({ ...form, lengthCm: event.target.value })}
+            />
+          </label>
+          <label className="block text-xs">
+            Width (cm)
+            <input
+              type="number"
+              min="0"
+              step="any"
+              className="mt-1 w-full rounded-lg border border-line bg-white px-2 py-1.5 text-sm"
+              value={form.widthCm}
+              onChange={(event) => setForm({ ...form, widthCm: event.target.value })}
+            />
+          </label>
+          <label className="block text-xs">
+            Height (cm)
+            <input
+              type="number"
+              min="0"
+              step="any"
+              className="mt-1 w-full rounded-lg border border-line bg-white px-2 py-1.5 text-sm"
+              value={form.heightCm}
+              onChange={(event) => setForm({ ...form, heightCm: event.target.value })}
+            />
+          </label>
+          <label className="col-span-2 block text-xs sm:col-span-1">
+            Category
+            <input
+              type="text"
+              className="mt-1 w-full rounded-lg border border-line bg-white px-2 py-1.5 text-sm"
+              value={form.shippingCategory}
+              placeholder="standard"
+              onChange={(event) => setForm({ ...form, shippingCategory: event.target.value })}
+            />
+          </label>
+        </div>
+      </div>
       {/* <label className="block text-sm">Delivery and returns<textarea className="mt-1 w-full rounded-lg border border-line px-3 py-2" rows={3} value={form.deliveryReturns} onChange={(event) => setForm({ ...form, deliveryReturns: event.target.value })} /></label> */}
 
       <div>
@@ -2015,40 +2116,88 @@ function ProductForm({ data, initial, alerts, onDone, onStudio }: { data: Storef
         <p className="text-sm font-medium">Stock by colour and size</p>
         <p className="mt-1 text-md text-muted">Available to sell for that colour and size. Checkout will not sell more than this. An unpaid checkout holds the quantity, and cancelling the order puts it back.</p>
         {stockCombinations(form.colors, form.sizes, form.stock).filter((row) => !row.hidden).map((row) => (
-          <div key={`${row.colorName}|${row.sizeLabel}`} className="mt-2 grid grid-cols-1 items-center gap-2 text-sm sm:grid-cols-[minmax(0,1fr)_6rem_auto]">
-            <span className="flex items-center gap-2">
-              {[row.colorName, row.sizeLabel].filter(Boolean).join(" / ") || "Default"}
-              {alertsFor(alerts, row.colorName, row.sizeLabel, form.id).map((alert) => <SeenDot key={alert.id} id={alert.id} />)}
-            </span>
-            <input
-              type="number"
-              min={0}
-              className="rounded-lg border border-line px-2 py-2"
-              value={row.quantity}
-              onChange={(event) => {
-                const quantity = Math.max(0, Math.floor(Number(event.target.value) || 0));
-                setForm((current) => {
-                  const next = stockCombinations(current.colors, current.sizes, current.stock).map((entry) =>
-                    entry.colorName === row.colorName && entry.sizeLabel === row.sizeLabel ? { ...entry, quantity } : entry,
+          <div key={`${row.colorName}|${row.sizeLabel}`} className="mt-2 space-y-1 rounded-lg border border-line/60 bg-canvas/20 p-2 text-sm">
+            <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_6rem_auto]">
+              <span className="flex items-center gap-2">
+                {[row.colorName, row.sizeLabel].filter(Boolean).join(" / ") || "Default"}
+                {alertsFor(alerts, row.colorName, row.sizeLabel, form.id).map((alert) => <SeenDot key={alert.id} id={alert.id} />)}
+              </span>
+              <input
+                type="number"
+                min={0}
+                className="rounded-lg border border-line bg-white px-2 py-2"
+                value={row.quantity}
+                onChange={(event) => {
+                  const quantity = Math.max(0, Math.floor(Number(event.target.value) || 0));
+                  setForm((current) => {
+                    const next = stockCombinations(current.colors, current.sizes, current.stock).map((entry) =>
+                      entry.colorName === row.colorName && entry.sizeLabel === row.sizeLabel ? { ...entry, quantity } : entry,
+                    );
+                    return { ...current, stock: next };
+                  });
+                }}
+              />
+              <button
+                type="button"
+                className="text-sm underline"
+                onClick={() => {
+                  setForm((current) => {
+                    const next = stockCombinations(current.colors, current.sizes, current.stock).map((entry) =>
+                      entry.colorName === row.colorName && entry.sizeLabel === row.sizeLabel ? { ...entry, hidden: true, quantity: 0 } : entry,
+                    );
+                    return { ...current, stock: next };
+                  });
+                }}
+              >
+                Remove
+              </button>
+            </div>
+            <details className="text-xs text-muted">
+              <summary className="cursor-pointer select-none">Shipping overrides (optional — blank inherits product)</summary>
+              <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+                {(["weightKg", "lengthCm", "widthCm", "heightCm"] as const).map((field) => {
+                  const labels: Record<typeof field, string> = { weightKg: "kg", lengthCm: "L cm", widthCm: "W cm", heightCm: "H cm" };
+                  return (
+                    <input
+                      key={field}
+                      type="number"
+                      min="0"
+                      step="any"
+                      placeholder={labels[field]}
+                      className="rounded border border-line bg-white px-2 py-1 text-xs text-ink"
+                      value={row[field] ?? ""}
+                      onChange={(event) => {
+                        const raw = event.target.value.trim();
+                        const val = raw === "" ? null : Number(raw);
+                        setForm((current) => ({
+                          ...current,
+                          stock: stockCombinations(current.colors, current.sizes, current.stock).map((entry) =>
+                            entry.colorName === row.colorName && entry.sizeLabel === row.sizeLabel ? { ...entry, [field]: val } : entry,
+                          ),
+                        }));
+                      }}
+                    />
                   );
-                  return { ...current, stock: next };
-                });
-              }}
-            />
-            <button
-              type="button"
-              className="text-sm underline"
-              onClick={() => {
-                setForm((current) => {
-                  const next = stockCombinations(current.colors, current.sizes, current.stock).map((entry) =>
-                    entry.colorName === row.colorName && entry.sizeLabel === row.sizeLabel ? { ...entry, hidden: true, quantity: 0 } : entry,
-                  );
-                  return { ...current, stock: next };
-                });
-              }}
-            >
-              Remove
-            </button>
+                })}
+                <input
+                  type="text"
+                  placeholder="category"
+                  className="col-span-2 rounded border border-line bg-white px-2 py-1 text-xs text-ink sm:col-span-1"
+                  value={row.shippingCategory ?? ""}
+                  onChange={(event) => {
+                    const raw = event.target.value;
+                    setForm((current) => ({
+                      ...current,
+                      stock: stockCombinations(current.colors, current.sizes, current.stock).map((entry) =>
+                        entry.colorName === row.colorName && entry.sizeLabel === row.sizeLabel
+                          ? { ...entry, shippingCategory: raw.trim() ? raw : null }
+                          : entry,
+                      ),
+                    }));
+                  }}
+                />
+              </div>
+            </details>
           </div>
         ))}
       </div>

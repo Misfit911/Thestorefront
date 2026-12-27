@@ -253,6 +253,13 @@
       "when": 1797945600000,
       "tag": "0035_delivery_collection_vat",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798032000000,
+      "tag": "0036_hybrid_delivery_pricing",
+      "breakpoints": true
     }
   ]
 }

@@ -578,6 +578,97 @@ export async function updateOrderStatusAction(orderId: string, status: string) {
   }
 }
 
+export async function saveParcelDetailsAction(input: {
+  orderId: string;
+  actualWeightKg: number | null;
+  lengthCm: number | null;
+  widthCm: number | null;
+  heightCm: number | null;
+  packagingPreset: string;
+  courier: string;
+}) {
+  const { z } = await import("zod");
+  const schema = z.object({
+    orderId: z.string().min(1),
+    actualWeightKg: z.number().finite().positive("Actual weight must be greater than 0 kg").max(1000).nullable(),
+    lengthCm: z.number().finite().positive("Length must be greater than 0 cm").max(1000).nullable(),
+    widthCm: z.number().finite().positive("Width must be greater than 0 cm").max(1000).nullable(),
+    heightCm: z.number().finite().positive("Height must be greater than 0 cm").max(1000).nullable(),
+    packagingPreset: z.string().trim().max(120).default(""),
+    courier: z.string().trim().max(120).default(""),
+  });
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the parcel details" };
+
+  const { getOrder } = await import("@/lib/orders");
+  const order = await getOrder(parsed.data.orderId);
+  if (!order) return { error: "Order not found" };
+  await requireStoreEditor(order.storeId);
+
+  const { eq } = await import("drizzle-orm");
+  const { orders } = await import("@/lib/db/schema");
+  const { loadRateCardByIdForStore } = await import("@/lib/db/delivery-cards");
+  const { recalculateParcelOverride } = await import("@/lib/delivery-pricing");
+
+  const hasDims = parsed.data.lengthCm !== null && parsed.data.widthCm !== null && parsed.data.heightCm !== null;
+  if ([parsed.data.lengthCm, parsed.data.widthCm, parsed.data.heightCm].some((v) => v !== null) && !hasDims) {
+    return { error: "Enter all three dimensions (L, W, H) or leave all blank" };
+  }
+  const dims = hasDims
+    ? { lengthCm: parsed.data.lengthCm!, widthCm: parsed.data.widthCm!, heightCm: parsed.data.heightCm! }
+    : null;
+
+  let recalculatedFeeCents: number | null = null;
+  let diffCents: number | null = null;
+  let note: string | null = null;
+
+  if (parsed.data.actualWeightKg !== null && order.deliveryRateCardId && order.deliveryZone) {
+    const store = await getStoreById(order.storeId);
+    const rateCard = await loadRateCardByIdForStore(order.storeId, order.deliveryRateCardId);
+    if (!rateCard) {
+      note = "Original snapshotted rate card was not found; actual parcel details saved without recalculation.";
+    } else {
+      const recalc = recalculateParcelOverride({
+        rateCard,
+        service: order.deliveryService,
+        destinationZone: order.deliveryZone,
+        isRemote: Boolean(order.deliveryZoneIsRemote),
+        actualWeightKg: parsed.data.actualWeightKg,
+        dimensions: dims,
+        vatRatePct: store?.vatRatePct ?? null,
+        handlingFeeCents: store?.handlingFeeCents ?? 0,
+        chargedFeeCents: order.deliveryFeeCents,
+      });
+      if (!recalc.ok) {
+        return { error: recalc.message };
+      }
+      recalculatedFeeCents = recalc.recalculatedFeeCents;
+      diffCents = recalc.diffCents;
+    }
+  } else if (parsed.data.actualWeightKg !== null && !order.deliveryRateCardId) {
+    note = "Order used a flat/estimated fee (no rate card version). Actual parcel details saved without recalculation.";
+  }
+
+  // Never mutate customer order.deliveryFeeCents or order.totalCents.
+  await db
+    .update(orders)
+    .set({
+      parcelActualWeightKg: parsed.data.actualWeightKg,
+      parcelLengthCm: parsed.data.lengthCm,
+      parcelWidthCm: parsed.data.widthCm,
+      parcelHeightCm: parsed.data.heightCm,
+      parcelPackagingPreset: parsed.data.packagingPreset || null,
+      parcelCourier: parsed.data.courier || null,
+      parcelRecalculatedFeeCents: recalculatedFeeCents,
+      parcelFeeDiffCents: diffCents,
+      parcelUpdatedAt: new Date(),
+    })
+    .where(eq(orders.id, order.id));
+
+  refresh((await getStoreById(order.storeId))?.slug);
+  return { ok: true as const, recalculatedFeeCents, diffCents, note };
+}
+
 export async function reconcilePaymentsAction() {
   await requirePlatform();
   try {

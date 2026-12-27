@@ -15,6 +15,7 @@ import { CUSTOMS_SLUG } from "@/lib/stores";
 import { unitPriceCents } from "@/lib/pricing";
 import { variantQuantity } from "@/lib/stock";
 import { normalizeShopPhone } from "@/lib/phone";
+import type { QuotedDeliveryOption } from "@/lib/delivery-pricing";
 import type { OrderReceipt } from "@/lib/types";
 import { MediaImage } from "@/components/media-image";
 import { Footer } from "@/components/storefront/footer";
@@ -82,9 +83,14 @@ export function CheckoutSheet() {
     }),
   );
   const [deliveryProvider, setDeliveryProvider] = useState("");
+  const [deliveryOptionKey, setDeliveryOptionKey] = useState("");
   const [pickupLocationId, setPickupLocationId] = useState("");
   const [pickupPointId, setPickupPointId] = useState("");
   const [mtaaniQuery, setMtaaniQuery] = useState("");
+  const [quotedOptions, setQuotedOptions] = useState<QuotedDeliveryOption[] | null>(null);
+  const [quoteUnavailable, setQuoteUnavailable] = useState(false);
+  const [quoteMessage, setQuoteMessage] = useState<string | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
   const orderKey = useRef("");
   const placing = useRef(false);
   const placeOrderButtonRef = useRef<HTMLButtonElement>(null);
@@ -154,13 +160,81 @@ export function CheckoutSheet() {
     });
   }, [rawProviders, resolvedZone, usesCatalogueProviders]);
 
+  const bagQuoteKey = useMemo(
+    () =>
+      bag
+        .map((line) => `${line.productId}:${line.color ?? ""}:${line.size ?? ""}:${line.quantity}`)
+        .join("|"),
+    [bag],
+  );
+
+  useEffect(() => {
+    if (fulfillment !== "delivery" || bag.length === 0) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setQuoteLoading(true);
+      try {
+        const response = await fetch("/api/checkout/quote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            storeSlug: data.settings.slug,
+            items: bag.map((line) => ({
+              productId: line.productId,
+              size: line.size,
+              color: line.color,
+              quantity: line.quantity,
+            })),
+            area: form.area.trim(),
+          }),
+        });
+        if (!response.ok) return;
+        const json = (await response.json()) as {
+          options?: QuotedDeliveryOption[];
+          unavailable?: boolean;
+          message?: string | null;
+        };
+        const sorted = Array.isArray(json.options)
+          ? [...json.options].sort(
+              (a, b) => a.feeCents - b.feeCents || a.rawFeeCents - b.rawFeeCents || a.providerName.localeCompare(b.providerName),
+            )
+          : [];
+        setQuotedOptions(sorted);
+        setQuoteUnavailable(Boolean(json.unavailable || sorted.length === 0));
+        setQuoteMessage(json.message ?? null);
+      } catch {
+        // Ignore aborted or transient fetch errors; server validates at order creation.
+      } finally {
+        if (!controller.signal.aborted) setQuoteLoading(false);
+      }
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [bag, bagQuoteKey, data.settings.slug, form.area, fulfillment]);
+
+  const selectedQuotedOption = useMemo(
+    () =>
+      quotedOptions?.find((opt) => opt.optionKey === deliveryOptionKey) ??
+      quotedOptions?.find((opt) => opt.providerId === deliveryProvider) ??
+      null,
+    [deliveryOptionKey, deliveryProvider, quotedOptions],
+  );
+
   const selectedProvider = useMemo(
     () => eligibleProviders.find((provider) => provider.id === deliveryProvider) ?? null,
     [deliveryProvider, eligibleProviders],
   );
 
   // Derive valid selections synchronously so ineligible selections clear immediately.
-  const effectiveDeliveryProvider = selectedProvider ? selectedProvider.id : "";
+  const effectiveDeliveryProvider = selectedQuotedOption
+    ? selectedQuotedOption.providerId
+    : selectedProvider
+      ? selectedProvider.id
+      : "";
+  const effectiveDeliveryService = selectedQuotedOption ? selectedQuotedOption.service : "";
 
   const locations = data.fulfillmentOptions.pickupLocations ?? [];
   const effectivePickupLocationId = locations.some((loc) => loc.id === pickupLocationId) ? pickupLocationId : "";
@@ -190,6 +264,8 @@ export function CheckoutSheet() {
     deliveryFeeCents = 0;
   } else if (fulfillment === "mtaani") {
     deliveryFeeCents = selectedMtaaniPoint ? selectedMtaaniPoint.feeCents : 0;
+  } else if (fulfillment === "delivery" && selectedQuotedOption) {
+    deliveryFeeCents = selectedQuotedOption.feeCents;
   } else if (fulfillment === "delivery" && usesCatalogueProviders) {
     deliveryFeeCents = selectedProvider ? (qualifiesFreeDoorstep ? 0 : (selectedProvider.feeCents ?? 0)) : 0;
   } else {
@@ -213,7 +289,17 @@ export function CheckoutSheet() {
     /^\S+@\S+\.\S+$/.test(form.email.trim()) &&
     Boolean(normalizeShopPhone(form.phone, data.settings.country));
 
-  const providerReady = fulfillment !== "delivery" || (usesCatalogueProviders ? Boolean(selectedProvider) : eligibleProviders.length === 0 || Boolean(selectedProvider));
+  const deliveryBlocked = fulfillment === "delivery" && quoteUnavailable;
+  const providerReady =
+    fulfillment !== "delivery" ||
+    (!deliveryBlocked &&
+      (quotedOptions
+        ? quotedOptions.length === 0
+          ? false
+          : Boolean(selectedQuotedOption)
+        : usesCatalogueProviders
+          ? Boolean(selectedProvider)
+          : eligibleProviders.length === 0 || Boolean(selectedProvider)));
   const locationReady = fulfillment !== "pickup" || locations.length === 0 || Boolean(pickupLocationId);
   const mtaaniReady = fulfillment !== "mtaani" || Boolean(selectedMtaaniPoint);
   const addressReady =
@@ -261,6 +347,7 @@ export function CheckoutSheet() {
     instructions: form.instructions.trim(),
     note: form.note.trim(),
     deliveryProvider: fulfillment === "delivery" ? effectiveDeliveryProvider : "",
+    deliveryService: fulfillment === "delivery" ? effectiveDeliveryService : "",
     pickupLocationId: fulfillment === "pickup" ? effectivePickupLocationId : "",
     pickupPointId: fulfillment === "mtaani" ? effectivePickupPointId : "",
     lat: fulfillment === "delivery" || fulfillment === "details" ? form.lat : null,
@@ -428,7 +515,10 @@ export function CheckoutSheet() {
                   setFulfillment(option);
                   setSaved(false);
                   setError(null);
-                  if (option !== "delivery") setDeliveryProvider("");
+                  if (option !== "delivery") {
+                    setDeliveryProvider("");
+                    setDeliveryOptionKey("");
+                  }
                   if (option !== "pickup") setPickupLocationId("");
                   if (option !== "mtaani") setPickupPointId("");
                 }}
@@ -576,26 +666,18 @@ export function CheckoutSheet() {
               <DeliveryEstimate configs={deliveryConfigs} destination={form.area} variant="checkout" />
             ) : null}
 
-            {fulfillment === "delivery" && eligibleProviders.length > 0 ? (
+            {fulfillment === "delivery" && quoteLoading ? (
+              <p className="text-xs text-muted">Updating delivery quotes…</p>
+            ) : null}
+
+            {fulfillment === "delivery" && quotedOptions && quotedOptions.length > 0 ? (
               <fieldset className="space-y-2 pt-1">
-                <legend className="text-sm font-medium">Delivery provider</legend>
-                {eligibleProviders.map((provider) => {
-                  const isSelected = deliveryProvider === provider.id;
-                  const baseFee = provider.feeCents ?? data.settings.deliveryFeeCents;
-                  const displayFee = qualifiesFreeDoorstep ? 0 : baseFee;
-                  const estimate =
-                    usesCatalogueProviders && provider.minDays !== undefined && provider.maxDays !== undefined
-                      ? providerEstimate(
-                          { minDays: provider.minDays, maxDays: provider.maxDays },
-                          estimateConfig,
-                          form.area,
-                          new Date(),
-                          data.settings.timezone,
-                        ).label
-                      : null;
+                <legend className="text-sm font-medium">Delivery service</legend>
+                {quotedOptions.map((option) => {
+                  const isSelected = selectedQuotedOption?.optionKey === option.optionKey;
                   return (
                     <label
-                      key={provider.id}
+                      key={option.optionKey}
                       className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm ${
                         isSelected ? "border-ink bg-canvas" : "border-line"
                       }`}
@@ -605,35 +687,100 @@ export function CheckoutSheet() {
                         name="delivery-provider"
                         checked={isSelected}
                         onChange={() => {
-                          setDeliveryProvider(provider.id);
+                          setDeliveryProvider(option.providerId);
+                          setDeliveryOptionKey(option.optionKey);
                           setSaved(false);
                           setError(null);
                         }}
                       />
-                      <ProviderLogo name={provider.name} logoPath={provider.logoPath} />
+                      {option.logoPath ? <ProviderLogo name={option.providerName} logoPath={option.logoPath} /> : null}
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <span className="font-medium">{provider.name}</span>
                           <span className="font-medium">
-                            {usesCatalogueProviders
-                              ? displayFee === 0
-                                ? "Free"
-                                : formatMoney(displayFee, currency)
-                              : null}
+                            {option.providerName}
+                            {option.service && option.service !== "Standard" ? ` · ${option.service}` : ""}
+                            {option.isEstimated ? (
+                              <span className="ml-2 rounded border border-line bg-white px-1.5 py-0.5 text-[10px] font-normal text-muted">
+                                Estimated
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="font-medium">
+                            {option.feeCents === 0 ? "Free" : formatMoney(option.feeCents, currency)}
                           </span>
                         </div>
-                        {estimate ? <p className="text-xs text-muted">{estimate}</p> : null}
-                        {provider.instructions ? <p className="text-xs text-muted">{provider.instructions}</p> : null}
+                        {option.estimateLabel ? <p className="text-xs text-muted">{option.estimateLabel}</p> : null}
+                        {option.instructions ? <p className="text-xs text-muted">{option.instructions}</p> : null}
                       </div>
                     </label>
                   );
                 })}
+                {!providerReady ? <p className="text-sm text-sale">Choose a delivery service.</p> : null}
+              </fieldset>
+            ) : fulfillment === "delivery" && !quotedOptions && eligibleProviders.length > 0 ? (
+              <fieldset className="space-y-2 pt-1">
+                <legend className="text-sm font-medium">Delivery provider</legend>
+                {[...eligibleProviders]
+                  .sort((a, b) => (a.feeCents ?? data.settings.deliveryFeeCents) - (b.feeCents ?? data.settings.deliveryFeeCents))
+                  .map((provider) => {
+                    const isSelected = deliveryProvider === provider.id;
+                    const baseFee = provider.feeCents ?? data.settings.deliveryFeeCents;
+                    const displayFee = qualifiesFreeDoorstep ? 0 : baseFee;
+                    const estimate =
+                      usesCatalogueProviders && provider.minDays !== undefined && provider.maxDays !== undefined
+                        ? providerEstimate(
+                            { minDays: provider.minDays, maxDays: provider.maxDays },
+                            estimateConfig,
+                            form.area,
+                            new Date(),
+                            data.settings.timezone,
+                          ).label
+                        : null;
+                    return (
+                      <label
+                        key={provider.id}
+                        className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm ${
+                          isSelected ? "border-ink bg-canvas" : "border-line"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="delivery-provider"
+                          checked={isSelected}
+                          onChange={() => {
+                            setDeliveryProvider(provider.id);
+                            setDeliveryOptionKey(provider.id);
+                            setSaved(false);
+                            setError(null);
+                          }}
+                        />
+                        <ProviderLogo name={provider.name} logoPath={provider.logoPath} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <span className="font-medium">{provider.name}</span>
+                            <span className="font-medium">
+                              {usesCatalogueProviders
+                                ? displayFee === 0
+                                  ? "Free"
+                                  : formatMoney(displayFee, currency)
+                                : null}
+                            </span>
+                          </div>
+                          {estimate ? <p className="text-xs text-muted">{estimate}</p> : null}
+                          {provider.instructions ? <p className="text-xs text-muted">{provider.instructions}</p> : null}
+                        </div>
+                      </label>
+                    );
+                  })}
                 {!providerReady ? <p className="text-sm text-sale">Choose a delivery provider.</p> : null}
               </fieldset>
             ) : null}
 
-            {fulfillment === "delivery" && usesCatalogueProviders && eligibleProviders.length === 0 ? (
-              <p className="text-sm text-sale">No delivery providers cover this destination. Choose another area or collection option.</p>
+            {fulfillment === "delivery" && (quoteUnavailable || (usesCatalogueProviders && !quotedOptions && eligibleProviders.length === 0)) ? (
+              <p className="rounded-xl border border-sale/30 bg-white px-3 py-2.5 text-sm font-medium text-sale">
+                {quoteMessage || "Delivery quote unavailable"}
+                {pickupAvailable || mtaaniAvailable ? " — choose Store pickup or Pickup Mtaani instead." : ""}
+              </p>
             ) : null}
 
             <Field label="Delivery note (optional)" value={form.note} onChange={(value) => update("note", value)} />
@@ -673,11 +820,15 @@ export function CheckoutSheet() {
             delivery={deliveryFeeCents}
             total={total}
             fulfillment={fulfillment}
-            providerName={selectedProvider?.name ?? null}
+            providerName={
+              selectedQuotedOption
+                ? `${selectedQuotedOption.providerName}${selectedQuotedOption.service && selectedQuotedOption.service !== "Standard" ? ` · ${selectedQuotedOption.service}` : ""}`
+                : (selectedProvider?.name ?? null)
+            }
             mtaaniPoint={selectedMtaaniPoint}
-            estimateLabel={selectedProviderEstimateLabel}
+            estimateLabel={selectedQuotedOption?.estimateLabel ?? selectedProviderEstimateLabel}
             vatInclusive={vatInclusive}
-            busy={busy || oversold || unavailable}
+            busy={busy || oversold || unavailable || deliveryBlocked}
             placeOrderRef={placeOrderButtonRef}
             onBuy={() => void placeOrder()}
             onMpesa={data.payments.mpesa ? () => void payMpesa() : null}

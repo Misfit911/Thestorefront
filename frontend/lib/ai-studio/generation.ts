@@ -11,6 +11,8 @@ export const generationSchema = z.object({
   kids: z.boolean(),
   departments: z.array(z.string().trim().min(1).max(40)).max(5).default([]),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
+  weightKg: z.number().finite().positive().max(1000).nullable().optional(),
+  shippingCategory: z.string().trim().max(60).nullable().optional(),
 });
 
 export type GeneratedProductCopy = z.infer<typeof generationSchema>;
@@ -201,8 +203,8 @@ export function buildCommerceGenerationRequest(input: {
     "Return colours with id, name, hex (one per group; copy each id exactly).",
   ].filter(Boolean).join("\n");
   const keys = rules.colour && industry === "apparel"
-    ? "name, subtitle, description, category, gender, kids, departments, tags, colours, priceKes, seoTitle, seoDescription, details, socialCaptions"
-    : "name, subtitle, description, category, departments, tags, colours, priceKes, seoTitle, seoDescription, details, socialCaptions";
+    ? "name, subtitle, description, category, gender, kids, departments, tags, colours, priceKes, seoTitle, seoDescription, details, socialCaptions, weightKg, shippingCategory"
+    : "name, subtitle, description, category, departments, tags, colours, priceKes, seoTitle, seoDescription, details, socialCaptions, weightKg, shippingCategory";
   const sellerSizes = (input.seller?.sizes?.length ? input.seller.sizes : input.sizes).filter((s) => s.trim());
   const sellerFacts: string[] = [];
   if (input.seller?.sku?.trim()) sellerFacts.push(`SKU: ${input.seller.sku.trim()}`);
@@ -229,6 +231,7 @@ export function buildCommerceGenerationRequest(input: {
     `Return JSON with keys: ${keys}.`,
     `socialCaptions is an object with keys: ${SOCIAL_PLATFORM_IDS.join(", ")}.`,
     buildSocialCaptionPromptRules("product", SOCIAL_PLATFORM_IDS, { priceMajor: input.priceKes, currency }),
+    "weightKg is an estimated shipping weight in kg (positive number, or null if uncertain) for seller review. shippingCategory is one of: standard, fragile, bulky, liquid, electronics, perishable, apparel, books, cosmetics, food (or null if uncertain).",
     `Do not include sizes, stock, SKU, compare-at price, condition, expiry, warranty, dimensions, weight, capacity, pack quantity, contents, ingredients, or SPF.${rules.colour && industry === "apparel" ? "" : " Do not include gender or kids."}`,
   ].filter(Boolean).join("\n");
   const context = input.systemPrompt.trim();
@@ -311,6 +314,8 @@ export function buildCommerceResponseSchema(industry: string) {
           facebook: { type: "string" },
         },
       },
+      weightKg: { anyOf: [{ type: "number" }, { type: "null" }] },
+      shippingCategory: { anyOf: [{ type: "string" }, { type: "null" }] },
     },
   };
 }

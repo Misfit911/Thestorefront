@@ -21,6 +21,11 @@ export function catalogueProductInput(input: {
   sku?: string;
   barcode?: string;
   weight?: string;
+  weightKg?: number | null;
+  lengthCm?: number | null;
+  widthCm?: number | null;
+  heightCm?: number | null;
+  shippingCategory?: string | null;
   seoTitle?: string;
   seoDescription?: string;
   marketing?: string;
@@ -61,6 +66,11 @@ export function catalogueProductInput(input: {
     sku: input.sku,
     barcode: input.barcode,
     weight: input.weight,
+    weightKg: input.weightKg ?? input.copy.weightKg ?? null,
+    lengthCm: input.lengthCm ?? null,
+    widthCm: input.widthCm ?? null,
+    heightCm: input.heightCm ?? null,
+    shippingCategory: input.shippingCategory ?? input.copy.shippingCategory ?? null,
     seoTitle: input.seoTitle,
     seoDescription: input.seoDescription,
     marketing: input.marketing,

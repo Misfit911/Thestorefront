@@ -97,6 +97,8 @@ type DraftCopy = {
   kids: boolean;
   departments: string[];
   tags: string[];
+  weightKg?: number | null;
+  shippingCategory?: string | null;
 };
 
 function presentCopy(copy: DraftCopy, colours: string[]): DraftCopy {
@@ -682,6 +684,33 @@ function CopyForm({
       <label className="flex items-center gap-2"><input type="checkbox" checked={draft.kids} onChange={(event) => onChange({ ...draft, kids: event.target.checked })} />Kids</label>
       {lines(draft.departments, "departments")}
       {lines(draft.tags, "tags")}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <label className="block">
+          Suggested shipping weight (kg)
+          <input
+            type="number"
+            min="0"
+            step="any"
+            className="mt-1 w-full rounded-lg border border-line px-3 py-2"
+            placeholder="Blank = unknown"
+            value={draft.weightKg ?? ""}
+            onChange={(event) => {
+              const raw = event.target.value.trim();
+              onChange({ ...draft, weightKg: raw === "" ? null : Number(raw) });
+            }}
+          />
+        </label>
+        <label className="block">
+          Suggested shipping category
+          <input
+            type="text"
+            className="mt-1 w-full rounded-lg border border-line px-3 py-2"
+            placeholder="standard"
+            value={draft.shippingCategory ?? ""}
+            onChange={(event) => onChange({ ...draft, shippingCategory: event.target.value.trim() ? event.target.value : null })}
+          />
+        </label>
+      </div>
       <div className="space-y-2">
         <p>Catalogue department</p>
         {catalogue.length === 0 ? <p className="text-muted">Add a main category in Storefront before saving this product.</p> : null}

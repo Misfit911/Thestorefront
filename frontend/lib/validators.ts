@@ -25,11 +25,15 @@ export const checkoutSchema = z
     phone: z.string().trim().min(8).max(20),
     fulfillment: z.enum(["delivery", "pickup", "details", "mtaani"]),
     area: z.string().trim().max(200).optional().default(""),
+    county: z.string().trim().max(120).optional().default(""),
+    town: z.string().trim().max(120).optional().default(""),
+    postcode: z.string().trim().max(32).optional().default(""),
     street: z.string().trim().max(200).optional().default(""),
     building: z.string().trim().max(160).optional().default(""),
     instructions: z.string().trim().max(300).optional().default(""),
     note: z.string().trim().max(300).optional().default(""),
     deliveryProvider: z.string().trim().max(80).optional().default(""),
+    deliveryService: z.string().trim().max(120).optional().default(""),
     pickupLocationId: z.string().trim().max(80).optional().default(""),
     pickupPointId: z.string().trim().max(80).optional().default(""),
     lat: z.number().finite().min(-90).max(90).nullable().optional(),
@@ -73,6 +77,11 @@ export const productInputSchema = z.object({
   sku: z.string().trim().max(80).optional(),
   barcode: z.string().trim().max(80).optional(),
   weight: z.string().trim().max(40).optional(),
+  weightKg: z.number().finite().positive("Weight must be greater than 0").max(1000, "Weight is too high").nullable().optional(),
+  lengthCm: z.number().finite().positive("Length must be greater than 0").max(1000, "Length is too high").nullable().optional(),
+  widthCm: z.number().finite().positive("Width must be greater than 0").max(1000, "Width is too high").nullable().optional(),
+  heightCm: z.number().finite().positive("Height must be greater than 0").max(1000, "Height is too high").nullable().optional(),
+  shippingCategory: z.string().trim().max(60).nullable().optional(),
   seoTitle: z.string().trim().max(160).optional(),
   seoDescription: z.string().trim().max(320).optional(),
   marketing: z.string().trim().max(2000).optional(),
@@ -110,6 +119,11 @@ export const productInputSchema = z.object({
           sizeLabel: z.string().trim().max(40).default(""),
           quantity: z.number().int().min(0).max(100_000),
           hidden: z.boolean().optional().default(false),
+          weightKg: z.number().finite().positive().max(1000).nullable().optional(),
+          lengthCm: z.number().finite().positive().max(1000).nullable().optional(),
+          widthCm: z.number().finite().positive().max(1000).nullable().optional(),
+          heightCm: z.number().finite().positive().max(1000).nullable().optional(),
+          shippingCategory: z.string().trim().max(60).nullable().optional(),
         }),
     )
     .max(400),
@@ -366,6 +380,16 @@ export const mtaaniPointSettingSchema = z
     }
   });
 
+export const packagingPresetSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  name: z.string().trim().min(1, "Preset name is required").max(80),
+  lengthCm: z.number().finite().positive("Preset length must be greater than 0").max(500),
+  widthCm: z.number().finite().positive("Preset width must be greater than 0").max(500),
+  heightCm: z.number().finite().positive("Preset height must be greater than 0").max(500),
+  weightKg: z.number().finite().min(0, "Preset weight cannot be negative").max(100),
+  isDefault: z.boolean().default(false),
+});
+
 export const deliveryCollectionSettingsSchema = z
   .object({
     storeId: z.string().min(1),
@@ -377,6 +401,10 @@ export const deliveryCollectionSettingsSchema = z
     mtaaniEnabled: z.boolean().default(false),
     providers: z.array(deliveryProviderSettingSchema).max(20).default([]),
     mtaaniPoints: z.array(mtaaniPointSettingSchema).max(200).default([]),
+    packagingPresets: z.array(packagingPresetSchema).max(30).optional(),
+    defaultPackagingWeightKg: z.number().finite().min(0, "Packaging weight cannot be negative").max(100).nullable().optional(),
+    handlingFee: z.number().finite().min(0, "Handling fee cannot be negative").max(100_000).optional(),
+    vatRatePct: z.number().finite().min(0, "VAT rate cannot be negative").max(100, "VAT rate cannot exceed 100%").nullable().optional(),
   });
 
 export const settingsInputSchema = z.object({

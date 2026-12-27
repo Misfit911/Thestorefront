@@ -37,6 +37,7 @@ import { isCountry } from "@/lib/industries";
 import { readServiceMeta } from "@/lib/services";
 import { normalizeSocialCaptions } from "@/lib/social-captions";
 import { readDeliveryEstimateConfig, type DeliveryEstimateConfig } from "@/lib/delivery-estimate";
+import { readPackagingPresets, type PackagingPreset } from "@/lib/delivery-pricing";
 import type { Gender, Product, StorefrontPayload, StoreSettings } from "@/lib/types";
 
 export type ManagedStore = {
@@ -88,6 +89,10 @@ export type ManagedStore = {
   deliveryProviders: unknown;
   pickupLocations: unknown;
   deliveryEstimateConfig: DeliveryEstimateConfig | null;
+  packagingPresets: PackagingPreset[];
+  defaultPackagingWeightKg: number | null;
+  handlingFeeCents: number;
+  vatRatePct: number | null;
   instagramUserId: string;
   instagramAccessToken: string;
   facebookPageId: string;
@@ -163,6 +168,10 @@ function settingsFromRow(row: typeof stores.$inferSelect, revealSecrets: boolean
     stripeSecretKey: revealSecrets ? row.stripeSecretKey : "",
     deliveryEstimateConfig: readDeliveryEstimateConfig(row.deliveryEstimateConfig, row.timezone),
     deliveryProviders: revealSecrets ? readShopProviders(row.deliveryProviders, row.country) : enabledShopProviders(row.deliveryProviders, row.country),
+    packagingPresets: readPackagingPresets(row.packagingPresets),
+    defaultPackagingWeightKg: row.defaultPackagingWeightKg ?? null,
+    handlingFeeCents: row.handlingFeeCents ?? 0,
+    vatRatePct: row.vatRatePct ?? null,
   };
 }
 
@@ -226,6 +235,10 @@ function mapStore(row: typeof stores.$inferSelect): ManagedStore {
     deliveryProviders: row.deliveryProviders,
     pickupLocations: row.pickupLocations,
     deliveryEstimateConfig: readDeliveryEstimateConfig(row.deliveryEstimateConfig, row.timezone),
+    packagingPresets: readPackagingPresets(row.packagingPresets),
+    defaultPackagingWeightKg: row.defaultPackagingWeightKg ?? null,
+    handlingFeeCents: row.handlingFeeCents ?? 0,
+    vatRatePct: row.vatRatePct ?? null,
     instagramUserId: openInstagramUserId(row),
     instagramAccessToken: openSecret({ ciphertext: row.igAccessCiphertext, iv: row.igAccessIv, authTag: row.igAccessAuthTag }),
     facebookPageId: row.fbPageId,
@@ -383,6 +396,11 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
     listingKind: product.listingKind === "service" ? "service" : "product",
     serviceMeta: product.listingKind === "service" ? readServiceMeta(product.serviceMeta) : undefined,
     socialCaptions: normalizeSocialCaptions(product.socialCaptions),
+    weightKg: product.weightKg ?? null,
+    lengthCm: product.lengthCm ?? null,
+    widthCm: product.widthCm ?? null,
+    heightCm: product.heightCm ?? null,
+    shippingCategory: product.shippingCategory ?? null,
     priceCents: product.priceCents,
     compareAtPriceCents: product.compareAtPriceCents,
     membersOnly: linkPlan ? false : product.membersOnly,
@@ -412,7 +430,17 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
       })),
     stock: stockRows
       .filter((row) => row.productId === product.id)
-      .map((row) => ({ colorName: row.colorName, sizeLabel: row.sizeLabel, quantity: row.quantity, hidden: row.hidden })),
+      .map((row) => ({
+        colorName: row.colorName,
+        sizeLabel: row.sizeLabel,
+        quantity: row.quantity,
+        hidden: row.hidden,
+        weightKg: row.weightKg ?? null,
+        lengthCm: row.lengthCm ?? null,
+        widthCm: row.widthCm ?? null,
+        heightCm: row.heightCm ?? null,
+        shippingCategory: row.shippingCategory ?? null,
+      })),
     images: imageRows
       .filter((image) => image.productId === product.id)
       .map((image) => ({

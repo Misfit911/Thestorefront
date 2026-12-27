@@ -3,6 +3,7 @@ import { db } from "@/lib/db/index";
 import { orderItems, orders, stores } from "@/lib/db/schema";
 import { readPaymentReadiness } from "@/lib/reconcile";
 import { readBookingMeta, type BookingMeta } from "@/lib/services";
+import type { DeliveryPriceBreakdown, ShippingDimensions } from "@/lib/delivery-pricing";
 
 export type AdminOrderItem = {
   name: string;
@@ -44,6 +45,26 @@ export type AdminOrder = {
   deliveryBuilding: string | null;
   deliveryInstructions: string | null;
   vatInclusiveLabel: boolean;
+  deliveryService: string | null;
+  deliveryRateCardId: string | null;
+  deliveryRateCardVersion: number | null;
+  deliveryZoneIsRemote: boolean | null;
+  deliveryActualWeightKg: number | null;
+  deliveryVolumetricWeightKg: number | null;
+  deliveryChargeableWeightKg: number | null;
+  deliveryDimensions: ShippingDimensions | null;
+  deliveryPackagingPreset: string | null;
+  deliveryIsEstimated: boolean;
+  deliveryPriceBreakdown: DeliveryPriceBreakdown | null;
+  parcelActualWeightKg: number | null;
+  parcelLengthCm: number | null;
+  parcelWidthCm: number | null;
+  parcelHeightCm: number | null;
+  parcelPackagingPreset: string | null;
+  parcelCourier: string | null;
+  parcelRecalculatedFeeCents: number | null;
+  parcelFeeDiffCents: number | null;
+  parcelUpdatedAt: string | null;
   subtotalCents: number;
   deliveryFeeCents: number;
   totalCents: number;
@@ -98,6 +119,26 @@ export async function listAdminOrders(storeId?: string | null): Promise<AdminOrd
     deliveryBuilding: order.deliveryBuilding,
     deliveryInstructions: order.deliveryInstructions,
     vatInclusiveLabel: Boolean(order.vatInclusiveLabel),
+    deliveryService: order.deliveryService ?? null,
+    deliveryRateCardId: order.deliveryRateCardId ?? null,
+    deliveryRateCardVersion: order.deliveryRateCardVersion ?? null,
+    deliveryZoneIsRemote: order.deliveryZoneIsRemote ?? null,
+    deliveryActualWeightKg: order.deliveryActualWeightKg ?? null,
+    deliveryVolumetricWeightKg: order.deliveryVolumetricWeightKg ?? null,
+    deliveryChargeableWeightKg: order.deliveryChargeableWeightKg ?? null,
+    deliveryDimensions: (order.deliveryDimensions as ShippingDimensions | null) ?? null,
+    deliveryPackagingPreset: order.deliveryPackagingPreset ?? null,
+    deliveryIsEstimated: Boolean(order.deliveryIsEstimated),
+    deliveryPriceBreakdown: (order.deliveryPriceBreakdown as DeliveryPriceBreakdown | null) ?? null,
+    parcelActualWeightKg: order.parcelActualWeightKg ?? null,
+    parcelLengthCm: order.parcelLengthCm ?? null,
+    parcelWidthCm: order.parcelWidthCm ?? null,
+    parcelHeightCm: order.parcelHeightCm ?? null,
+    parcelPackagingPreset: order.parcelPackagingPreset ?? null,
+    parcelCourier: order.parcelCourier ?? null,
+    parcelRecalculatedFeeCents: order.parcelRecalculatedFeeCents ?? null,
+    parcelFeeDiffCents: order.parcelFeeDiffCents ?? null,
+    parcelUpdatedAt: order.parcelUpdatedAt ? order.parcelUpdatedAt.toISOString() : null,
     subtotalCents: order.subtotalCents,
     deliveryFeeCents: order.deliveryFeeCents,
     totalCents: order.totalCents,

@@ -1,4 +1,5 @@
 import type { DeliveryEstimateConfig, DeliveryZone } from "@/lib/delivery-estimate";
+import type { DeliveryPriceBreakdown, PackagingPreset, ShippingDimensions } from "@/lib/delivery-pricing";
 import type { MtaaniPoint, ShopDeliveryProviderConfig } from "@/lib/delivery-providers";
 import type { BookingMeta, ServiceMeta } from "@/lib/services";
 import type { SocialCaptions } from "@/lib/social-captions";
@@ -53,6 +54,10 @@ export type StoreSettings = {
   stripeSecretKey: string;
   deliveryEstimateConfig?: DeliveryEstimateConfig | null;
   deliveryProviders?: ShopDeliveryProviderConfig[];
+  packagingPresets?: PackagingPreset[];
+  defaultPackagingWeightKg?: number | null;
+  handlingFeeCents?: number;
+  vatRatePct?: number | null;
 };
 
 export type FooterItem = { id: string; kind: string; title: string; body: string; sort: number };
@@ -94,7 +99,17 @@ export type Highlight = { id: string; image: string; sort: number; productId: st
 export type Category = { id: string; name: string; department: Department; sort: number };
 export type ProductColor = { id: string; name: string; hex: string; sort: number };
 export type ProductSize = { id: string; label: string; sort: number; inStock: boolean };
-export type ProductStock = { colorName: string; sizeLabel: string; quantity: number; hidden?: boolean };
+export type ProductStock = {
+  colorName: string;
+  sizeLabel: string;
+  quantity: number;
+  hidden?: boolean;
+  weightKg?: number | null;
+  lengthCm?: number | null;
+  widthCm?: number | null;
+  heightCm?: number | null;
+  shippingCategory?: string | null;
+};
 export type ProductImage = { id: string; image: string; alt: string; colorId: string | null; sort: number };
 export type ProductDepartment = { department: Department; category: string };
 
@@ -124,6 +139,11 @@ export type Product = {
   listingKind?: "product" | "service";
   serviceMeta?: ServiceMeta;
   socialCaptions?: SocialCaptions;
+  weightKg?: number | null;
+  lengthCm?: number | null;
+  widthCm?: number | null;
+  heightCm?: number | null;
+  shippingCategory?: string | null;
 };
 
 export type StorefrontPayload = {
@@ -230,6 +250,16 @@ export type OrderReceipt = {
   deliveryBuilding?: string | null;
   deliveryInstructions?: string | null;
   vatInclusiveLabel?: boolean;
+  deliveryService?: string | null;
+  deliveryRateCardVersion?: number | null;
+  deliveryZoneIsRemote?: boolean | null;
+  deliveryActualWeightKg?: number | null;
+  deliveryVolumetricWeightKg?: number | null;
+  deliveryChargeableWeightKg?: number | null;
+  deliveryDimensions?: ShippingDimensions | null;
+  deliveryPackagingPreset?: string | null;
+  deliveryIsEstimated?: boolean;
+  deliveryPriceBreakdown?: DeliveryPriceBreakdown | null;
   subtotalCents: number;
   deliveryFeeCents: number;
   totalCents: number;

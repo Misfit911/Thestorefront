@@ -63,6 +63,11 @@ export async function saveGeneratedCatalogue(
     sku?: string;
     barcode?: string;
     weight?: string;
+    weightKg?: number | null;
+    lengthCm?: number | null;
+    widthCm?: number | null;
+    heightCm?: number | null;
+    shippingCategory?: string | null;
     seoTitle?: string;
     seoDescription?: string;
     marketing?: string;
@@ -147,6 +152,11 @@ export async function saveGeneratedCatalogue(
       sku: body.sku,
       barcode: body.barcode,
       weight: body.weight,
+      weightKg: body.weightKg !== undefined ? body.weightKg : (parsedCopy.data.weightKg ?? null),
+      lengthCm: body.lengthCm ?? null,
+      widthCm: body.widthCm ?? null,
+      heightCm: body.heightCm ?? null,
+      shippingCategory: body.shippingCategory !== undefined ? body.shippingCategory : (parsedCopy.data.shippingCategory ?? null),
       seoTitle: body.seoTitle,
       seoDescription: body.seoDescription,
       marketing: body.marketing,

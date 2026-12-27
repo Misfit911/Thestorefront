@@ -6,6 +6,13 @@ import { recordNewOrder, recordSoldOut } from "@/lib/alerts";
 import { sendOrderPush } from "@/lib/alerts";
 import { sendBookingStatusEmail, sendOrderReceipt, sendOrderStatusEmail, sendPlacedOrderNotification } from "@/lib/email";
 import { shillingsFromCents } from "@/lib/money";
+import { buildShopQuoteContext, loadVariantShipping } from "@/lib/delivery-quote-server";
+import {
+  quoteDeliveryOptions,
+  type DeliveryPriceBreakdown,
+  type PricedBasketItem,
+  type ShippingDimensions,
+} from "@/lib/delivery-pricing";
 import { resolveOrderFulfillment } from "@/lib/delivery-providers";
 import { pickupLines, shopLocationText } from "@/lib/place";
 import { unitPriceCents } from "@/lib/pricing";
@@ -55,6 +62,7 @@ export async function priceCheckout(input: CheckoutInput, member = false, reader
   if (!phone) throw new OrderError(settings.country === "GB" ? "Enter a valid UK phone number" : "Enter a valid Kenyan phone number");
   const aggregator = settings.slug === CUSTOMS_SLUG;
   const lines = [];
+  const basketShipping: PricedBasketItem[] = [];
   const stops: { name: string; location: string; email: string }[] = [];
   const ownerMap = new Map<string, typeof settings>();
   for (const item of input.items) {
@@ -95,6 +103,19 @@ export async function priceCheckout(input: CheckoutInput, member = false, reader
       unitPriceCents: unitPriceCents(product, member),
       quantity: item.quantity,
       image,
+    });
+    const variant = await loadVariantShipping(reader, product.id, item.color, item.size);
+    basketShipping.push({
+      productId: product.id,
+      quantity: item.quantity,
+      product: {
+        weightKg: product.weightKg ?? null,
+        lengthCm: product.lengthCm ?? null,
+        widthCm: product.widthCm ?? null,
+        heightCm: product.heightCm ?? null,
+        shippingCategory: product.shippingCategory ?? null,
+      },
+      variant,
     });
   }
   const subtotalCents = lines.reduce((sum, line) => sum + line.unitPriceCents * line.quantity, 0);
@@ -139,6 +160,104 @@ export async function priceCheckout(input: CheckoutInput, member = false, reader
     throw new OrderError(resolved.message, resolved.status ?? 400);
   }
   const fulfillment = resolved.value;
+  let deliveryFeeCents = fulfillment.deliveryFeeCents;
+  let deliverySnapshot: {
+    deliveryService: string | null;
+    deliveryRateCardId: string | null;
+    deliveryRateCardVersion: number | null;
+    deliveryZoneCardId: string | null;
+    deliveryZoneIsRemote: boolean | null;
+    deliveryActualWeightKg: number | null;
+    deliveryVolumetricWeightKg: number | null;
+    deliveryChargeableWeightKg: number | null;
+    deliveryDimensions: ShippingDimensions | null;
+    deliveryPackagingPreset: string | null;
+    deliveryIsEstimated: boolean;
+    deliveryPriceBreakdown: DeliveryPriceBreakdown | null;
+    zoneOverride: string | null;
+    estimateLabelOverride: string | null;
+    minDateOverride: string | null;
+    maxDateOverride: string | null;
+    minDaysOverride: number | null;
+    maxDaysOverride: number | null;
+  } = {
+    deliveryService: null,
+    deliveryRateCardId: null,
+    deliveryRateCardVersion: null,
+    deliveryZoneCardId: null,
+    deliveryZoneIsRemote: null,
+    deliveryActualWeightKg: null,
+    deliveryVolumetricWeightKg: null,
+    deliveryChargeableWeightKg: null,
+    deliveryDimensions: null,
+    deliveryPackagingPreset: null,
+    deliveryIsEstimated: false,
+    deliveryPriceBreakdown: null,
+    zoneOverride: null,
+    estimateLabelOverride: null,
+    minDateOverride: null,
+    maxDateOverride: null,
+    minDaysOverride: null,
+    maxDaysOverride: null,
+  };
+
+  if (fulfillment.method === "delivery") {
+    const shopQuoteCtx = await buildShopQuoteContext(settings);
+    const quote = quoteDeliveryOptions({
+      shop: shopQuoteCtx,
+      items: basketShipping,
+      subtotalCents,
+      destination: {
+        country: settings.country,
+        area: input.area,
+        county: input.county,
+        town: input.town,
+        postcode: input.postcode,
+      },
+    });
+    if (quote.unavailable || quote.options.length === 0) {
+      throw new OrderError(quote.message ?? "Delivery quote unavailable", 400);
+    }
+    const wantedProvider = (input.deliveryProvider || "").trim().toLowerCase();
+    const wantedService = (input.deliveryService || "").trim().toLowerCase();
+    const chosen =
+      quote.options.find(
+        (opt) =>
+          (!wantedProvider || opt.providerId.toLowerCase() === wantedProvider) &&
+          (!wantedService || opt.service.toLowerCase() === wantedService),
+      ) ??
+      (wantedProvider
+        ? quote.options.find((opt) => opt.providerId.toLowerCase() === wantedProvider)
+        : undefined) ??
+      (shopQuoteCtx.usesCatalogueProviders ? null : quote.options[0]);
+    if (!chosen) {
+      throw new OrderError("Selected delivery service is not available for this basket or destination", 400);
+    }
+    deliveryFeeCents = chosen.feeCents;
+    fulfillment.deliveryProviderId = chosen.providerId || fulfillment.deliveryProviderId;
+    fulfillment.deliveryProviderName = chosen.providerName || fulfillment.deliveryProviderName;
+    deliverySnapshot = {
+      deliveryService: chosen.service,
+      deliveryRateCardId: chosen.rateCardId,
+      deliveryRateCardVersion: chosen.rateCardVersion,
+      deliveryZoneCardId: chosen.zoneCardId,
+      deliveryZoneIsRemote: chosen.isRemote,
+      deliveryActualWeightKg: chosen.actualWeightKg,
+      deliveryVolumetricWeightKg: chosen.volumetricWeightKg,
+      deliveryChargeableWeightKg: chosen.chargeableWeightKg,
+      deliveryDimensions: chosen.dimensions,
+      deliveryPackagingPreset: chosen.packagingPreset,
+      deliveryIsEstimated: chosen.isEstimated,
+      deliveryPriceBreakdown: chosen.breakdown,
+      zoneOverride: chosen.zone,
+      estimateLabelOverride: chosen.estimateLabel,
+      minDateOverride: chosen.minDate,
+      maxDateOverride: chosen.maxDate,
+      minDaysOverride: chosen.minDays,
+      maxDaysOverride: chosen.maxDays,
+    };
+  }
+
   const notifyEmails = [
     ...new Set(
       [settings.email, ...(aggregator ? stops.map((stop) => stop.email) : [])]
@@ -150,13 +269,14 @@ export async function priceCheckout(input: CheckoutInput, member = false, reader
     settings,
     lines,
     subtotalCents,
-    deliveryFeeCents: fulfillment.deliveryFeeCents,
-    totalCents: subtotalCents + fulfillment.deliveryFeeCents,
+    deliveryFeeCents,
+    totalCents: subtotalCents + deliveryFeeCents,
     vatInclusiveLabel: Boolean(settings.vatInclusiveLabel),
     phone,
     pickupText: legacyPickupText,
     notifyEmails,
     fulfillment,
+    deliverySnapshot,
   };
 }
 
@@ -198,17 +318,29 @@ export async function createPendingOrder(input: CheckoutInput, paymentMethod: "c
       pickupPointName: f.pickupPointName,
       pickupPointAddress: f.pickupPointAddress,
       deliveryDestination: f.destination,
-      deliveryZone: f.zone,
-      deliveryEstimateLabel: f.estimateLabel,
-      deliveryEstimateMinDate: f.estimateMinDate,
-      deliveryEstimateMaxDate: f.estimateMaxDate,
-      deliveryEstimateMinDays: f.estimateMinDays,
-      deliveryEstimateMaxDays: f.estimateMaxDays,
+      deliveryZone: priced.deliverySnapshot.zoneOverride ?? f.zone,
+      deliveryEstimateLabel: priced.deliverySnapshot.estimateLabelOverride ?? f.estimateLabel,
+      deliveryEstimateMinDate: priced.deliverySnapshot.minDateOverride ?? f.estimateMinDate,
+      deliveryEstimateMaxDate: priced.deliverySnapshot.maxDateOverride ?? f.estimateMaxDate,
+      deliveryEstimateMinDays: priced.deliverySnapshot.minDaysOverride ?? f.estimateMinDays,
+      deliveryEstimateMaxDays: priced.deliverySnapshot.maxDaysOverride ?? f.estimateMaxDays,
       deliveryLat: f.lat,
       deliveryLng: f.lng,
       deliveryBuilding: f.building,
       deliveryInstructions: f.instructions,
       vatInclusiveLabel: priced.vatInclusiveLabel,
+      deliveryService: priced.deliverySnapshot.deliveryService,
+      deliveryRateCardId: priced.deliverySnapshot.deliveryRateCardId,
+      deliveryRateCardVersion: priced.deliverySnapshot.deliveryRateCardVersion,
+      deliveryZoneCardId: priced.deliverySnapshot.deliveryZoneCardId,
+      deliveryZoneIsRemote: priced.deliverySnapshot.deliveryZoneIsRemote,
+      deliveryActualWeightKg: priced.deliverySnapshot.deliveryActualWeightKg,
+      deliveryVolumetricWeightKg: priced.deliverySnapshot.deliveryVolumetricWeightKg,
+      deliveryChargeableWeightKg: priced.deliverySnapshot.deliveryChargeableWeightKg,
+      deliveryDimensions: priced.deliverySnapshot.deliveryDimensions,
+      deliveryPackagingPreset: priced.deliverySnapshot.deliveryPackagingPreset,
+      deliveryIsEstimated: priced.deliverySnapshot.deliveryIsEstimated,
+      deliveryPriceBreakdown: priced.deliverySnapshot.deliveryPriceBreakdown,
       subtotalCents: priced.subtotalCents,
       deliveryFeeCents: priced.deliveryFeeCents,
       totalCents: priced.totalCents,
@@ -278,17 +410,29 @@ export async function createPlacedOrder(input: CheckoutInput, member = false) {
       pickupPointName: f.pickupPointName,
       pickupPointAddress: f.pickupPointAddress,
       deliveryDestination: f.destination,
-      deliveryZone: f.zone,
-      deliveryEstimateLabel: f.estimateLabel,
-      deliveryEstimateMinDate: f.estimateMinDate,
-      deliveryEstimateMaxDate: f.estimateMaxDate,
-      deliveryEstimateMinDays: f.estimateMinDays,
-      deliveryEstimateMaxDays: f.estimateMaxDays,
+      deliveryZone: priced.deliverySnapshot.zoneOverride ?? f.zone,
+      deliveryEstimateLabel: priced.deliverySnapshot.estimateLabelOverride ?? f.estimateLabel,
+      deliveryEstimateMinDate: priced.deliverySnapshot.minDateOverride ?? f.estimateMinDate,
+      deliveryEstimateMaxDate: priced.deliverySnapshot.maxDateOverride ?? f.estimateMaxDate,
+      deliveryEstimateMinDays: priced.deliverySnapshot.minDaysOverride ?? f.estimateMinDays,
+      deliveryEstimateMaxDays: priced.deliverySnapshot.maxDaysOverride ?? f.estimateMaxDays,
       deliveryLat: f.lat,
       deliveryLng: f.lng,
       deliveryBuilding: f.building,
       deliveryInstructions: f.instructions,
       vatInclusiveLabel: priced.vatInclusiveLabel,
+      deliveryService: priced.deliverySnapshot.deliveryService,
+      deliveryRateCardId: priced.deliverySnapshot.deliveryRateCardId,
+      deliveryRateCardVersion: priced.deliverySnapshot.deliveryRateCardVersion,
+      deliveryZoneCardId: priced.deliverySnapshot.deliveryZoneCardId,
+      deliveryZoneIsRemote: priced.deliverySnapshot.deliveryZoneIsRemote,
+      deliveryActualWeightKg: priced.deliverySnapshot.deliveryActualWeightKg,
+      deliveryVolumetricWeightKg: priced.deliverySnapshot.deliveryVolumetricWeightKg,
+      deliveryChargeableWeightKg: priced.deliverySnapshot.deliveryChargeableWeightKg,
+      deliveryDimensions: priced.deliverySnapshot.deliveryDimensions,
+      deliveryPackagingPreset: priced.deliverySnapshot.deliveryPackagingPreset,
+      deliveryIsEstimated: priced.deliverySnapshot.deliveryIsEstimated,
+      deliveryPriceBreakdown: priced.deliverySnapshot.deliveryPriceBreakdown,
       subtotalCents: priced.subtotalCents,
       deliveryFeeCents: priced.deliveryFeeCents,
       totalCents: priced.totalCents,
@@ -418,6 +562,16 @@ export async function toReceipt(orderId: string): Promise<OrderReceipt | null> {
     deliveryBuilding: order.deliveryBuilding,
     deliveryInstructions: order.deliveryInstructions,
     vatInclusiveLabel: Boolean(order.vatInclusiveLabel),
+    deliveryService: order.deliveryService ?? null,
+    deliveryRateCardVersion: order.deliveryRateCardVersion ?? null,
+    deliveryZoneIsRemote: order.deliveryZoneIsRemote ?? null,
+    deliveryActualWeightKg: order.deliveryActualWeightKg ?? null,
+    deliveryVolumetricWeightKg: order.deliveryVolumetricWeightKg ?? null,
+    deliveryChargeableWeightKg: order.deliveryChargeableWeightKg ?? null,
+    deliveryDimensions: (order.deliveryDimensions as ShippingDimensions | null) ?? null,
+    deliveryPackagingPreset: order.deliveryPackagingPreset ?? null,
+    deliveryIsEstimated: Boolean(order.deliveryIsEstimated),
+    deliveryPriceBreakdown: (order.deliveryPriceBreakdown as DeliveryPriceBreakdown | null) ?? null,
     subtotalCents: order.subtotalCents,
     deliveryFeeCents: order.deliveryFeeCents,
     totalCents: order.totalCents,

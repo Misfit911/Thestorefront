@@ -1,4 +1,14 @@
-export type StockRow = { colorName: string; sizeLabel: string; quantity: number; hidden?: boolean };
+export type StockRow = {
+  colorName: string;
+  sizeLabel: string;
+  quantity: number;
+  hidden?: boolean;
+  weightKg?: number | null;
+  lengthCm?: number | null;
+  widthCm?: number | null;
+  heightCm?: number | null;
+  shippingCategory?: string | null;
+};
 
 export type DemandLine = {
   productId: string;
@@ -90,6 +100,11 @@ export function stockCombinations(
         sizeLabel,
         quantity: existing ? (existing.hidden ? 0 : existing.quantity) : 1,
         hidden: existing?.hidden ?? false,
+        ...(existing?.weightKg !== undefined ? { weightKg: existing.weightKg } : {}),
+        ...(existing?.lengthCm !== undefined ? { lengthCm: existing.lengthCm } : {}),
+        ...(existing?.widthCm !== undefined ? { widthCm: existing.widthCm } : {}),
+        ...(existing?.heightCm !== undefined ? { heightCm: existing.heightCm } : {}),
+        ...(existing?.shippingCategory !== undefined ? { shippingCategory: existing.shippingCategory } : {}),
       };
     }),
   );

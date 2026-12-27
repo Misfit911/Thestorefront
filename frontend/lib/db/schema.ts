@@ -69,6 +69,10 @@ export const stores = pgTable("stores", {
   deliveryProviders: jsonb("delivery_providers").notNull().default([]),
   pickupLocations: jsonb("pickup_locations").notNull().default([]),
   deliveryEstimateConfig: jsonb("delivery_estimate_config"),
+  packagingPresets: jsonb("packaging_presets").notNull().default([]),
+  defaultPackagingWeightKg: doublePrecision("default_packaging_weight_kg"),
+  handlingFeeCents: integer("handling_fee_cents").notNull().default(0),
+  vatRatePct: doublePrecision("vat_rate_pct"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -212,6 +216,11 @@ export const products = pgTable("products", {
   sku: text("sku").notNull().default(""),
   barcode: text("barcode").notNull().default(""),
   weight: text("weight").notNull().default(""),
+  weightKg: doublePrecision("weight_kg"),
+  lengthCm: doublePrecision("length_cm"),
+  widthCm: doublePrecision("width_cm"),
+  heightCm: doublePrecision("height_cm"),
+  shippingCategory: text("shipping_category"),
   seoTitle: text("seo_title").notNull().default(""),
   seoDescription: text("seo_description").notNull().default(""),
   marketing: text("marketing").notNull().default(""),
@@ -277,6 +286,11 @@ export const productInventory = pgTable(
     sizeLabel: text("size_label").notNull().default(""),
     quantity: integer("quantity").notNull().default(0),
     hidden: boolean("hidden").notNull().default(false),
+    weightKg: doublePrecision("weight_kg"),
+    lengthCm: doublePrecision("length_cm"),
+    widthCm: doublePrecision("width_cm"),
+    heightCm: doublePrecision("height_cm"),
+    shippingCategory: text("shipping_category"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [unique("product_inventory_variant_unique").on(table.productId, table.colorName, table.sizeLabel)],
@@ -328,6 +342,27 @@ export const orders = pgTable("orders", {
   deliveryBuilding: text("delivery_building"),
   deliveryInstructions: text("delivery_instructions"),
   vatInclusiveLabel: boolean("vat_inclusive_label").notNull().default(false),
+  deliveryService: text("delivery_service"),
+  deliveryRateCardId: text("delivery_rate_card_id"),
+  deliveryRateCardVersion: integer("delivery_rate_card_version"),
+  deliveryZoneCardId: text("delivery_zone_card_id"),
+  deliveryZoneIsRemote: boolean("delivery_zone_is_remote"),
+  deliveryActualWeightKg: doublePrecision("delivery_actual_weight_kg"),
+  deliveryVolumetricWeightKg: doublePrecision("delivery_volumetric_weight_kg"),
+  deliveryChargeableWeightKg: doublePrecision("delivery_chargeable_weight_kg"),
+  deliveryDimensions: jsonb("delivery_dimensions"),
+  deliveryPackagingPreset: text("delivery_packaging_preset"),
+  deliveryIsEstimated: boolean("delivery_is_estimated").notNull().default(false),
+  deliveryPriceBreakdown: jsonb("delivery_price_breakdown"),
+  parcelActualWeightKg: doublePrecision("parcel_actual_weight_kg"),
+  parcelLengthCm: doublePrecision("parcel_length_cm"),
+  parcelWidthCm: doublePrecision("parcel_width_cm"),
+  parcelHeightCm: doublePrecision("parcel_height_cm"),
+  parcelPackagingPreset: text("parcel_packaging_preset"),
+  parcelCourier: text("parcel_courier"),
+  parcelRecalculatedFeeCents: integer("parcel_recalculated_fee_cents"),
+  parcelFeeDiffCents: integer("parcel_fee_diff_cents"),
+  parcelUpdatedAt: timestamp("parcel_updated_at", { withTimezone: true }),
   subtotalCents: integer("subtotal_cents").notNull(),
   deliveryFeeCents: integer("delivery_fee_cents").notNull(),
   totalCents: integer("total_cents").notNull(),
@@ -766,4 +801,93 @@ export const serviceEnquiries = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("service_enquiries_store_idx").on(table.storeId)],
+);
+
+export const deliveryRateCards = pgTable(
+  "delivery_rate_cards",
+  {
+    id: text("id").primaryKey(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    providerId: text("provider_id").notNull(),
+    version: integer("version").notNull(),
+    status: text("status").notNull().default("active"),
+    currency: text("currency").notNull(),
+    sourceFilename: text("source_filename").notNull().default(""),
+    importedBy: text("imported_by"),
+    effectiveFrom: text("effective_from"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("delivery_rate_cards_store_provider_version_unique").on(table.storeId, table.providerId, table.version),
+    index("delivery_rate_cards_lookup_idx").on(table.storeId, table.providerId, table.status),
+  ],
+);
+
+export const deliveryRateRows = pgTable(
+  "delivery_rate_rows",
+  {
+    id: text("id").primaryKey(),
+    rateCardId: text("rate_card_id")
+      .notNull()
+      .references(() => deliveryRateCards.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    service: text("service").notNull(),
+    originZone: text("origin_zone"),
+    destinationZone: text("destination_zone").notNull(),
+    minWeightKg: doublePrecision("min_weight_kg"),
+    maxWeightKg: doublePrecision("max_weight_kg").notNull(),
+    basePriceCents: integer("base_price_cents").notNull(),
+    extraPerKgCents: integer("extra_per_kg_cents"),
+    fuelSurchargePct: doublePrecision("fuel_surcharge_pct"),
+    remoteSurchargeCents: integer("remote_surcharge_cents"),
+    vatIncluded: boolean("vat_included").notNull(),
+    currency: text("currency").notNull(),
+    maxLengthCm: doublePrecision("max_length_cm"),
+    maxLengthGirthCm: doublePrecision("max_length_girth_cm"),
+    volumetricDivisor: doublePrecision("volumetric_divisor"),
+    minDays: integer("min_days"),
+    maxDays: integer("max_days"),
+    effectiveFrom: text("effective_from"),
+    sourceUrl: text("source_url"),
+  },
+  (table) => [index("delivery_rate_rows_card_idx").on(table.rateCardId)],
+);
+
+export const deliveryZoneCards = pgTable(
+  "delivery_zone_cards",
+  {
+    id: text("id").primaryKey(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    providerId: text("provider_id").notNull(),
+    version: integer("version").notNull(),
+    status: text("status").notNull().default("active"),
+    sourceFilename: text("source_filename").notNull().default(""),
+    importedBy: text("imported_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("delivery_zone_cards_store_provider_version_unique").on(table.storeId, table.providerId, table.version),
+    index("delivery_zone_cards_lookup_idx").on(table.storeId, table.providerId, table.status),
+  ],
+);
+
+export const deliveryZones = pgTable(
+  "delivery_zones",
+  {
+    id: text("id").primaryKey(),
+    zoneCardId: text("zone_card_id")
+      .notNull()
+      .references(() => deliveryZoneCards.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    country: text("country").notNull().default(""),
+    county: text("county").notNull().default(""),
+    townOrPostcodePrefix: text("town_or_postcode_prefix").notNull().default(""),
+    destinationZone: text("destination_zone").notNull(),
+    isRemote: boolean("is_remote").notNull().default(false),
+  },
+  (table) => [index("delivery_zones_card_idx").on(table.zoneCardId)],
 );

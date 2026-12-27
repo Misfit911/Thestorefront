@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { kesToCents } from "@/lib/money";
 import { hashPassword } from "@/lib/passwords";
 import type { DeliveryEstimateConfig } from "@/lib/delivery-estimate";
+import type { PackagingPreset } from "@/lib/delivery-pricing";
 import {
   catalogueProviderById,
   coordinatesInCountry,
@@ -459,6 +460,10 @@ export async function saveDeliveryCollectionSettings(
       active: boolean;
       displayOrder: number;
     }>;
+    packagingPresets?: PackagingPreset[];
+    defaultPackagingWeightKg?: number | null;
+    handlingFee?: number;
+    vatRatePct?: number | null;
   },
 ) {
   const [store] = await db
@@ -550,6 +555,40 @@ export async function saveDeliveryCollectionSettings(
   }
   normalizedPoints.sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
 
+  let normalizedPresets: PackagingPreset[] | undefined;
+  if (input.packagingPresets !== undefined) {
+    const seenPresetIds = new Set<string>();
+    let defaultAssigned = false;
+    normalizedPresets = [];
+    for (const preset of input.packagingPresets) {
+      const id = preset.id.trim();
+      const name = preset.name.trim().slice(0, 80);
+      if (!id || !name || seenPresetIds.has(id)) continue;
+      if (
+        !Number.isFinite(preset.lengthCm) || preset.lengthCm <= 0 ||
+        !Number.isFinite(preset.widthCm) || preset.widthCm <= 0 ||
+        !Number.isFinite(preset.heightCm) || preset.heightCm <= 0
+      ) {
+        throw new StoreEditError(`Packaging preset "${name}": dimensions must be greater than 0`);
+      }
+      if (!Number.isFinite(preset.weightKg) || preset.weightKg < 0) {
+        throw new StoreEditError(`Packaging preset "${name}": weight cannot be negative`);
+      }
+      seenPresetIds.add(id);
+      const isDefault = Boolean(preset.isDefault) && !defaultAssigned;
+      if (isDefault) defaultAssigned = true;
+      normalizedPresets.push({
+        id,
+        name,
+        lengthCm: Math.round(preset.lengthCm * 100) / 100,
+        widthCm: Math.round(preset.widthCm * 100) / 100,
+        heightCm: Math.round(preset.heightCm * 100) / 100,
+        weightKg: Math.round(preset.weightKg * 1000) / 1000,
+        isDefault,
+      });
+    }
+  }
+
   await db
     .update(stores)
     .set({
@@ -561,6 +600,10 @@ export async function saveDeliveryCollectionSettings(
       mtaaniEnabled: country === "KE" ? input.mtaaniEnabled : false,
       deliveryProviders: normalizedProviders,
       mtaaniPoints: country === "KE" ? normalizedPoints : [],
+      ...(normalizedPresets !== undefined ? { packagingPresets: normalizedPresets } : {}),
+      ...(input.defaultPackagingWeightKg !== undefined ? { defaultPackagingWeightKg: input.defaultPackagingWeightKg } : {}),
+      ...(input.handlingFee !== undefined ? { handlingFeeCents: kesToCents(input.handlingFee) } : {}),
+      ...(input.vatRatePct !== undefined ? { vatRatePct: input.vatRatePct } : {}),
     })
     .where(eq(stores.id, storeId));
 }
@@ -985,6 +1028,11 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
       ...(input.sku !== undefined ? { sku: input.sku } : {}),
       ...(input.barcode !== undefined ? { barcode: input.barcode } : {}),
       ...(input.weight !== undefined ? { weight: input.weight } : {}),
+      ...(input.weightKg !== undefined ? { weightKg: input.weightKg } : {}),
+      ...(input.lengthCm !== undefined ? { lengthCm: input.lengthCm } : {}),
+      ...(input.widthCm !== undefined ? { widthCm: input.widthCm } : {}),
+      ...(input.heightCm !== undefined ? { heightCm: input.heightCm } : {}),
+      ...(input.shippingCategory !== undefined ? { shippingCategory: input.shippingCategory?.trim() || null } : {}),
       ...(input.seoTitle !== undefined ? { seoTitle: input.seoTitle } : {}),
       ...(input.seoDescription !== undefined ? { seoDescription: input.seoDescription } : {}),
       ...(input.marketing !== undefined ? { marketing: input.marketing } : {}),
@@ -1024,7 +1072,15 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
           entry.colorName.trim().toLowerCase() === colorName.trim().toLowerCase() &&
           entry.sizeLabel.trim().toLowerCase() === sizeLabel.trim().toLowerCase(),
       );
-      return { quantity: row?.hidden ? 0 : (row?.quantity ?? 0), hidden: row?.hidden ?? !row };
+      return {
+        quantity: row?.hidden ? 0 : (row?.quantity ?? 0),
+        hidden: row?.hidden ?? !row,
+        weightKg: row?.weightKg ?? null,
+        lengthCm: row?.lengthCm ?? null,
+        widthCm: row?.widthCm ?? null,
+        heightCm: row?.heightCm ?? null,
+        shippingCategory: row?.shippingCategory?.trim() || null,
+      };
     };
     if (input.sizes.length > 0) {
       await tx.insert(productSizes).values(
@@ -1053,6 +1109,11 @@ export async function upsertProduct(storeId: string, input: ProductInput) {
               sizeLabel,
               quantity: meta.quantity,
               hidden: meta.hidden,
+              weightKg: meta.weightKg,
+              lengthCm: meta.lengthCm,
+              widthCm: meta.widthCm,
+              heightCm: meta.heightCm,
+              shippingCategory: meta.shippingCategory,
             };
           }),
         ),

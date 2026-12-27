@@ -7,7 +7,9 @@ import { saveDeliveryCollectionAction } from "@/app/admin/actions";
 import { Accordion } from "@/components/admin/studio-extra";
 import { inputClass, SaveNote, useSaveNote } from "@/components/commerce/save-note";
 import { ProviderLogo } from "@/components/storefront/ProviderLogo";
+import { RateCardsPanel } from "@/components/admin/rate-cards-panel";
 import type { DeliveryZone } from "@/lib/delivery-estimate";
+import { readPackagingPresets, type PackagingPreset } from "@/lib/delivery-pricing";
 import {
   coordinatesInCountry,
   COUNTRY_BOUNDS,
@@ -44,6 +46,28 @@ type MtaaniPointDraft = {
   availabilityEstimate: string;
   active: boolean;
 };
+
+type PackagingPresetDraft = {
+  id: string;
+  name: string;
+  lengthCm: string;
+  widthCm: string;
+  heightCm: string;
+  weightKg: string;
+  isDefault: boolean;
+};
+
+function buildInitialPresets(raw: unknown): PackagingPresetDraft[] {
+  return readPackagingPresets(raw).map((p) => ({
+    id: p.id,
+    name: p.name,
+    lengthCm: String(p.lengthCm),
+    widthCm: String(p.widthCm),
+    heightCm: String(p.heightCm),
+    weightKg: String(p.weightKg),
+    isDefault: p.isDefault,
+  }));
+}
 
 function buildInitialProviders(rawProviders: unknown, country: string): ProviderDraft[] {
   const catalogue = providerCatalogueForCountry(country);
@@ -131,6 +155,10 @@ export function DeliveryCollectionPanel({
   mtaaniEnabled: initialMtaaniEnabled,
   rawProviders,
   rawMtaaniPoints,
+  packagingPresets: initialPresets,
+  defaultPackagingWeightKg: initialDefaultPackagingWeightKg = null,
+  handlingFeeCents: initialHandlingFeeCents = 0,
+  vatRatePct: initialVatRatePct = null,
   title = "Delivery & Collection",
 }: {
   storeId: string;
@@ -144,6 +172,10 @@ export function DeliveryCollectionPanel({
   mtaaniEnabled: boolean;
   rawProviders: unknown;
   rawMtaaniPoints: unknown;
+  packagingPresets?: PackagingPreset[];
+  defaultPackagingWeightKg?: number | null;
+  handlingFeeCents?: number;
+  vatRatePct?: number | null;
   title?: string;
 }) {
   const router = useRouter();
@@ -160,6 +192,12 @@ export function DeliveryCollectionPanel({
   const [mtaaniEnabled, setMtaaniEnabled] = useState(isKenya ? Boolean(initialMtaaniEnabled) : false);
   const [providers, setProviders] = useState<ProviderDraft[]>(() => buildInitialProviders(rawProviders, normalizedCountry));
   const [points, setPoints] = useState<MtaaniPointDraft[]>(() => buildInitialPoints(rawMtaaniPoints));
+  const [presets, setPresets] = useState<PackagingPresetDraft[]>(() => buildInitialPresets(initialPresets));
+  const [defaultPackagingWeightKg, setDefaultPackagingWeightKg] = useState(
+    initialDefaultPackagingWeightKg != null ? String(initialDefaultPackagingWeightKg) : "",
+  );
+  const [handlingFee, setHandlingFee] = useState(String((initialHandlingFeeCents ?? 0) / 100));
+  const [vatRatePct, setVatRatePct] = useState(initialVatRatePct != null ? String(initialVatRatePct) : "");
   const [busy, setBusy] = useState(false);
 
   function updateProvider(index: number, patch: Partial<ProviderDraft>) {
@@ -207,6 +245,39 @@ export function DeliveryCollectionPanel({
   function removePoint(index: number) {
     setPoints((current) => current.filter((_, idx) => idx !== index));
     save.edit("mtaaniPoints");
+  }
+
+  function addPreset() {
+    setPresets((current) => [
+      ...current,
+      {
+        id: `box-${crypto.randomUUID().slice(0, 8)}`,
+        name: "",
+        lengthCm: "",
+        widthCm: "",
+        heightCm: "",
+        weightKg: "0",
+        isDefault: current.length === 0,
+      },
+    ]);
+    save.edit("packagingPresets");
+  }
+
+  function updatePreset(index: number, patch: Partial<PackagingPresetDraft>) {
+    setPresets((current) =>
+      current.map((item, idx) => {
+        if (patch.isDefault === true) {
+          return idx === index ? { ...item, ...patch, isDefault: true } : { ...item, isDefault: false };
+        }
+        return idx === index ? { ...item, ...patch } : item;
+      }),
+    );
+    save.edit("packagingPresets");
+  }
+
+  function removePreset(index: number) {
+    setPresets((current) => current.filter((_, idx) => idx !== index));
+    save.edit("packagingPresets");
   }
 
   async function handleSubmit(event: React.FormEvent) {
@@ -301,6 +372,54 @@ export function DeliveryCollectionPanel({
       }
     }
 
+    const parsedHandling = handlingFee.trim() === "" ? 0 : Number(handlingFee);
+    if (!Number.isFinite(parsedHandling) || parsedHandling < 0) {
+      save.fail("handlingFee", "Handling fee cannot be negative");
+      return;
+    }
+
+    const parsedPkgWeight = defaultPackagingWeightKg.trim() === "" ? null : Number(defaultPackagingWeightKg);
+    if (parsedPkgWeight !== null && (!Number.isFinite(parsedPkgWeight) || parsedPkgWeight < 0)) {
+      save.fail("defaultPackagingWeightKg", "Default packaging weight cannot be negative");
+      return;
+    }
+
+    const parsedVatRate = vatRatePct.trim() === "" ? null : Number(vatRatePct);
+    if (parsedVatRate !== null && (!Number.isFinite(parsedVatRate) || parsedVatRate < 0 || parsedVatRate > 100)) {
+      save.fail("vatRatePct", "VAT rate must be between 0 and 100");
+      return;
+    }
+
+    const parsedPresets: PackagingPreset[] = [];
+    for (let i = 0; i < presets.length; i += 1) {
+      const p = presets[i];
+      const lengthCm = Number(p.lengthCm);
+      const widthCm = Number(p.widthCm);
+      const heightCm = Number(p.heightCm);
+      const weightKg = p.weightKg.trim() === "" ? 0 : Number(p.weightKg);
+      if (!p.name.trim()) {
+        save.fail("packagingPresets", `Packaging preset #${i + 1}: name is required`);
+        return;
+      }
+      if (!Number.isFinite(lengthCm) || lengthCm <= 0 || !Number.isFinite(widthCm) || widthCm <= 0 || !Number.isFinite(heightCm) || heightCm <= 0) {
+        save.fail("packagingPresets", `${p.name}: dimensions must be greater than 0`);
+        return;
+      }
+      if (!Number.isFinite(weightKg) || weightKg < 0) {
+        save.fail("packagingPresets", `${p.name}: weight cannot be negative`);
+        return;
+      }
+      parsedPresets.push({
+        id: p.id,
+        name: p.name.trim(),
+        lengthCm,
+        widthCm,
+        heightCm,
+        weightKg,
+        isDefault: p.isDefault,
+      });
+    }
+
     setBusy(true);
     const result = await saveDeliveryCollectionAction({
       storeId,
@@ -312,6 +431,10 @@ export function DeliveryCollectionPanel({
       mtaaniEnabled: isKenya ? mtaaniEnabled : false,
       providers: parsedProviders,
       mtaaniPoints: parsedPoints,
+      packagingPresets: parsedPresets,
+      defaultPackagingWeightKg: parsedPkgWeight,
+      handlingFee: parsedHandling,
+      vatRatePct: parsedVatRate,
     });
     setBusy(false);
     save.report(result);
@@ -676,6 +799,158 @@ export function DeliveryCollectionPanel({
           </section>
         )}
 
+        {/* Packaging, handling fee & VAT rate */}
+        <section className="space-y-3 border-t border-line pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-medium">Packaging, handling &amp; VAT rate</h3>
+              <p className="text-xs text-muted">
+                Used by zone rate cards for parcel weight, volumetric checks, VAT calculation, and handling fees.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={addPreset}
+              className="inline-flex items-center gap-1 rounded-full border border-line bg-white px-3 py-1.5 text-xs font-medium"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add box preset
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <label className="block text-xs">
+              Default packaging weight (kg)
+              <input
+                type="number"
+                min="0"
+                step="any"
+                className={inputClass(save.invalid("defaultPackagingWeightKg"), "bg-white text-sm")}
+                value={defaultPackagingWeightKg}
+                placeholder="Blank = unknown"
+                onChange={(event) => {
+                  setDefaultPackagingWeightKg(event.target.value);
+                  save.edit("defaultPackagingWeightKg");
+                }}
+              />
+            </label>
+            <label className="block text-xs">
+              Handling fee ({money})
+              <input
+                type="number"
+                min="0"
+                step="any"
+                className={inputClass(save.invalid("handlingFee"), "bg-white text-sm")}
+                value={handlingFee}
+                onChange={(event) => {
+                  setHandlingFee(event.target.value);
+                  save.edit("handlingFee");
+                }}
+              />
+            </label>
+            <label className="block text-xs">
+              VAT rate (%)
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="any"
+                className={inputClass(save.invalid("vatRatePct"), "bg-white text-sm")}
+                value={vatRatePct}
+                placeholder="e.g. 16"
+                onChange={(event) => {
+                  setVatRatePct(event.target.value);
+                  save.edit("vatRatePct");
+                }}
+              />
+            </label>
+          </div>
+
+          {presets.length === 0 ? (
+            <p className="text-xs text-muted">No packaging presets yet. Volumetric weight is only calculated when a preset and card divisor are present.</p>
+          ) : (
+            <div className="space-y-2">
+              {presets.map((preset, index) => (
+                <div key={preset.id} className="rounded-xl border border-line bg-canvas/40 p-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-1.5 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={preset.isDefault}
+                        onChange={(event) => updatePreset(index, { isDefault: event.target.checked })}
+                      />
+                      Default preset
+                    </label>
+                    <button
+                      type="button"
+                      aria-label="Remove preset"
+                      onClick={() => removePreset(index)}
+                      className="rounded-md border border-sale/40 bg-white p-1 text-sale"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    <label className="col-span-2 block text-xs sm:col-span-1">
+                      Name *
+                      <input
+                        type="text"
+                        className={inputClass(false, "bg-white text-sm")}
+                        value={preset.name}
+                        placeholder="Small box"
+                        onChange={(event) => updatePreset(index, { name: event.target.value })}
+                      />
+                    </label>
+                    <label className="block text-xs">
+                      L (cm) *
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        className={inputClass(false, "bg-white text-sm")}
+                        value={preset.lengthCm}
+                        onChange={(event) => updatePreset(index, { lengthCm: event.target.value })}
+                      />
+                    </label>
+                    <label className="block text-xs">
+                      W (cm) *
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        className={inputClass(false, "bg-white text-sm")}
+                        value={preset.widthCm}
+                        onChange={(event) => updatePreset(index, { widthCm: event.target.value })}
+                      />
+                    </label>
+                    <label className="block text-xs">
+                      H (cm) *
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        className={inputClass(false, "bg-white text-sm")}
+                        value={preset.heightCm}
+                        onChange={(event) => updatePreset(index, { heightCm: event.target.value })}
+                      />
+                    </label>
+                    <label className="block text-xs">
+                      Weight (kg)
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        className={inputClass(false, "bg-white text-sm")}
+                        value={preset.weightKg}
+                        onChange={(event) => updatePreset(index, { weightKg: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         {/* VAT inclusive label */}
         <section className="space-y-2 border-t border-line pt-4">
           <h3 className="text-sm font-medium">VAT label</h3>
@@ -709,6 +984,9 @@ export function DeliveryCollectionPanel({
           <SaveNote note={save.note} />
         </div>
       </form>
+      <div className="mt-6 border-t border-line pt-4">
+        <RateCardsPanel storeId={storeId} country={normalizedCountry} currency={money} />
+      </div>
     </Accordion>
   );
 }

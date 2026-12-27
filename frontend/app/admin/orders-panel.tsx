@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { listOrdersAction, reconcilePaymentsAction, updateOrderStatusAction } from "@/app/admin/actions";
+import { listOrdersAction, reconcilePaymentsAction, saveParcelDetailsAction, updateOrderStatusAction } from "@/app/admin/actions";
 import type { AdminOrder } from "@/lib/admin-orders";
 import { formatMoney } from "@/lib/money";
 import { formatEstimateDateRange } from "@/lib/delivery-estimate";
@@ -336,6 +336,16 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
                     </p>
                     {order.mpesaReceipt ? <p>M-Pesa receipt {order.mpesaReceipt}</p> : null}
                     {order.stripePaymentIntentId ? <p className="break-all text-muted">Card reference {order.stripePaymentIntentId}</p> : null}
+                    {order.fulfillment === "delivery" ? (
+                      <ParcelDetailsBox
+                        order={order}
+                        onSaved={async (msg) => {
+                          setMessage(msg);
+                          await load();
+                          router.refresh();
+                        }}
+                      />
+                    ) : null}
                   </>
                 )}
 
@@ -399,5 +409,172 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
         </div>
       </section>
     </div>
+  );
+}
+
+function ParcelDetailsBox({
+  order,
+  onSaved,
+}: {
+  order: AdminOrder;
+  onSaved: (message: string) => Promise<void>;
+}) {
+  const [actualWeight, setActualWeight] = useState(
+    order.parcelActualWeightKg != null ? String(order.parcelActualWeightKg) : "",
+  );
+  const [lengthCm, setLengthCm] = useState(order.parcelLengthCm != null ? String(order.parcelLengthCm) : "");
+  const [widthCm, setWidthCm] = useState(order.parcelWidthCm != null ? String(order.parcelWidthCm) : "");
+  const [heightCm, setHeightCm] = useState(order.parcelHeightCm != null ? String(order.parcelHeightCm) : "");
+  const [preset, setPreset] = useState(order.parcelPackagingPreset ?? order.deliveryPackagingPreset ?? "");
+  const [courier, setCourier] = useState(order.parcelCourier ?? order.deliveryProviderName ?? order.deliveryProvider ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const dimsText = order.deliveryDimensions
+    ? `${order.deliveryDimensions.lengthCm}×${order.deliveryDimensions.widthCm}×${order.deliveryDimensions.heightCm} cm`
+    : null;
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    const parseOpt = (raw: string) => (raw.trim() === "" ? null : Number(raw));
+    const result = await saveParcelDetailsAction({
+      orderId: order.id,
+      actualWeightKg: parseOpt(actualWeight),
+      lengthCm: parseOpt(lengthCm),
+      widthCm: parseOpt(widthCm),
+      heightCm: parseOpt(heightCm),
+      packagingPreset: preset.trim(),
+      courier: courier.trim(),
+    });
+    setSaving(false);
+    if ("error" in result && result.error) {
+      setError(result.error);
+      return;
+    }
+    const diffText =
+      "diffCents" in result && typeof result.diffCents === "number"
+        ? ` (variance ${result.diffCents >= 0 ? "+" : "-"}${formatMoney(Math.abs(result.diffCents), order.currency)})`
+        : "";
+    await onSaved(
+      ("note" in result && result.note) ||
+        `Parcel details saved for ${order.orderNumber}${diffText}. Customer order total unchanged.`,
+    );
+  }
+
+  return (
+    <details className="mt-3 rounded-xl border border-line bg-canvas/30 p-3 text-xs">
+      <summary className="cursor-pointer select-none font-medium text-ink">
+        Parcel details
+        {order.deliveryRateCardVersion != null ? ` · Card v${order.deliveryRateCardVersion}` : ""}
+        {order.deliveryIsEstimated ? " · Estimated" : ""}
+        {order.parcelFeeDiffCents != null
+          ? ` · Variance ${order.parcelFeeDiffCents >= 0 ? "+" : "-"}${formatMoney(Math.abs(order.parcelFeeDiffCents), order.currency)}`
+          : ""}
+      </summary>
+      <div className="mt-2 space-y-2">
+        <p className="text-muted">
+          {[
+            order.deliveryService ? `Service: ${order.deliveryService}` : null,
+            order.deliveryZone ? `Zone: ${order.deliveryZone}${order.deliveryZoneIsRemote ? " (remote)" : ""}` : null,
+            order.deliveryRateCardVersion != null ? `Rate card: v${order.deliveryRateCardVersion}` : "Rate card: flat/estimated",
+            order.deliveryActualWeightKg != null ? `Est. actual: ${order.deliveryActualWeightKg} kg` : null,
+            order.deliveryVolumetricWeightKg != null ? `Est. vol: ${order.deliveryVolumetricWeightKg} kg` : null,
+            order.deliveryChargeableWeightKg != null ? `Chargeable: ${order.deliveryChargeableWeightKg} kg` : null,
+            dimsText ? `Dims: ${dimsText}` : null,
+            order.deliveryPackagingPreset ? `Preset: ${order.deliveryPackagingPreset}` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+        {order.parcelRecalculatedFeeCents != null ? (
+          <p className="font-medium text-ink">
+            Recalculated fee: {formatMoney(order.parcelRecalculatedFeeCents, order.currency)} · Charged:{" "}
+            {formatMoney(order.deliveryFeeCents, order.currency)} · Difference:{" "}
+            <span className={order.parcelFeeDiffCents && order.parcelFeeDiffCents > 0 ? "text-sale" : "text-emerald-700"}>
+              {(order.parcelFeeDiffCents ?? 0) >= 0 ? "+" : "-"}
+              {formatMoney(Math.abs(order.parcelFeeDiffCents ?? 0), order.currency)}
+            </span>
+          </p>
+        ) : null}
+        <form className="grid grid-cols-2 gap-2 sm:grid-cols-3" onSubmit={(event) => void save(event)}>
+          <label className="block">
+            Actual weight (kg)
+            <input
+              type="number"
+              min="0"
+              step="any"
+              className="mt-0.5 w-full rounded border border-line bg-white px-2 py-1 text-xs"
+              value={actualWeight}
+              onChange={(event) => setActualWeight(event.target.value)}
+            />
+          </label>
+          <label className="block">
+            Length (cm)
+            <input
+              type="number"
+              min="0"
+              step="any"
+              className="mt-0.5 w-full rounded border border-line bg-white px-2 py-1 text-xs"
+              value={lengthCm}
+              onChange={(event) => setLengthCm(event.target.value)}
+            />
+          </label>
+          <label className="block">
+            Width (cm)
+            <input
+              type="number"
+              min="0"
+              step="any"
+              className="mt-0.5 w-full rounded border border-line bg-white px-2 py-1 text-xs"
+              value={widthCm}
+              onChange={(event) => setWidthCm(event.target.value)}
+            />
+          </label>
+          <label className="block">
+            Height (cm)
+            <input
+              type="number"
+              min="0"
+              step="any"
+              className="mt-0.5 w-full rounded border border-line bg-white px-2 py-1 text-xs"
+              value={heightCm}
+              onChange={(event) => setHeightCm(event.target.value)}
+            />
+          </label>
+          <label className="block">
+            Packaging preset
+            <input
+              type="text"
+              className="mt-0.5 w-full rounded border border-line bg-white px-2 py-1 text-xs"
+              value={preset}
+              onChange={(event) => setPreset(event.target.value)}
+            />
+          </label>
+          <label className="block">
+            Courier
+            <input
+              type="text"
+              className="mt-0.5 w-full rounded border border-line bg-white px-2 py-1 text-xs"
+              value={courier}
+              onChange={(event) => setCourier(event.target.value)}
+            />
+          </label>
+          <div className="col-span-2 flex flex-wrap items-center gap-2 sm:col-span-3">
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-full bg-ink px-3 py-1 text-xs text-canvas disabled:opacity-50"
+            >
+              {saving ? "Recalculating…" : "Save & recalculate"}
+            </button>
+            <span className="text-[11px] text-muted">Recalculates from snapshotted card only; customer total is never changed.</span>
+          </div>
+          {error ? <p className="col-span-2 text-sale sm:col-span-3">{error}</p> : null}
+        </form>
+      </div>
+    </details>
   );
 }
