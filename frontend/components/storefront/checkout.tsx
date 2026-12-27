@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { resolveDeliveryZone } from "@/lib/delivery-estimate";
 import {
   isProviderEligibleForZone,
@@ -87,6 +87,8 @@ export function CheckoutSheet() {
   const [mtaaniQuery, setMtaaniQuery] = useState("");
   const orderKey = useRef("");
   const placing = useRef(false);
+  const placeOrderButtonRef = useRef<HTMLButtonElement>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [saved, setSaved] = useState(false);
   const [bagOpen, setBagOpen] = useState(false);
@@ -219,8 +221,15 @@ export function CheckoutSheet() {
     fulfillment === "mtaani" ||
     (form.area.trim().length > 0 && form.street.trim().length > 0);
 
-  const contactReady = customerReady && providerReady && locationReady && mtaaniReady && addressReady;
-  const reviewOpen = fulfillment === "pickup" || fulfillment === "mtaani" ? contactReady : saved && contactReady;
+  const fulfillmentReady = providerReady && locationReady && mtaaniReady && addressReady;
+  const contactReady = customerReady && fulfillmentReady;
+  const reviewOpen = saved && contactReady;
+
+  // After saving details, move focus to Place order instead of scrolling the sheet to the bottom.
+  useEffect(() => {
+    if (!focusRequest || !reviewOpen) return;
+    placeOrderButtonRef.current?.focus();
+  }, [focusRequest, reviewOpen]);
 
   const selectedProviderEstimateLabel = useMemo(() => {
     if (!selectedProvider || !usesCatalogueProviders) return null;
@@ -266,7 +275,7 @@ export function CheckoutSheet() {
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [key]: value }));
-    if (fulfillment !== "pickup" && fulfillment !== "mtaani") setSaved(false);
+    setSaved(false);
   }
 
   function patchLocation(patch: {
@@ -406,17 +415,7 @@ export function CheckoutSheet() {
         ) : null}
       </div>
 
-      {/* Step 1: Customer details */}
-      <section className="border-t border-line px-5 py-6">
-        <h3 className="text-2xl font-medium">Your details</h3>
-        <div className="mt-4 space-y-3">
-          <Field label="Full name" value={form.fullName} autoComplete="name" onChange={(value) => update("fullName", value)} />
-          <Field label="Email address" value={form.email} autoComplete="email" onChange={(value) => update("email", value)} type="email" />
-          <Field label="Phone number" value={form.phone} autoComplete="tel" onChange={(value) => update("phone", value)} type="tel" />
-        </div>
-      </section>
-
-      {/* Step 2 & 3: Method and method-specific details */}
+      {/* Step 1: Delivery & collection */}
       <section className="border-t border-line px-5 py-6">
         <h3 className="text-2xl font-medium">{fulfillment === "details" ? "Delivery details" : "Delivery & collection"}</h3>
         {fulfillment === "details" ? null : (
@@ -461,7 +460,10 @@ export function CheckoutSheet() {
                       name="pickup-location"
                       className="mt-1"
                       checked={pickupLocationId === location.id}
-                      onChange={() => setPickupLocationId(location.id)}
+                      onChange={() => {
+                        setPickupLocationId(location.id);
+                        setSaved(false);
+                      }}
                     />
                     <span>
                       <span className="font-medium">
@@ -517,6 +519,7 @@ export function CheckoutSheet() {
                           checked={active}
                           onChange={() => {
                             setPickupPointId(point.id);
+                            setSaved(false);
                             setError(null);
                           }}
                         />
@@ -556,7 +559,7 @@ export function CheckoutSheet() {
         ) : null}
 
         {/* Delivery / details */}
-        {(fulfillment === "delivery" || fulfillment === "details") && !saved ? (
+        {fulfillment === "delivery" || fulfillment === "details" ? (
           <div className="mt-5 space-y-4">
             <LocationPicker
               country={data.settings.country}
@@ -603,6 +606,7 @@ export function CheckoutSheet() {
                         checked={isSelected}
                         onChange={() => {
                           setDeliveryProvider(provider.id);
+                          setSaved(false);
                           setError(null);
                         }}
                       />
@@ -633,50 +637,36 @@ export function CheckoutSheet() {
             ) : null}
 
             <Field label="Delivery note (optional)" value={form.note} onChange={(value) => update("note", value)} />
-            <button
-              type="button"
-              disabled={!contactReady}
-              onClick={() => {
-                setSaved(true);
-                setError(null);
-              }}
-              className="w-full rounded-full bg-ink py-3.5 text-canvas disabled:bg-[#cfcfcf]"
-            >
-              Save and Continue
-            </button>
           </div>
         ) : null}
+      </section>
 
-        {(fulfillment === "delivery" || fulfillment === "details") && saved ? (
-          <div className="mt-5 text-sm leading-6">
-            <p className="font-medium">{form.fullName}</p>
-            <p>{form.email}</p>
-            <p>{form.phone}</p>
-            <p>{form.area}</p>
-            <p>{form.street}</p>
-            {form.building ? <p>{form.building}</p> : null}
-            {form.instructions ? <p className="text-muted">{form.instructions}</p> : null}
-            {form.lat !== null && form.lng !== null ? (
-              <p className="text-xs text-muted">
-                Pinned location: {form.lat.toFixed(5)}, {form.lng.toFixed(5)}
-              </p>
-            ) : null}
-            {selectedProvider ? (
-              <p className="mt-1 font-medium">
-                Provider: {selectedProvider.name}
-                {selectedProviderEstimateLabel ? ` · ${selectedProviderEstimateLabel}` : ""}
-              </p>
-            ) : null}
-            {!usesCatalogueProviders ? (
-              <DeliveryEstimate configs={deliveryConfigs} destination={form.area} variant="checkout" className="mt-2" />
-            ) : null}
-            {form.note ? <p className="mt-1">{form.note}</p> : null}
-            <button type="button" className="mt-2 underline underline-offset-4" onClick={() => setSaved(false)}>
-              Edit
-            </button>
+      {/* Step 2: Customer details, shown once delivery or collection requirements are met */}
+      {fulfillmentReady ? (
+        <section className="border-t border-line px-5 py-6">
+          <h3 className="text-2xl font-medium">Your details</h3>
+          <div className="mt-4 space-y-3">
+            <Field label="Full name" value={form.fullName} autoComplete="name" onChange={(value) => update("fullName", value)} />
+            <Field label="Email address" value={form.email} autoComplete="email" onChange={(value) => update("email", value)} type="email" />
+            <Field label="Phone number" value={form.phone} autoComplete="tel" onChange={(value) => update("phone", value)} type="tel" />
           </div>
-        ) : null}
+          <button
+            type="button"
+            disabled={!contactReady}
+            onClick={() => {
+              setSaved(true);
+              setError(null);
+              setFocusRequest((count) => count + 1);
+            }}
+            className="mt-5 w-full rounded-full bg-ink py-3.5 text-canvas disabled:bg-[#cfcfcf]"
+          >
+            Save and Continue
+          </button>
+        </section>
+      ) : null}
 
+      {/* Step 3: Order review and configured payments */}
+      <div className="px-5 pb-6">
         {reviewOpen ? (
           <Review
             subtotal={subtotal}
@@ -688,6 +678,7 @@ export function CheckoutSheet() {
             estimateLabel={selectedProviderEstimateLabel}
             vatInclusive={vatInclusive}
             busy={busy || oversold || unavailable}
+            placeOrderRef={placeOrderButtonRef}
             onBuy={() => void placeOrder()}
             onMpesa={data.payments.mpesa ? () => void payMpesa() : null}
             onCard={data.payments.stripe ? () => void payCard() : null}
@@ -700,7 +691,7 @@ export function CheckoutSheet() {
             {stockShort.product.name} has {variantQuantity(stockShort.product.stock, stockShort.line.color, stockShort.line.size)} available in that size and colour. Lower the quantity before placing the order.
           </p>
         ) : null}
-      </section>
+      </div>
       <div className="px-5 pb-6 text-center">
         <button type="button" onClick={() => push({ type: "bag", review: true })} className="text-sm underline underline-offset-4">
           Review bag
@@ -786,6 +777,7 @@ function Review({
   onMpesa,
   onCard,
   busy,
+  placeOrderRef,
 }: {
   subtotal: number;
   delivery: number;
@@ -799,6 +791,7 @@ function Review({
   onMpesa: (() => void) | null;
   onCard: (() => void) | null;
   busy: boolean;
+  placeOrderRef: React.RefObject<HTMLButtonElement | null>;
 }) {
   const { bag, data, member } = useStore();
   const signedIn = Boolean(member);
@@ -845,7 +838,13 @@ function Review({
           <span>{formatMoney(total, currency)}</span>
         </p>
       </div>
-      <button type="button" disabled={busy} onClick={onBuy} className="mt-5 w-full rounded-full bg-ink py-3.5 text-canvas disabled:opacity-50">
+      <button
+        ref={placeOrderRef}
+        type="button"
+        disabled={busy}
+        onClick={onBuy}
+        className="mt-5 w-full rounded-full bg-ink py-3.5 text-canvas focus:outline-2 focus:outline-offset-2 focus:outline-ink disabled:opacity-50"
+      >
         {busy ? "Placing order…" : "Place order"}
       </button>
       {membersPrompt ? <p className="mt-2 text-xs text-muted">claim members&apos; only price discount by signing in</p> : null}

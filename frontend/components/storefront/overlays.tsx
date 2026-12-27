@@ -213,6 +213,7 @@ function LocationAccordion({ product }: { product: Product }) {
 
 function ProductDescription({ product }: { product: Product }) {
   const { data } = useStore();
+
   if (product.listingKind === "service") {
     const attributes = visibleServiceAttributes(product.serviceMeta, data.settings.industry);
     return (
@@ -220,42 +221,64 @@ function ProductDescription({ product }: { product: Product }) {
         <h3 className="text-base font-medium">Description</h3>
         <p className="mt-2 whitespace-pre-line">{product.description}</p>
         {attributes.length > 0 ? (
-          <dl className="mt-6 space-y-2.5 border-t border-line pt-5 text-sm">
-            {attributes.map((item) => (
-              <div key={item.key} className="grid grid-cols-1 gap-0.5 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)] sm:gap-3">
-                <dt className="font-medium text-muted">{item.label}</dt>
-                <dd className="whitespace-pre-line text-ink">{item.value}</dd>
-              </div>
-            ))}
-          </dl>
+          <details className="group mt-4 border-t border-line">
+            <summary className="flex cursor-pointer list-none items-center justify-between py-4 text-base font-medium">
+              Details
+              <IconChevron className="transition group-open:rotate-180" />
+            </summary>
+            <dl className="space-y-2.5 pb-4 text-sm">
+              {attributes.map((item) => (
+                <div
+                  key={item.key}
+                  className="grid grid-cols-1 gap-0.5 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)] sm:gap-3"
+                >
+                  <dt className="font-medium text-muted">{item.label}</dt>
+                  <dd className="whitespace-pre-line text-ink">{item.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
         ) : null}
       </div>
     );
   }
+
   const detailGroups = populatedDetailGroups(product.details, data.settings.industry);
   const showGroupHeadings = detailGroups.length > 1;
+
   return (
     <div className="px-5 pt-6 text-sm leading-6">
       <h3 className="text-base font-medium">Description</h3>
       <p className="mt-2 whitespace-pre-line">{product.description}</p>
       {detailGroups.length > 0 ? (
-        <div className="mt-6 space-y-5 border-t border-line pt-5 text-sm">
-          {detailGroups.map(({ group, items }) => (
-            <section key={group}>
-              {showGroupHeadings ? (
-                <h4 className="mb-2.5 text-xs font-medium tracking-wide text-muted uppercase">{group}</h4>
-              ) : null}
-              <dl className="space-y-2.5">
-                {items.map((item) => (
-                  <div key={item.key} className="grid grid-cols-1 gap-0.5 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)] sm:gap-3">
-                    <dt className="font-medium text-muted">{item.label}</dt>
-                    <dd className="whitespace-pre-line text-ink">{item.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          ))}
-        </div>
+        <details className="group mt-4 border-t border-line">
+          <summary className="flex cursor-pointer list-none items-center justify-between py-4 text-base font-medium">
+            Details
+            <IconChevron className="transition group-open:rotate-180" />
+          </summary>
+          <div className="space-y-5 pb-4 text-sm">
+            {detailGroups.map(({ group, items }) => (
+              <section key={group}>
+                {showGroupHeadings ? (
+                  <h4 className="mb-2.5 text-xs font-medium tracking-wide text-muted uppercase">
+                    {group}
+                  </h4>
+                ) : null}
+                <dl className="space-y-2.5">
+                  {items.map((item) => (
+                    <div
+                      key={item.key}
+                      className="grid grid-cols-1 gap-0.5 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)] sm:gap-3"
+                    >
+                      <dt className="font-medium text-muted">{item.label}</dt>
+                      <dd className="whitespace-pre-line text-ink">{item.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ))}
+          </div>
+        </details>
       ) : null}
     </div>
   );

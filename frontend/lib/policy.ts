@@ -142,7 +142,7 @@ export function bagDeliveryNote(input: BagDeliveryNoteInput): string {
     } else if (lowestFee === 0) {
       sentences.push("Delivery is free.");
     } else {
-      sentences.push(`Delivery from ${formatMoney(lowestFee, currency)}.`);
+      sentences.push(`Tracked delivery from ${formatMoney(lowestFee, currency)}.`);
       if (thresholdText) sentences.push(thresholdText);
     }
   } else {

@@ -364,7 +364,7 @@ export function LocationPicker({
           onClick={() => setMapOpen((open) => !open)}
           className="underline underline-offset-4 text-ink"
         >
-          {mapOpen ? "Hide map pin" : "Pin on map (optional)"}
+          {mapOpen ? "Hide map pin" : "Open map pin"}
         </button>
         {lat !== null && lng !== null ? (
           <div className="flex items-center gap-2 text-muted">
