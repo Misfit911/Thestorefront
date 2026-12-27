@@ -120,6 +120,16 @@ export async function priceCheckout(input: CheckoutInput, member = false, reader
   }
   const subtotalCents = lines.reduce((sum, line) => sum + line.unitPriceCents * line.quantity, 0);
   const legacyPickupText = pickupLines(stops, aggregator).join("\n");
+  const shopQuoteCtx = input.fulfillment === "delivery" ? await buildShopQuoteContext(settings) : null;
+  const requestedDeliveryProvider = (input.deliveryProvider ?? "").trim();
+  const hasManualCatalogue = Boolean(shopQuoteCtx?.usesCatalogueProviders);
+  const autoCardMatchesRequested =
+    Boolean(shopQuoteCtx) &&
+    requestedDeliveryProvider.length > 0 &&
+    (shopQuoteCtx?.rateCards ?? []).some(
+      (card) => card.providerId.trim().toLowerCase() === requestedDeliveryProvider.toLowerCase(),
+    );
+
   const resolved = resolveOrderFulfillment({
     store: {
       country: settings.country,
@@ -144,7 +154,7 @@ export async function priceCheckout(input: CheckoutInput, member = false, reader
     subtotalCents,
     request: {
       fulfillment: input.fulfillment,
-      deliveryProvider: input.deliveryProvider,
+      deliveryProvider: !hasManualCatalogue && autoCardMatchesRequested ? "" : input.deliveryProvider,
       pickupLocationId: input.pickupLocationId,
       pickupPointId: input.pickupPointId,
       area: input.area,
@@ -201,8 +211,7 @@ export async function priceCheckout(input: CheckoutInput, member = false, reader
     maxDaysOverride: null,
   };
 
-  if (fulfillment.method === "delivery") {
-    const shopQuoteCtx = await buildShopQuoteContext(settings);
+  if (fulfillment.method === "delivery" && shopQuoteCtx) {
     const quote = quoteDeliveryOptions({
       shop: shopQuoteCtx,
       items: basketShipping,

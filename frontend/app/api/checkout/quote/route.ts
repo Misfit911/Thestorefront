@@ -14,6 +14,8 @@ const quoteRequestSchema = z.object({
   county: z.string().trim().max(120).optional().default(""),
   town: z.string().trim().max(120).optional().default(""),
   postcode: z.string().trim().max(32).optional().default(""),
+  lat: z.number().finite().min(-90).max(90).nullable().optional(),
+  lng: z.number().finite().min(-180).max(180).nullable().optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -29,6 +31,22 @@ export async function POST(request: NextRequest) {
       { error: parsed.error.issues[0]?.message ?? "Check the delivery quote request" },
       { status: 400 },
     );
+  }
+  const hasTextDestination = Boolean(
+    parsed.data.area || parsed.data.county || parsed.data.town || parsed.data.postcode,
+  );
+  const hasPin =
+    typeof parsed.data.lat === "number" &&
+    Number.isFinite(parsed.data.lat) &&
+    typeof parsed.data.lng === "number" &&
+    Number.isFinite(parsed.data.lng);
+  if (!hasTextDestination && !hasPin) {
+    return NextResponse.json({
+      awaitingDestination: true,
+      options: [],
+      unavailable: false,
+      message: "Enter your delivery area or pin your location to view available delivery providers and prices.",
+    });
   }
   const memberSession = await readMemberSession(request.cookies.get("ck_member")?.value).catch(() => null);
   const result = await computeStoreCheckoutQuote({
@@ -46,6 +64,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: result.error }, { status: result.status });
   }
   return NextResponse.json({
+    awaitingDestination: false,
     currency: result.currency,
     subtotalCents: result.subtotalCents,
     options: result.quote.options,

@@ -5,7 +5,7 @@ import { AnimatePresence } from "framer-motion";
 import { categoriesForDepartment, filterOptions, PRICE_LABELS } from "@/lib/catalog";
 import { formatMoney } from "@/lib/money";
 import { orderStatusLabel } from "@/lib/order-status";
-import { bagDeliveryNote } from "@/lib/policy";
+import { bagDeliveryDurationNote } from "@/lib/policy";
 import { unitPriceCents } from "@/lib/pricing";
 import { sortSizes } from "@/lib/sizes";
 import { selectionQuantity, variantQuantity } from "@/lib/stock";
@@ -1052,19 +1052,13 @@ function BagSheet({ review = false }: { review?: boolean }) {
       ) : (
         <>
           <div className="mx-5 mt-4 rounded-md border border-line p-4 text-sm leading-6">
-            {bagDeliveryNote({
-              country: store.data.settings.country,
-              currency,
-              timezone: store.data.settings.timezone,
+            {bagDeliveryDurationNote({
+              fastestDeliveryDays: store.data.fulfillmentOptions.fastestDeliveryDays ?? null,
               deliveryEnabled: store.data.fulfillmentOptions.delivery,
-              pickupEnabled: store.data.fulfillmentOptions.pickup,
-              mtaaniEnabled: store.data.fulfillmentOptions.mtaani,
-              deliveryFeeCents: store.data.settings.deliveryFeeCents,
-              freeDeliveryThresholdCents: store.data.settings.freeDeliveryThresholdCents,
+              country: store.data.settings.country,
+              timezone: store.data.settings.timezone,
               deliveryProviders: store.data.fulfillmentOptions.deliveryProviders,
-              mtaaniPoints: store.data.fulfillmentOptions.mtaaniPoints,
               deliveryEstimateConfig: store.data.settings.deliveryEstimateConfig ?? null,
-              subtotalCents: subtotal,
             })}
           </div>
           <ul className="mt-4 space-y-5 px-5">

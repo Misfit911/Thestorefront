@@ -11,7 +11,9 @@ import {
   calculateParcelActualWeight,
   calculateVolumetricWeight,
   computeRateBreakdown,
+  fastestDeliveryDuration,
   fitsSizeLimits,
+  indexCardsByProvider,
   matchDestinationZone,
   quoteDeliveryOptions,
   recalculateParcelOverride,
@@ -23,6 +25,7 @@ import {
   type RateBandRow,
   type ZoneRule,
 } from "./delivery-pricing";
+import { bagDeliveryDurationNote } from "./policy";
 import { checkoutSchema } from "./validators";
 import { buildCommerceGenerationRequest, generationSchema } from "./ai-studio/generation";
 
@@ -442,3 +445,138 @@ test("AI generation schema and prompt support optional weightKg and shippingCate
     assert.equal(parsed.data.shippingCategory, "standard");
   }
 });
+
+test("quoteDeliveryOptions auto-discovers active DB rate cards when delivery_providers is empty and respects disabledProviderIds", () => {
+  const g4sRateCard = makeRateCard("g4s", [
+    {
+      provider: "G4S",
+      service: "Parcel",
+      originZone: null,
+      destinationZone: "Eldoret",
+      minWeightKg: 0,
+      maxWeightKg: 5,
+      basePriceCents: 45_600,
+      extraPerKgCents: 6_500,
+      fuelSurchargePct: null,
+      remoteSurchargeCents: null,
+      vatIncluded: true,
+      currency: "KES",
+      maxLengthCm: null,
+      maxLengthGirthCm: null,
+      volumetricDivisor: null,
+      minDays: 2,
+      maxDays: 4,
+      effectiveFrom: null,
+      sourceUrl: null,
+    },
+  ]);
+  const g4sZoneCard = makeZoneCard("g4s", [
+    {
+      provider: "G4S",
+      country: "KE",
+      county: "",
+      townOrPostcodePrefix: "Eldoret",
+      destinationZone: "Eldoret",
+      isRemote: false,
+    },
+  ]);
+  const shop = baseShop({
+    usesCatalogueProviders: false,
+    providers: [],
+    deliveryFeeCents: 0,
+    handlingFeeCents: 0,
+    rateCards: [g4sRateCard],
+    zoneCards: [g4sZoneCard],
+  });
+  const quote = quoteDeliveryOptions({
+    shop,
+    items: [{ productId: "p1", quantity: 1, product: { weightKg: 0.5 } }],
+    subtotalCents: 200_000,
+    destination: { country: "KE", area: "Eldoret" },
+  });
+  assert.equal(quote.unavailable, false);
+  assert.equal(quote.options.length, 1);
+  assert.equal(quote.options[0].providerId, "g4s");
+  assert.equal(quote.options[0].feeCents, 45_600);
+  assert.equal(quote.options[0].isEstimated, false);
+
+  // Explicit Admin disable overrides auto-discovery
+  const disabledQuote = quoteDeliveryOptions({
+    shop: { ...shop, disabledProviderIds: ["g4s"] },
+    items: [{ productId: "p1", quantity: 1, product: { weightKg: 0.5 } }],
+    subtotalCents: 200_000,
+    destination: { country: "KE", area: "Eldoret" },
+  });
+  assert.equal(disabledQuote.options[0]?.providerId, "");
+  assert.equal(disabledQuote.options[0]?.isEstimated, true);
+  assert.equal(disabledQuote.options[0]?.estimateReason, "Flat shop fee");
+});
+
+test("indexCardsByProvider prefers exact lowercase slug over stale mixed-case duplicates", () => {
+  const stale = makeRateCard("G4S", [], "stale-id", 1);
+  const canonical = makeRateCard("g4s", [], "canonical-id", 1);
+  const indexed = indexCardsByProvider([canonical, stale]);
+  assert.equal(indexed.get("g4s")?.id, "canonical-id");
+  const indexedReversed = indexCardsByProvider([stale, canonical]);
+  assert.equal(indexedReversed.get("g4s")?.id, "canonical-id");
+});
+
+test("fastestDeliveryDuration and bagDeliveryDurationNote show only fastest duration without any fees", () => {
+  const dpdCard = makeRateCard("dpd", [
+    {
+      provider: "DPD",
+      service: "2-Day",
+      originZone: null,
+      destinationZone: "UK",
+      minWeightKg: 0,
+      maxWeightKg: 2,
+      basePriceCents: 799,
+      extraPerKgCents: null,
+      fuelSurchargePct: null,
+      remoteSurchargeCents: null,
+      vatIncluded: true,
+      currency: "GBP",
+      maxLengthCm: null,
+      maxLengthGirthCm: null,
+      volumetricDivisor: null,
+      minDays: 2,
+      maxDays: 2,
+      effectiveFrom: null,
+      sourceUrl: null,
+    },
+    {
+      provider: "DPD",
+      service: "Next Day",
+      originZone: null,
+      destinationZone: "UK",
+      minWeightKg: 0,
+      maxWeightKg: 2,
+      basePriceCents: 949,
+      extraPerKgCents: null,
+      fuelSurchargePct: null,
+      remoteSurchargeCents: null,
+      vatIncluded: true,
+      currency: "GBP",
+      maxLengthCm: null,
+      maxLengthGirthCm: null,
+      volumetricDivisor: null,
+      minDays: 1,
+      maxDays: 1,
+      effectiveFrom: null,
+      sourceUrl: null,
+    },
+  ]);
+  const fastest = fastestDeliveryDuration({ rateCards: [dpdCard] });
+  assert.deepEqual(fastest, { minDays: 1, maxDays: 1 });
+
+  const note = bagDeliveryDurationNote({
+    deliveryEnabled: true,
+    fastestDeliveryDays: fastest,
+  });
+  assert.equal(note, "Fastest delivery: 1 day.");
+  assert.doesNotMatch(note, /£|KES|GBP|Free|fee/i);
+
+  const emptyNote = bagDeliveryDurationNote({ deliveryEnabled: true, fastestDeliveryDays: null });
+  assert.equal(emptyNote, "Delivery options are shown at checkout.");
+});
+

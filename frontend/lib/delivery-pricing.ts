@@ -7,7 +7,11 @@ import {
   readDeliveryEstimateConfig,
   type DeliveryEstimateConfig,
 } from "./delivery-estimate";
-import { isProviderEligibleForZone, type ShopDeliveryProviderConfig } from "./delivery-providers";
+import {
+  catalogueProviderById,
+  isProviderEligibleForZone,
+  type ShopDeliveryProviderConfig,
+} from "./delivery-providers";
 
 export type PackagingPreset = {
   id: string;
@@ -153,6 +157,7 @@ export type DeliveryQuoteShopContext = {
   packagingPresets: PackagingPreset[];
   deliveryEstimateConfig: DeliveryEstimateConfig | null;
   providers: ShopDeliveryProviderConfig[];
+  disabledProviderIds?: string[];
   usesCatalogueProviders: boolean;
   rateCards: ActiveRateCard[];
   zoneCards: ActiveZoneCard[];
@@ -537,9 +542,67 @@ function todayYmdInTz(now: Date, timezone: string): string {
   return now.toISOString().slice(0, 10);
 }
 
+/** Indexes cards by lowercase providerId while preferring exact lowercase slug matches over legacy mixed-case duplicates. */
+export function indexCardsByProvider<T extends { providerId: string }>(cards: T[]): Map<string, T> {
+  const map = new Map<string, T>();
+  for (const card of cards) {
+    const key = card.providerId.trim().toLowerCase();
+    if (!key) continue;
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, card);
+      continue;
+    }
+    const existingExact = existing.providerId === key;
+    const candidateExact = card.providerId === key;
+    if (candidateExact && !existingExact) {
+      map.set(key, card);
+    }
+  }
+  return map;
+}
+
+/** Finds the fastest valid delivery duration (minDays, maxDays) across active rate cards, providers, and shop estimate config. */
+export function fastestDeliveryDuration(input: {
+  rateCards?: ActiveRateCard[];
+  providers?: Array<{ enabled?: boolean; minDays?: number; maxDays?: number }>;
+  deliveryEstimateConfig?: DeliveryEstimateConfig | null;
+  timezone?: string;
+}): { minDays: number; maxDays: number } | null {
+  const candidates: Array<{ minDays: number; maxDays: number }> = [];
+  const pushRange = (minRaw: unknown, maxRaw: unknown) => {
+    if (minRaw === null || minRaw === undefined || maxRaw === null || maxRaw === undefined) return;
+    const min = Number(minRaw);
+    const max = Number(maxRaw);
+    if (!Number.isFinite(min) || !Number.isFinite(max) || min < 0 || max < min || max <= 0) return;
+    candidates.push({ minDays: Math.floor(min), maxDays: Math.floor(max) });
+  };
+
+  for (const card of input.rateCards ?? []) {
+    for (const row of card.rows) {
+      pushRange(row.minDays, row.maxDays);
+    }
+  }
+  for (const provider of input.providers ?? []) {
+    if (provider.enabled === false) continue;
+    pushRange(provider.minDays, provider.maxDays);
+  }
+  const est = readDeliveryEstimateConfig(input.deliveryEstimateConfig, input.timezone);
+  if (est) {
+    pushRange(est.localDays.min, est.localDays.max);
+    if (est.majorTowns.length > 0) pushRange(est.majorDays.min, est.majorDays.max);
+    pushRange(est.remoteDays.min, est.remoteDays.max);
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.minDays - b.minDays || a.maxDays - b.maxDays);
+  return candidates[0];
+}
+
 /**
  * Quotes all eligible doorstep delivery services for a shop, basket, and destination.
- * Uses active rate cards automatically when available; falls back to shop/provider flat fee labelled "Estimated".
+ * Uses active rate cards automatically when available (even before manual provider settings are saved);
+ * falls back to shop/provider flat fee labelled "Estimated".
  * Always sorts eligible options ascending by fee (least expensive -> most expensive).
  */
 export function quoteDeliveryOptions(input: {
@@ -571,36 +634,71 @@ export function quoteDeliveryOptions(input: {
   const baseEstimate = estimateConfig ? estimateDelivery(estimateConfig, destinationText, now, shop.timezone) : null;
   const legacyZone = baseEstimate?.configured ? baseEstimate.zone : null;
 
-  const rateCardsByProvider = new Map(shop.rateCards.map((card) => [card.providerId.toLowerCase(), card]));
-  const zoneCardsByProvider = new Map(shop.zoneCards.map((card) => [card.providerId.toLowerCase(), card]));
+  const rateCardsByProvider = indexCardsByProvider(shop.rateCards);
+  const zoneCardsByProvider = indexCardsByProvider(shop.zoneCards);
+
+  const disabledIds = new Set((shop.disabledProviderIds ?? []).map((id) => id.trim().toLowerCase()));
+  const configuredEnabled = shop.providers.filter((provider) => provider.enabled);
+  const seenProviderIds = new Set(configuredEnabled.map((provider) => provider.id.toLowerCase()));
+  const autoDiscoveredIds = new Set<string>();
+  const effectiveProviders: ShopDeliveryProviderConfig[] = [...configuredEnabled];
+
+  // Auto-discover active DB rate card providers for this shop's country even when Admin settings weren't saved yet.
+  for (const [providerKey, card] of rateCardsByProvider.entries()) {
+    if (card.rows.length === 0) continue;
+    if (seenProviderIds.has(providerKey) || disabledIds.has(providerKey)) continue;
+    const spec = catalogueProviderById(shop.country, providerKey);
+    if (!spec) continue;
+    seenProviderIds.add(spec.id);
+    autoDiscoveredIds.add(spec.id);
+    effectiveProviders.push({
+      id: spec.id,
+      name: spec.name,
+      logoPath: spec.logoPath,
+      enabled: true,
+      feeCents: Number.isFinite(shop.deliveryFeeCents) && shop.deliveryFeeCents >= 0 ? shop.deliveryFeeCents : 0,
+      minDays: baseEstimate?.configured ? baseEstimate.minDays : 0,
+      maxDays: baseEstimate?.configured ? baseEstimate.maxDays : 0,
+      zones: [],
+      displayOrder: effectiveProviders.length,
+      instructions: "",
+    });
+  }
 
   const options: QuotedDeliveryOption[] = [];
 
-  if (shop.usesCatalogueProviders) {
-    const enabled = shop.providers.filter((provider) => provider.enabled);
-    for (const provider of enabled) {
+  if (effectiveProviders.length > 0 || shop.usesCatalogueProviders) {
+    for (const provider of effectiveProviders) {
       const rateCard = rateCardsByProvider.get(provider.id.toLowerCase()) ?? null;
       const zoneCard = zoneCardsByProvider.get(provider.id.toLowerCase()) ?? null;
+      const isAutoDiscovered = autoDiscoveredIds.has(provider.id);
 
       // Fallback helper for this specific catalogue provider.
       const pushFallback = (reason: string) => {
         if (!isProviderEligibleForZone(provider, legacyZone)) return;
-        const fallbackFee = Number.isFinite(provider.feeCents) && provider.feeCents >= 0
-          ? provider.feeCents
-          : shop.deliveryFeeCents > 0
+        const fallbackFee = isAutoDiscovered
+          ? Number.isFinite(shop.deliveryFeeCents) && shop.deliveryFeeCents >= 0
             ? shop.deliveryFeeCents
-            : null;
+            : null
+          : Number.isFinite(provider.feeCents) && provider.feeCents >= 0
+            ? provider.feeCents
+            : shop.deliveryFeeCents > 0
+              ? shop.deliveryFeeCents
+              : null;
         if (fallbackFee === null) return;
         const minDays = provider.minDays;
         const maxDays = provider.maxDays;
-        const dates = computeDatesAndLabel({
-          minDays,
-          maxDays,
-          estimateConfig,
-          destinationText,
-          now,
-          fallbackTimezone: shop.timezone,
-        });
+        const dates =
+          maxDays > 0
+            ? computeDatesAndLabel({
+                minDays,
+                maxDays,
+                estimateConfig,
+                destinationText,
+                now,
+                fallbackTimezone: shop.timezone,
+              })
+            : { minDate: null, maxDate: null, estimateLabel: "" };
         const applied = applyFreeThreshold(fallbackFee, subtotalCents, shop.freeDeliveryThresholdCents);
         options.push({
           optionKey: provider.id,
@@ -693,14 +791,17 @@ export function quoteDeliveryOptions(input: {
 
         const minDays = matchedRow.minDays ?? provider.minDays;
         const maxDays = matchedRow.maxDays ?? Math.max(provider.maxDays, minDays);
-        const dates = computeDatesAndLabel({
-          minDays,
-          maxDays,
-          estimateConfig,
-          destinationText,
-          now,
-          fallbackTimezone: shop.timezone,
-        });
+        const dates =
+          maxDays > 0
+            ? computeDatesAndLabel({
+                minDays,
+                maxDays,
+                estimateConfig,
+                destinationText,
+                now,
+                fallbackTimezone: shop.timezone,
+              })
+            : { minDate: null, maxDate: null, estimateLabel: "" };
         const applied = applyFreeThreshold(breakdown.totalCents, subtotalCents, shop.freeDeliveryThresholdCents);
 
         options.push({

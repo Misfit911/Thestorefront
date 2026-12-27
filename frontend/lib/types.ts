@@ -178,6 +178,8 @@ export type StorefrontPayload = {
       displayOrder?: number;
     }[];
     usesCatalogueProviders?: boolean;
+    hasActiveRateCards?: boolean;
+    fastestDeliveryDays?: { minDays: number; maxDays: number } | null;
     pickupLocations: { id: string; name: string; address: string; instructions: string; isDefault?: boolean }[];
     mtaaniPoints?: MtaaniPoint[];
   };

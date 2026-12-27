@@ -36,8 +36,56 @@ export type BagDeliveryNoteInput = {
   selectedMethod?: "delivery" | "pickup" | "mtaani" | null;
   selectedFeeCents?: number | null;
   subtotalCents?: number;
+  fastestDeliveryDays?: { minDays: number; maxDays: number } | null;
   now?: Date;
 };
+
+/**
+ * Builds the bag overlay delivery notice: NEVER displays any delivery fee or free-delivery amount.
+ * Only displays the fastest estimated delivery duration when known.
+ */
+export function bagDeliveryDurationNote(input: {
+  fastestDeliveryDays?: { minDays: number; maxDays: number } | null;
+  deliveryEnabled?: boolean;
+  deliveryEstimateConfig?: DeliveryEstimateConfig | null;
+  deliveryProviders?: unknown;
+  country?: string | null;
+  timezone?: string | null;
+}): string {
+  if (!input.deliveryEnabled) {
+    return "Delivery options are shown at checkout.";
+  }
+  const direct = input.fastestDeliveryDays;
+  if (
+    direct &&
+    Number.isFinite(direct.minDays) &&
+    Number.isFinite(direct.maxDays) &&
+    direct.minDays >= 0 &&
+    direct.maxDays >= direct.minDays &&
+    direct.maxDays > 0
+  ) {
+    return `Fastest delivery: ${formatEstimateDays(direct.minDays, direct.maxDays)}.`;
+  }
+  const candidates: Array<{ min: number; max: number }> = [];
+  if (hasCatalogueProviderConfig(input.deliveryProviders, input.country)) {
+    for (const provider of enabledShopProviders(input.deliveryProviders, input.country)) {
+      if (provider.minDays >= 0 && provider.maxDays >= provider.minDays && provider.maxDays > 0) {
+        candidates.push({ min: provider.minDays, max: provider.maxDays });
+      }
+    }
+  }
+  const config = readDeliveryEstimateConfig(input.deliveryEstimateConfig, input.timezone ?? undefined);
+  if (config) {
+    if (config.localDays.max > 0) candidates.push(config.localDays);
+    if (config.majorTowns.length > 0 && config.majorDays.max > 0) candidates.push(config.majorDays);
+    if (config.remoteDays.max > 0) candidates.push(config.remoteDays);
+  }
+  if (candidates.length === 0) {
+    return "Delivery options are shown at checkout.";
+  }
+  candidates.sort((a, b) => a.min - b.min || a.max - b.max);
+  return `Fastest delivery: ${formatEstimateDays(candidates[0].min, candidates[0].max)}.`;
+}
 
 function buildTimingSentence(input: BagDeliveryNoteInput): string {
   const config = readDeliveryEstimateConfig(input.deliveryEstimateConfig, input.timezone ?? undefined);

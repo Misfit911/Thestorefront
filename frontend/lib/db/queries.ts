@@ -37,7 +37,8 @@ import { isCountry } from "@/lib/industries";
 import { readServiceMeta } from "@/lib/services";
 import { normalizeSocialCaptions } from "@/lib/social-captions";
 import { readDeliveryEstimateConfig, type DeliveryEstimateConfig } from "@/lib/delivery-estimate";
-import { readPackagingPresets, type PackagingPreset } from "@/lib/delivery-pricing";
+import { loadActiveRateCards } from "@/lib/db/delivery-cards";
+import { fastestDeliveryDuration, readPackagingPresets, type PackagingPreset } from "@/lib/delivery-pricing";
 import type { Gender, Product, StorefrontPayload, StoreSettings } from "@/lib/types";
 
 export type ManagedStore = {
@@ -309,7 +310,7 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
   const [settingsRow] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
   if (!settingsRow) return null;
 
-  const [departmentRowsInit, heroRows, highlightRows, categoryRowsInit, productRowsInit] =
+  const [departmentRowsInit, heroRows, highlightRows, categoryRowsInit, productRowsInit, activeRateCards] =
     await Promise.all([
       db.select().from(departments).where(eq(departments.storeId, storeId)).orderBy(asc(departments.sort)),
       db.select().from(heroes).where(eq(heroes.storeId, storeId)).orderBy(asc(heroes.sort)),
@@ -319,6 +320,7 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
         .select()
         .from(products)
         .where(activeOnly ? and(eq(products.storeId, storeId), eq(products.active, true)) : eq(products.storeId, storeId)),
+      loadActiveRateCards(storeId).catch(() => []),
     ]);
 
   let departmentRows = [...departmentRowsInit];
@@ -540,11 +542,22 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
         ? enabledShopProviders(settingsRow.deliveryProviders, settingsRow.country)
         : [];
       const activePoints = activeMtaaniPoints(settingsRow.mtaaniPoints, settingsRow.country, settingsRow.mtaaniEnabled);
+      const fastest = fastestDeliveryDuration({
+        rateCards: activeRateCards,
+        providers: activeProviders,
+        deliveryEstimateConfig: readDeliveryEstimateConfig(settingsRow.deliveryEstimateConfig, settingsRow.timezone),
+        timezone: settingsRow.timezone,
+      });
+      const hasRateCards = activeRateCards.some((card) => card.rows.length > 0);
       return {
         pickup: methods.pickup,
-        delivery: usesCatalogue ? methods.delivery && activeProviders.length > 0 : methods.delivery,
+        delivery: usesCatalogue
+          ? methods.delivery && (activeProviders.length > 0 || hasRateCards)
+          : methods.delivery,
         mtaani: methods.mtaani && activePoints.length > 0,
         usesCatalogueProviders: usesCatalogue,
+        hasActiveRateCards: hasRateCards,
+        fastestDeliveryDays: fastest,
         deliveryProviders: usesCatalogue
           ? activeProviders.map((provider) => ({
               id: provider.id,

@@ -168,8 +168,15 @@ export function CheckoutSheet() {
     [bag],
   );
 
+  const hasPin =
+    typeof form.lat === "number" &&
+    Number.isFinite(form.lat) &&
+    typeof form.lng === "number" &&
+    Number.isFinite(form.lng);
+  const hasLocationInput = form.area.trim().length > 0 || hasPin;
+
   useEffect(() => {
-    if (fulfillment !== "delivery" || bag.length === 0) return;
+    if (fulfillment !== "delivery" || bag.length === 0 || !hasLocationInput) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setQuoteLoading(true);
@@ -187,14 +194,23 @@ export function CheckoutSheet() {
               quantity: line.quantity,
             })),
             area: form.area.trim(),
+            lat: hasPin ? form.lat : null,
+            lng: hasPin ? form.lng : null,
           }),
         });
         if (!response.ok) return;
         const json = (await response.json()) as {
+          awaitingDestination?: boolean;
           options?: QuotedDeliveryOption[];
           unavailable?: boolean;
           message?: string | null;
         };
+        if (json.awaitingDestination) {
+          setQuotedOptions(null);
+          setQuoteUnavailable(false);
+          setQuoteMessage(json.message ?? null);
+          return;
+        }
         const sorted = Array.isArray(json.options)
           ? [...json.options].sort(
               (a, b) => a.feeCents - b.feeCents || a.rawFeeCents - b.rawFeeCents || a.providerName.localeCompare(b.providerName),
@@ -213,14 +229,18 @@ export function CheckoutSheet() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [bag, bagQuoteKey, data.settings.slug, form.area, fulfillment]);
+  }, [bag, bagQuoteKey, data.settings.slug, form.area, form.lat, form.lng, fulfillment, hasLocationInput, hasPin]);
+
+  const effectiveQuotedOptions = hasLocationInput ? quotedOptions : null;
+  const effectiveQuoteUnavailable = hasLocationInput && quoteUnavailable;
+  const effectiveQuoteLoading = hasLocationInput && quoteLoading;
 
   const selectedQuotedOption = useMemo(
     () =>
-      quotedOptions?.find((opt) => opt.optionKey === deliveryOptionKey) ??
-      quotedOptions?.find((opt) => opt.providerId === deliveryProvider) ??
+      effectiveQuotedOptions?.find((opt) => opt.optionKey === deliveryOptionKey) ??
+      effectiveQuotedOptions?.find((opt) => opt.providerId === deliveryProvider) ??
       null,
-    [deliveryOptionKey, deliveryProvider, quotedOptions],
+    [deliveryOptionKey, deliveryProvider, effectiveQuotedOptions],
   );
 
   const selectedProvider = useMemo(
@@ -260,14 +280,19 @@ export function CheckoutSheet() {
     subtotal >= data.settings.freeDeliveryThresholdCents;
 
   let deliveryFeeCents = 0;
+  const awaitingDeliveryLocation = fulfillment === "delivery" && !hasLocationInput;
   if (fulfillment === "pickup") {
     deliveryFeeCents = 0;
   } else if (fulfillment === "mtaani") {
     deliveryFeeCents = selectedMtaaniPoint ? selectedMtaaniPoint.feeCents : 0;
+  } else if (awaitingDeliveryLocation) {
+    deliveryFeeCents = 0;
   } else if (fulfillment === "delivery" && selectedQuotedOption) {
     deliveryFeeCents = selectedQuotedOption.feeCents;
   } else if (fulfillment === "delivery" && usesCatalogueProviders) {
     deliveryFeeCents = selectedProvider ? (qualifiesFreeDoorstep ? 0 : (selectedProvider.feeCents ?? 0)) : 0;
+  } else if (fulfillment === "delivery" && !effectiveQuotedOptions) {
+    deliveryFeeCents = 0;
   } else {
     deliveryFeeCents = deliveryFeeFor(subtotal, fulfillment, data.settings);
   }
@@ -289,17 +314,16 @@ export function CheckoutSheet() {
     /^\S+@\S+\.\S+$/.test(form.email.trim()) &&
     Boolean(normalizeShopPhone(form.phone, data.settings.country));
 
-  const deliveryBlocked = fulfillment === "delivery" && quoteUnavailable;
+  const deliveryBlocked = fulfillment === "delivery" && effectiveQuoteUnavailable;
   const providerReady =
     fulfillment !== "delivery" ||
-    (!deliveryBlocked &&
-      (quotedOptions
-        ? quotedOptions.length === 0
+    (hasLocationInput &&
+      !deliveryBlocked &&
+      (effectiveQuotedOptions
+        ? effectiveQuotedOptions.length === 0
           ? false
           : Boolean(selectedQuotedOption)
-        : usesCatalogueProviders
-          ? Boolean(selectedProvider)
-          : eligibleProviders.length === 0 || Boolean(selectedProvider)));
+        : false));
   const locationReady = fulfillment !== "pickup" || locations.length === 0 || Boolean(pickupLocationId);
   const mtaaniReady = fulfillment !== "mtaani" || Boolean(selectedMtaaniPoint);
   const addressReady =
@@ -662,18 +686,24 @@ export function CheckoutSheet() {
               onChange={patchLocation}
               onClearCoords={() => patchLocation({ lat: null, lng: null })}
             />
-            {!usesCatalogueProviders ? (
+            {fulfillment === "delivery" && !hasLocationInput ? (
+              <p className="rounded-xl border border-line bg-canvas px-3 py-2.5 text-sm text-muted">
+                Enter your delivery area or pin your location to view available delivery providers and prices.
+              </p>
+            ) : null}
+
+            {!usesCatalogueProviders && hasLocationInput ? (
               <DeliveryEstimate configs={deliveryConfigs} destination={form.area} variant="checkout" />
             ) : null}
 
-            {fulfillment === "delivery" && quoteLoading ? (
+            {fulfillment === "delivery" && effectiveQuoteLoading ? (
               <p className="text-xs text-muted">Updating delivery quotes…</p>
             ) : null}
 
-            {fulfillment === "delivery" && quotedOptions && quotedOptions.length > 0 ? (
+            {fulfillment === "delivery" && hasLocationInput && effectiveQuotedOptions && effectiveQuotedOptions.length > 0 ? (
               <fieldset className="space-y-2 pt-1">
                 <legend className="text-sm font-medium">Delivery service</legend>
-                {quotedOptions.map((option) => {
+                {effectiveQuotedOptions.map((option) => {
                   const isSelected = selectedQuotedOption?.optionKey === option.optionKey;
                   return (
                     <label
@@ -709,6 +739,9 @@ export function CheckoutSheet() {
                             {option.feeCents === 0 ? "Free" : formatMoney(option.feeCents, currency)}
                           </span>
                         </div>
+                        {option.isEstimated && option.estimateReason ? (
+                          <p className="text-xs text-muted">{option.estimateReason}</p>
+                        ) : null}
                         {option.estimateLabel ? <p className="text-xs text-muted">{option.estimateLabel}</p> : null}
                         {option.instructions ? <p className="text-xs text-muted">{option.instructions}</p> : null}
                       </div>
@@ -717,66 +750,9 @@ export function CheckoutSheet() {
                 })}
                 {!providerReady ? <p className="text-sm text-sale">Choose a delivery service.</p> : null}
               </fieldset>
-            ) : fulfillment === "delivery" && !quotedOptions && eligibleProviders.length > 0 ? (
-              <fieldset className="space-y-2 pt-1">
-                <legend className="text-sm font-medium">Delivery provider</legend>
-                {[...eligibleProviders]
-                  .sort((a, b) => (a.feeCents ?? data.settings.deliveryFeeCents) - (b.feeCents ?? data.settings.deliveryFeeCents))
-                  .map((provider) => {
-                    const isSelected = deliveryProvider === provider.id;
-                    const baseFee = provider.feeCents ?? data.settings.deliveryFeeCents;
-                    const displayFee = qualifiesFreeDoorstep ? 0 : baseFee;
-                    const estimate =
-                      usesCatalogueProviders && provider.minDays !== undefined && provider.maxDays !== undefined
-                        ? providerEstimate(
-                            { minDays: provider.minDays, maxDays: provider.maxDays },
-                            estimateConfig,
-                            form.area,
-                            new Date(),
-                            data.settings.timezone,
-                          ).label
-                        : null;
-                    return (
-                      <label
-                        key={provider.id}
-                        className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm ${
-                          isSelected ? "border-ink bg-canvas" : "border-line"
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="delivery-provider"
-                          checked={isSelected}
-                          onChange={() => {
-                            setDeliveryProvider(provider.id);
-                            setDeliveryOptionKey(provider.id);
-                            setSaved(false);
-                            setError(null);
-                          }}
-                        />
-                        <ProviderLogo name={provider.name} logoPath={provider.logoPath} />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-baseline justify-between gap-2">
-                            <span className="font-medium">{provider.name}</span>
-                            <span className="font-medium">
-                              {usesCatalogueProviders
-                                ? displayFee === 0
-                                  ? "Free"
-                                  : formatMoney(displayFee, currency)
-                                : null}
-                            </span>
-                          </div>
-                          {estimate ? <p className="text-xs text-muted">{estimate}</p> : null}
-                          {provider.instructions ? <p className="text-xs text-muted">{provider.instructions}</p> : null}
-                        </div>
-                      </label>
-                    );
-                  })}
-                {!providerReady ? <p className="text-sm text-sale">Choose a delivery provider.</p> : null}
-              </fieldset>
             ) : null}
 
-            {fulfillment === "delivery" && (quoteUnavailable || (usesCatalogueProviders && !quotedOptions && eligibleProviders.length === 0)) ? (
+            {fulfillment === "delivery" && effectiveQuoteUnavailable ? (
               <p className="rounded-xl border border-sale/30 bg-white px-3 py-2.5 text-sm font-medium text-sale">
                 {quoteMessage || "Delivery quote unavailable"}
                 {pickupAvailable || mtaaniAvailable ? " — choose Store pickup or Pickup Mtaani instead." : ""}
@@ -820,6 +796,7 @@ export function CheckoutSheet() {
             delivery={deliveryFeeCents}
             total={total}
             fulfillment={fulfillment}
+            awaitingLocation={awaitingDeliveryLocation}
             providerName={
               selectedQuotedOption
                 ? `${selectedQuotedOption.providerName}${selectedQuotedOption.service && selectedQuotedOption.service !== "Standard" ? ` · ${selectedQuotedOption.service}` : ""}`
@@ -920,6 +897,7 @@ function Review({
   delivery,
   total,
   fulfillment,
+  awaitingLocation = false,
   providerName,
   mtaaniPoint,
   estimateLabel,
@@ -934,6 +912,7 @@ function Review({
   delivery: number;
   total: number;
   fulfillment: Fulfillment;
+  awaitingLocation?: boolean;
   providerName: string | null;
   mtaaniPoint: MtaaniPoint | null;
   estimateLabel: string | null;
@@ -960,7 +939,7 @@ function Review({
   return (
     <div className="mt-6 border-t border-line pt-5">
       <h3 className="text-2xl font-medium">Order Review</h3>
-      {estimateLabel && fulfillment === "delivery" ? (
+      {estimateLabel && fulfillment === "delivery" && !awaitingLocation ? (
         <p className="mt-2 text-xs text-muted">Estimated delivery: {estimateLabel}</p>
       ) : null}
       {fulfillment === "mtaani" && mtaaniPoint?.availabilityEstimate ? (
@@ -981,7 +960,10 @@ function Review({
       </ul>
       <div className="mt-4 space-y-1 text-sm">
         <p className="flex justify-between"><span>Subtotal</span><span>{formatMoney(subtotal, currency)}</span></p>
-        <p className="flex justify-between"><span>{feeLabel}</span><span>{delivery === 0 ? "Free" : formatMoney(delivery, currency)}</span></p>
+        <p className="flex justify-between">
+          <span>{feeLabel}</span>
+          <span>{awaitingLocation ? "Enter location" : delivery === 0 ? "Free" : formatMoney(delivery, currency)}</span>
+        </p>
         <p className="flex justify-between text-base font-medium">
           <span>
             Total{vatInclusive ? <span className="ml-2 text-xs font-normal text-muted">VAT inclusive</span> : null}

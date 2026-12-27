@@ -10,7 +10,11 @@ import {
   type DeliveryQuoteShopContext,
   type PricedBasketItem,
 } from "@/lib/delivery-pricing";
-import { enabledShopProviders, hasCatalogueProviderConfig } from "@/lib/delivery-providers";
+import {
+  enabledShopProviders,
+  hasCatalogueProviderConfig,
+  readShopProviders,
+} from "@/lib/delivery-providers";
 import { unitPriceCents } from "@/lib/pricing";
 import { CUSTOMS_SLUG, isPublicSubscription } from "@/lib/stores";
 
@@ -31,6 +35,8 @@ export async function buildShopQuoteContext(
     loadActiveZoneCards(settings.id),
   ]);
   const usesCatalogueProviders = hasCatalogueProviderConfig(settings.deliveryProviders, settings.country);
+  const allConfigured = usesCatalogueProviders ? readShopProviders(settings.deliveryProviders, settings.country) : [];
+  const disabledProviderIds = allConfigured.filter((p) => !p.enabled).map((p) => p.id);
   return {
     country: settings.country,
     currency: settings.currency,
@@ -44,6 +50,7 @@ export async function buildShopQuoteContext(
     packagingPresets: readPackagingPresets(settings.packagingPresets),
     deliveryEstimateConfig: readDeliveryEstimateConfig(settings.deliveryEstimateConfig, settings.timezone),
     providers: usesCatalogueProviders ? enabledShopProviders(settings.deliveryProviders, settings.country) : [],
+    disabledProviderIds,
     usesCatalogueProviders,
     rateCards,
     zoneCards,
