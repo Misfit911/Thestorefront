@@ -31,7 +31,6 @@ export function CardPaymentFields({
       mode: "payment" as const,
       amount: Math.max(amountCents, 1),
       currency: currency.toLowerCase(),
-      paymentMethodTypes: ["card"],
       appearance: { theme: "stripe" as const },
     }),
     [amountCents, currency],
