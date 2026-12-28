@@ -8,7 +8,7 @@ import { db } from "@/lib/db";
 import { orders } from "@/lib/db/schema";
 import { stkPush } from "@/lib/mpesa";
 import { getStoreBySlug } from "@/lib/db/queries";
-import { mpesaAccount } from "@/lib/shop-methods";
+import { cardAccount, mpesaAccount } from "@/lib/shop-methods";
 import { normalizeKePhone } from "@/lib/phone";
 import { eq } from "drizzle-orm";
 
@@ -25,6 +25,7 @@ export async function POST(request: Request) {
     const input = bodySchema.parse(await request.json());
     const store = await getStoreBySlug(input.storeSlug);
     if (store?.plan === "link") throw new OrderError("M-Pesa is not offered on this plan", 403);
+    if (store && cardAccount(store)) throw new OrderError("Pay with card to place this order", 400);
     const account = store ? mpesaAccount(store) : null;
     if (!account) throw new OrderError("M-Pesa is not configured for this shop", 503);
     const phone = normalizeKePhone(input.mpesaPhone);

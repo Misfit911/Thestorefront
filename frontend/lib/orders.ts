@@ -489,13 +489,14 @@ async function notifyOrderShops(orderId: string, emails: string[]) {
   }
 }
 
-async function customsNotifyEmails(orderId: string) {
+async function paidNotifyEmails(orderId: string) {
   const order = await getOrder(orderId);
   if (!order) return [];
   const [store] = await db.select().from(stores).where(eq(stores.id, order.storeId)).limit(1);
-  if (!store || store.slug !== CUSTOMS_SLUG) return [];
+  if (!store) return [];
   const emails = new Set<string>();
   if (store.email.trim()) emails.add(store.email.trim());
+  if (store.slug !== CUSTOMS_SLUG) return [...emails];
   const items = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId));
   for (const item of items) {
     if (!item.productId) continue;
@@ -633,7 +634,7 @@ export async function markPaid(orderId: string, extra: { mpesaReceipt?: string |
     await tx
       .update(orders)
       .set({
-        status: "paid",
+        status: current.paymentMethod === "card" ? "received" : "paid",
         statusDetail: null,
         inventoryHeld,
         ...(extra.mpesaReceipt ? { mpesaReceipt: extra.mpesaReceipt } : {}),
@@ -653,7 +654,7 @@ export async function markPaid(orderId: string, extra: { mpesaReceipt?: string |
   try {
     const receipt = await toReceipt(orderId);
     if (receipt) await sendOrderReceipt(receipt);
-    await notifyOrderShops(orderId, await customsNotifyEmails(orderId));
+    await notifyOrderShops(orderId, await paidNotifyEmails(orderId));
     for (const row of held.zeroed) {
       const line = held.items.find((item) => item.productId === row.productId);
       await recordSoldOut(held.storeId, row.productId, row.colorName, row.sizeLabel, line?.name ?? "A product");
@@ -664,10 +665,11 @@ export async function markPaid(orderId: string, extra: { mpesaReceipt?: string |
 }
 
 async function markPaidWithoutStock(orderId: string, detail: string, extra: { mpesaReceipt?: string | null; stripePaymentIntentId?: string }) {
+  const current = await getOrder(orderId);
   const updated = await db
     .update(orders)
     .set({
-      status: "paid",
+      status: current?.paymentMethod === "card" ? "received" : "paid",
       statusDetail: detail.slice(0, 300),
       inventoryHeld: false,
       ...(extra.mpesaReceipt ? { mpesaReceipt: extra.mpesaReceipt } : {}),
@@ -679,6 +681,7 @@ async function markPaidWithoutStock(orderId: string, detail: string, extra: { mp
   try {
     const receipt = await toReceipt(orderId);
     if (receipt) await sendOrderReceipt(receipt);
+    await notifyOrderShops(orderId, await paidNotifyEmails(orderId));
   } catch (error) {
     console.error("Receipt email failed", error);
   }
@@ -766,7 +769,8 @@ export async function confirmStripeOrder(orderId: string) {
   if (!order || !order.stripePaymentIntentId) throw new OrderError("Order not found", 404);
   if (order.status !== "pending") return order;
   const [shop] = await db.select().from(stores).where(eq(stores.id, order.storeId)).limit(1);
-  const stripe = getStripe(shop?.stripeSecretKey || undefined);
+  const secret = shop?.stripeSecretKey?.trim() || undefined;
+  const stripe = getStripe(secret);
   const intent = await stripe.paymentIntents.retrieve(order.stripePaymentIntentId);
   await applyStripePayment(order.id, stripeViewOf(intent));
   return getOrder(order.id);

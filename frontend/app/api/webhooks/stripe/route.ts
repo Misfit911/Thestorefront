@@ -1,4 +1,4 @@
-import { applyStripePayment, markFailed, stripeViewOf } from "@/lib/orders";
+import { confirmStripeOrder, markFailed } from "@/lib/orders";
 import { getStripe } from "@/lib/stripe";
 
 export const runtime = "nodejs";
@@ -15,7 +15,7 @@ export async function POST(request: Request) {
     if (event.type === "payment_intent.succeeded" || event.type === "payment_intent.canceled") {
       const intent = event.data.object;
       const orderId = intent.metadata?.orderId;
-      if (orderId) await applyStripePayment(orderId, stripeViewOf(intent));
+      if (orderId) await confirmStripeOrder(orderId);
     }
     if (event.type === "payment_intent.payment_failed") {
       const intent = event.data.object;

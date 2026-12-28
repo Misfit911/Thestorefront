@@ -25,6 +25,7 @@ import { ProviderLogo } from "@/components/storefront/ProviderLogo";
 import { IconChevron } from "@/components/storefront/icons";
 import { ProductPrice } from "@/components/storefront/price";
 import { BackLink } from "@/components/storefront/sheet";
+import { CardDetails, CardPaymentFields, useCardPayment } from "@/components/storefront/card-payment";
 import { useStore } from "@/components/storefront/context";
 
 type Fulfillment = "delivery" | "pickup" | "details" | "mtaani";
@@ -427,33 +428,69 @@ export function CheckoutSheet() {
     setError("Check the phone for the M-Pesa prompt. The order is confirmed after you approve it.");
   }
 
-  async function payCard() {
+  async function payCard(stripe: ReturnType<typeof useCardPayment>["stripe"], elements: ReturnType<typeof useCardPayment>["elements"]) {
     if (oversold || unavailable || !contactReady) return;
+    if (!stripe || !elements) {
+      setError("Card payment could not be started");
+      return;
+    }
     setBusy(true);
     setError(null);
+    const submitted = await elements.submit();
+    if (submitted.error) {
+      setBusy(false);
+      setError(submitted.error.message || "Enter the card details to pay");
+      return;
+    }
     const response = await fetch("/api/checkout/stripe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const json = (await response.json()) as { clientSecret?: string; publishableKey?: string; error?: string };
-    setBusy(false);
-    if (!response.ok || !json.clientSecret || !json.publishableKey) {
+    const json = (await response.json()) as { orderId?: string; clientSecret?: string; publishableKey?: string; error?: string };
+    if (!response.ok || !json.clientSecret || !json.orderId) {
+      setBusy(false);
       setError(json.error || "Card payment could not be started");
       return;
     }
-    const stripeJs = await import("@stripe/stripe-js");
-    const stripe = await stripeJs.loadStripe(json.publishableKey);
-    if (!stripe) {
-      setError("Card payment could not be started");
-      return;
-    }
     const result = await stripe.confirmPayment({
+      elements,
       clientSecret: json.clientSecret,
-      confirmParams: { return_url: window.location.href },
+      confirmParams: {
+        return_url: window.location.href,
+        payment_method_data: {
+          billing_details: {
+            name: form.fullName.trim(),
+            email: form.email.trim(),
+            phone: form.phone.trim(),
+          },
+        },
+      },
       redirect: "if_required",
     });
-    if (result.error) setError(result.error.message || "The card was declined");
+    if (result.error) {
+      setBusy(false);
+      setError(result.error.message || "The card was declined");
+      return;
+    }
+    const paid = result.paymentIntent?.status === "succeeded" || result.paymentIntent?.status === "processing";
+    if (!paid) {
+      setBusy(false);
+      setError("Card payment has not been completed");
+      return;
+    }
+    const confirmed = await fetch("/api/checkout/stripe/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orderId: json.orderId, paymentIntentId: result.paymentIntent?.id, email: form.email.trim() }),
+    });
+    const receipt = (await confirmed.json()) as OrderReceipt & { error?: string };
+    setBusy(false);
+    if (!confirmed.ok || (receipt.status !== "received" && receipt.status !== "paid")) {
+      setError(receipt.error || "The card payment went through, but the order could not be confirmed. Refresh this page.");
+      return;
+    }
+    finish(receipt);
   }
 
   async function placeOrder() {
@@ -745,6 +782,12 @@ export function CheckoutSheet() {
                         {option.zoneMatch === "nearest" && option.zone ? (
                           <p className="text-xs text-muted">Nearest covered zone: {option.zone}</p>
                         ) : null}
+                        {option.weightAssumed ? (
+                          <p className="text-xs text-muted">Estimated item weight used for this quote</p>
+                        ) : null}
+                        {option.topBandApplied ? (
+                          <p className="text-xs text-muted">Top band rate applied for heavier parcel</p>
+                        ) : null}
                         {option.estimateLabel ? <p className="text-xs text-muted">{option.estimateLabel}</p> : null}
                         {option.instructions ? <p className="text-xs text-muted">{option.instructions}</p> : null}
                       </div>
@@ -794,26 +837,53 @@ export function CheckoutSheet() {
       {/* Step 3: Order review and configured payments */}
       <div className="px-5 pb-6">
         {reviewOpen ? (
-          <Review
-            subtotal={subtotal}
-            delivery={deliveryFeeCents}
-            total={total}
-            fulfillment={fulfillment}
-            awaitingLocation={awaitingDeliveryLocation}
-            providerName={
-              selectedQuotedOption
-                ? `${selectedQuotedOption.providerName}${selectedQuotedOption.service && selectedQuotedOption.service !== "Standard" ? ` · ${selectedQuotedOption.service}` : ""}`
-                : (selectedProvider?.name ?? null)
-            }
-            mtaaniPoint={selectedMtaaniPoint}
-            estimateLabel={selectedQuotedOption?.estimateLabel ?? selectedProviderEstimateLabel}
-            vatInclusive={vatInclusive}
-            busy={busy || oversold || unavailable || deliveryBlocked}
-            placeOrderRef={placeOrderButtonRef}
-            onBuy={() => void placeOrder()}
-            onMpesa={data.payments.mpesa ? () => void payMpesa() : null}
-            onCard={data.payments.stripe ? () => void payCard() : null}
-          />
+          data.payments.stripe && data.payments.stripePublishableKey ? (
+            <CardPaymentFields
+              publishableKey={data.payments.stripePublishableKey}
+              amountCents={total}
+              currency={currency}
+            >
+              <CardReview
+                subtotal={subtotal}
+                delivery={deliveryFeeCents}
+                total={total}
+                fulfillment={fulfillment}
+                awaitingLocation={awaitingDeliveryLocation}
+                providerName={
+                  selectedQuotedOption
+                    ? `${selectedQuotedOption.providerName}${selectedQuotedOption.service && selectedQuotedOption.service !== "Standard" ? ` · ${selectedQuotedOption.service}` : ""}`
+                    : (selectedProvider?.name ?? null)
+                }
+                mtaaniPoint={selectedMtaaniPoint}
+                estimateLabel={selectedQuotedOption?.estimateLabel ?? selectedProviderEstimateLabel}
+                vatInclusive={vatInclusive}
+                billing={{ name: form.fullName.trim(), email: form.email.trim(), phone: form.phone.trim() }}
+                busy={busy || oversold || unavailable || deliveryBlocked}
+                placeOrderRef={placeOrderButtonRef}
+                onCard={(stripe, elements) => void payCard(stripe, elements)}
+              />
+            </CardPaymentFields>
+          ) : (
+            <Review
+              subtotal={subtotal}
+              delivery={deliveryFeeCents}
+              total={total}
+              fulfillment={fulfillment}
+              awaitingLocation={awaitingDeliveryLocation}
+              providerName={
+                selectedQuotedOption
+                  ? `${selectedQuotedOption.providerName}${selectedQuotedOption.service && selectedQuotedOption.service !== "Standard" ? ` · ${selectedQuotedOption.service}` : ""}`
+                  : (selectedProvider?.name ?? null)
+              }
+              mtaaniPoint={selectedMtaaniPoint}
+              estimateLabel={selectedQuotedOption?.estimateLabel ?? selectedProviderEstimateLabel}
+              vatInclusive={vatInclusive}
+              busy={busy || oversold || unavailable || deliveryBlocked}
+              placeOrderRef={placeOrderButtonRef}
+              onBuy={() => void placeOrder()}
+              onMpesa={data.payments.mpesa ? () => void payMpesa() : null}
+            />
+          )
         ) : null}
         {error ? <p className="mt-4 text-sm text-sale">{error}</p> : null}
         {unavailable ? <p className="mt-4 text-sm text-sale">Remove unavailable items from your bag before placing the order.</p> : null}
@@ -907,7 +977,6 @@ function Review({
   vatInclusive,
   onBuy,
   onMpesa,
-  onCard,
   busy,
   placeOrderRef,
 }: {
@@ -922,7 +991,6 @@ function Review({
   vatInclusive: boolean;
   onBuy: () => void;
   onMpesa: (() => void) | null;
-  onCard: (() => void) | null;
   busy: boolean;
   placeOrderRef: React.RefObject<HTMLButtonElement | null>;
 }) {
@@ -989,11 +1057,102 @@ function Review({
           Pay with M-Pesa
         </button>
       ) : null}
-      {onCard ? (
-        <button type="button" disabled={busy} onClick={onCard} className="mt-3 w-full rounded-full border border-ink py-3.5 disabled:opacity-50">
-          Pay with card
-        </button>
+    </div>
+  );
+}
+
+function CardReview({
+  subtotal,
+  delivery,
+  total,
+  fulfillment,
+  awaitingLocation = false,
+  providerName,
+  mtaaniPoint,
+  estimateLabel,
+  vatInclusive,
+  billing,
+  onCard,
+  busy,
+  placeOrderRef,
+}: {
+  subtotal: number;
+  delivery: number;
+  total: number;
+  fulfillment: Fulfillment;
+  awaitingLocation?: boolean;
+  providerName: string | null;
+  mtaaniPoint: MtaaniPoint | null;
+  estimateLabel: string | null;
+  vatInclusive: boolean;
+  billing: { name: string; email: string; phone: string };
+  onCard: (
+    stripe: ReturnType<typeof useCardPayment>["stripe"],
+    elements: ReturnType<typeof useCardPayment>["elements"],
+  ) => void;
+  busy: boolean;
+  placeOrderRef: React.RefObject<HTMLButtonElement | null>;
+}) {
+  const { bag, data, member } = useStore();
+  const { stripe, elements } = useCardPayment();
+  const signedIn = Boolean(member);
+  const currency = data.settings.currency === "GBP" ? "GBP" : "KES";
+  const membersPrompt = !signedIn && bag.some((line) => data.products.find((product) => product.id === line.productId)?.membersOnly);
+  const feeLabel =
+    fulfillment === "pickup"
+      ? "Store pickup"
+      : fulfillment === "mtaani"
+        ? `Pickup Mtaani${mtaaniPoint ? ` (${mtaaniPoint.name})` : ""}`
+        : providerName
+          ? `Delivery (${providerName})`
+          : "Delivery";
+
+  return (
+    <div className="mt-6 border-t border-line pt-5">
+      <h3 className="text-2xl font-medium">Order Review</h3>
+      {estimateLabel && fulfillment === "delivery" && !awaitingLocation ? (
+        <p className="mt-2 text-xs text-muted">Estimated delivery: {estimateLabel}</p>
       ) : null}
+      {fulfillment === "mtaani" && mtaaniPoint?.availabilityEstimate ? (
+        <p className="mt-2 text-xs text-muted">Estimated availability: {mtaaniPoint.availabilityEstimate}</p>
+      ) : null}
+      <ul className="mt-4 space-y-3 text-sm">
+        {bag.map((line) => {
+          const product = data.products.find((item) => item.id === line.productId);
+          return (
+            <li key={line.key} className="flex justify-between gap-3">
+              <span>
+                {product?.name ?? "Item"} × {line.quantity}
+              </span>
+              {product ? <ProductPrice product={product} member={signedIn} quantity={line.quantity} /> : <span />}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="mt-4 space-y-1 text-sm">
+        <p className="flex justify-between"><span>Subtotal</span><span>{formatMoney(subtotal, currency)}</span></p>
+        <p className="flex justify-between">
+          <span>{feeLabel}</span>
+          <span>{awaitingLocation ? "Enter location" : delivery === 0 ? "Free" : formatMoney(delivery, currency)}</span>
+        </p>
+        <p className="flex justify-between text-base font-medium">
+          <span>
+            Total{vatInclusive ? <span className="ml-2 text-xs font-normal text-muted">VAT inclusive</span> : null}
+          </span>
+          <span>{formatMoney(total, currency)}</span>
+        </p>
+      </div>
+      <CardDetails billing={billing} />
+      <button
+        ref={placeOrderRef}
+        type="button"
+        disabled={busy || !stripe || !elements}
+        onClick={() => onCard(stripe, elements)}
+        className="mt-5 w-full rounded-full bg-ink py-3.5 text-canvas focus:outline-2 focus:outline-offset-2 focus:outline-ink disabled:opacity-50"
+      >
+        {busy ? "Paying…" : "Pay with card"}
+      </button>
+      {membersPrompt ? <p className="mt-2 text-xs text-muted">claim members&apos; only price discount by signing in</p> : null}
     </div>
   );
 }

@@ -1,6 +1,8 @@
 
 @import "tailwindcss";
-@plugin "daisyui";
+@plugin "daisyui" {
+  logs: false;
+}
 @import "daisyui/utilities/glass.css";
 @import "daisyui/components/aura.css";
 

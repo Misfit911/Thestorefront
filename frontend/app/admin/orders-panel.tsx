@@ -208,7 +208,7 @@ export function OrdersPanel({ storeId = null, showStore = false }: { storeId?: s
               <article key={order.id} className="border-t border-line pt-4 text-sm leading-6">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <p className="flex flex-wrap items-center gap-2 font-medium">
-                    {order.status === "placed" || (isService && order.status === "pending") ? (
+                    {order.status === "placed" || (order.status === "received" && order.paymentMethod === "card") || (isService && order.status === "pending") ? (
                       <span className="inline-block h-2.5 w-2.5 rounded-full bg-sale" aria-label={isService ? "Pending booking" : "New order"} />
                     ) : null}
                     {order.orderNumber}

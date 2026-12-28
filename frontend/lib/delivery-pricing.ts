@@ -150,6 +150,8 @@ export type QuotedDeliveryOption = {
   estimateReason: string | null;
   zoneMatch?: "exact" | "nearest" | null;
   nearestZoneDistanceKm?: number | null;
+  weightAssumed?: boolean;
+  topBandApplied?: boolean;
   breakdown: DeliveryPriceBreakdown | null;
   minDays: number;
   maxDays: number;
@@ -271,23 +273,37 @@ export function selectPackagingPreset(
   return presets.find((p) => p.isDefault) ?? presets[0] ?? null;
 }
 
-/** Calculates parcel actual weight across basket items + packaging. Returns null if any item lacks weight. */
+/** Conservative weight used for items whose product/variant has no recorded shipping weight. */
+export const DEFAULT_ASSUMED_ITEM_WEIGHT_KG = 1;
+/** Maximum parcel weight charged at a card's top band when the band has no extra_per_kg rate. */
+export const MAX_TOP_BAND_WEIGHT_KG = 20;
+
+/** Calculates parcel actual weight across basket items + packaging. Returns null if any item lacks weight and no assumption is supplied. */
 export function calculateParcelActualWeight(
   items: PricedBasketItem[],
   packagingWeightKg: number | null,
-): { actualWeightKg: number | null; missingWeight: boolean } {
-  if (items.length === 0) return { actualWeightKg: null, missingWeight: true };
+  assumedItemWeightKg?: number | null,
+): { actualWeightKg: number | null; missingWeight: boolean; assumedWeight: boolean } {
+  if (items.length === 0) return { actualWeightKg: null, missingWeight: true, assumedWeight: false };
+  const fallback =
+    typeof assumedItemWeightKg === "number" && Number.isFinite(assumedItemWeightKg) && assumedItemWeightKg >= 0
+      ? assumedItemWeightKg
+      : null;
   let total = 0;
+  let assumedWeight = false;
   for (const item of items) {
     const resolved = resolveItemShipping(item.product, item.variant);
-    if (resolved.weightKg === null) {
-      return { actualWeightKg: null, missingWeight: true };
-    }
     const qty = Math.max(1, Math.floor(item.quantity));
+    if (resolved.weightKg === null) {
+      if (fallback === null) return { actualWeightKg: null, missingWeight: true, assumedWeight: false };
+      assumedWeight = true;
+      total += fallback * qty;
+      continue;
+    }
     total += resolved.weightKg * qty;
   }
   const pkg = finiteNonNegOrNull(packagingWeightKg) ?? 0;
-  return { actualWeightKg: roundWeight(total + pkg), missingWeight: false };
+  return { actualWeightKg: roundWeight(total + pkg), missingWeight: false, assumedWeight };
 }
 
 function roundWeight(value: number): number {
@@ -757,7 +773,11 @@ export function quoteDeliveryOptions(input: {
   const presetDimensions: ShippingDimensions | null = preset
     ? { lengthCm: preset.lengthCm, widthCm: preset.widthCm, heightCm: preset.heightCm }
     : null;
-  const { actualWeightKg, missingWeight } = calculateParcelActualWeight(items, packagingWeightKg);
+  const { actualWeightKg, missingWeight, assumedWeight } = calculateParcelActualWeight(
+    items,
+    packagingWeightKg,
+    DEFAULT_ASSUMED_ITEM_WEIGHT_KG,
+  );
   const todayYmd = todayYmdInTz(now, shop.timezone);
   const destinationText = [destination.area, destination.town, destination.county, destination.postcode]
     .map((v) => (v ?? "").trim())
@@ -857,6 +877,8 @@ export function quoteDeliveryOptions(input: {
           estimateReason: reason,
           zoneMatch: null,
           nearestZoneDistanceKm: null,
+          weightAssumed: assumedWeight,
+          topBandApplied: false,
           breakdown: null,
           minDays,
           maxDays,
@@ -916,8 +938,30 @@ export function quoteDeliveryOptions(input: {
         const chargeableWeightKg =
           volumetricWeightKg !== null ? Math.max(actualWeightKg, volumetricWeightKg) : actualWeightKg;
 
-        const bandMatch = pickServiceBand(serviceRows, chargeableWeightKg, todayYmd);
-        if (!bandMatch) continue;
+        let bandMatch = pickServiceBand(serviceRows, chargeableWeightKg, todayYmd);
+        let topBandApplied = false;
+        // A heavier multi-item parcel should stay on the card's top band (up to a safety cap)
+        // rather than dropping to the shop's flat default fee when no extra-per-kg rate exists.
+        if (!bandMatch) {
+          const top = serviceRows
+            .filter((row) => isEffective(row, todayYmd))
+            .reduce<RateBandRow | null>((acc, row) => {
+              if (!acc) return row;
+              if (row.maxWeightKg > acc.maxWeightKg) return row;
+              if (row.maxWeightKg === acc.maxWeightKg && (row.effectiveFrom ?? "") > (acc.effectiveFrom ?? "")) return row;
+              return acc;
+            }, null);
+          if (
+            top &&
+            chargeableWeightKg > top.maxWeightKg &&
+            chargeableWeightKg <= Math.min(MAX_TOP_BAND_WEIGHT_KG, top.maxWeightKg * 2)
+          ) {
+            bandMatch = { row: top, extraWeightKg: 0 };
+            topBandApplied = true;
+          } else {
+            continue;
+          }
+        }
         const matchedRow = bandMatch.row;
 
         // Enforce size limits using preset dimensions if available.
@@ -971,6 +1015,8 @@ export function quoteDeliveryOptions(input: {
           estimateReason: null,
           zoneMatch,
           nearestZoneDistanceKm: nearest?.distanceKm ?? null,
+          weightAssumed: assumedWeight,
+          topBandApplied,
           breakdown,
           minDays,
           maxDays,
@@ -1018,6 +1064,8 @@ export function quoteDeliveryOptions(input: {
         estimateReason: "Flat shop fee",
         zoneMatch: null,
         nearestZoneDistanceKm: null,
+        weightAssumed: assumedWeight,
+        topBandApplied: false,
         breakdown: null,
         minDays,
         maxDays,

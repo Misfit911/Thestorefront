@@ -20,9 +20,12 @@ export async function POST(request: Request) {
         : null;
     if (!order) throw new OrderError("Order not found", 404);
     if (body.email && !emailMatches(order.email, body.email)) throw new OrderError("Order not found", 404);
-    await confirmStripeOrder(order.id);
+    const confirmed = await confirmStripeOrder(order.id);
     const receipt = await toReceipt(order.id);
     if (!receipt) throw new OrderError("Order not found", 404);
+    if (receipt.status !== "received" && receipt.status !== "paid") {
+      throw new OrderError(confirmed?.statusDetail || "Card payment has not been completed", 402);
+    }
     return Response.json(receipt);
   } catch (error) {
     return jsonError(error);

@@ -686,3 +686,126 @@ test("quoteDeliveryOptions prices an unlisted area using the nearest rate-card z
   assert.ok(quote.options[0].breakdown !== null);
 });
 
+test("multi-item basket keeps rate-card pricing even when an item has no recorded weight", () => {
+  const zoneCard = makeZoneCard("g4s", [
+    { provider: "g4s", country: "KE", county: "", townOrPostcodePrefix: "Eldoret", destinationZone: "Eldoret", isRemote: false },
+  ]);
+  const rateCard = makeRateCard("g4s", [
+    {
+      provider: "g4s",
+      service: "Parcel",
+      originZone: null,
+      destinationZone: "Eldoret",
+      minWeightKg: 0,
+      maxWeightKg: 5,
+      basePriceCents: 45_600,
+      extraPerKgCents: 6_500,
+      fuelSurchargePct: null,
+      remoteSurchargeCents: null,
+      vatIncluded: true,
+      currency: "KES",
+      maxLengthCm: null,
+      maxLengthGirthCm: null,
+      volumetricDivisor: null,
+      minDays: 1,
+      maxDays: 2,
+      effectiveFrom: null,
+      sourceUrl: null,
+    },
+  ]);
+  const shop = baseShop({
+    providers: [
+      {
+        id: "g4s",
+        name: "G4S Courier",
+        logoPath: "",
+        enabled: true,
+        feeCents: 45_000,
+        minDays: 2,
+        maxDays: 4,
+        zones: [],
+        displayOrder: 0,
+        instructions: "",
+      },
+    ],
+    rateCards: [rateCard],
+    zoneCards: [zoneCard],
+  });
+  const quote = quoteDeliveryOptions({
+    shop,
+    items: [
+      { productId: "p1", quantity: 1, product: { weightKg: 0.5 } },
+      { productId: "p2", quantity: 1, product: { weightKg: null } },
+    ],
+    subtotalCents: 100_000,
+    destination: { country: "KE", area: "Eldoret" },
+  });
+  assert.equal(quote.unavailable, false);
+  assert.equal(quote.options.length, 1);
+  assert.equal(quote.options[0].isEstimated, false);
+  assert.equal(quote.options[0].weightAssumed, true);
+  assert.equal(quote.options[0].actualWeightKg, 1.7); // 0.5 + 1 assumed + 0.2 packaging
+  assert.equal(quote.options[0].feeCents, 50_600);
+});
+
+test("multi-item basket above the top weight band stays on the rate card instead of default fee", () => {
+  const zoneCard = makeZoneCard("fargo", [
+    { provider: "fargo", country: "KE", county: "", townOrPostcodePrefix: "Nakuru", destinationZone: "Nakuru", isRemote: false },
+  ]);
+  const rateCard = makeRateCard("fargo", [
+    {
+      provider: "fargo",
+      service: "Parcel",
+      originZone: null,
+      destinationZone: "Nakuru",
+      minWeightKg: 0,
+      maxWeightKg: 5,
+      basePriceCents: 36_000,
+      extraPerKgCents: null,
+      fuelSurchargePct: null,
+      remoteSurchargeCents: null,
+      vatIncluded: true,
+      currency: "KES",
+      maxLengthCm: null,
+      maxLengthGirthCm: null,
+      volumetricDivisor: null,
+      minDays: 1,
+      maxDays: 2,
+      effectiveFrom: null,
+      sourceUrl: null,
+    },
+  ]);
+  const shop = baseShop({
+    providers: [
+      {
+        id: "fargo",
+        name: "Fargo",
+        logoPath: "",
+        enabled: true,
+        feeCents: 45_000,
+        minDays: 1,
+        maxDays: 2,
+        zones: [],
+        displayOrder: 0,
+        instructions: "",
+      },
+    ],
+    rateCards: [rateCard],
+    zoneCards: [zoneCard],
+  });
+  const quote = quoteDeliveryOptions({
+    shop,
+    items: [
+      { productId: "p1", quantity: 3, product: { weightKg: 2 } },
+      { productId: "p2", quantity: 1, product: { weightKg: 1 } },
+    ],
+    subtotalCents: 100_000,
+    destination: { country: "KE", area: "Nakuru" },
+  });
+  assert.equal(quote.unavailable, false);
+  assert.equal(quote.options.length, 1);
+  assert.equal(quote.options[0].isEstimated, false);
+  assert.equal(quote.options[0].topBandApplied, true);
+  assert.equal(quote.options[0].feeCents, 41_000); // 36,000 + 5,000 handling
+});
+

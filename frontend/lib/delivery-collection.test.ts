@@ -172,7 +172,7 @@ test("country catalogues return exact KE and UK providers with no leakage", () =
   const gb = providerCatalogueForCountry("GB").map((p) => p.id);
   const uk = providerCatalogueForCountry("UK").map((p) => p.id);
 
-  assert.deepEqual(ke, ["fargo", "g4s", "posta-kenya", "dhl-express", "siginon"]);
+  assert.deepEqual(ke, ["fargo", "g4s", "posta-kenya", "dhl-express", "siginon", "easy-coach", "modern-coast"]);
   assert.deepEqual(gb, ["royal-mail", "evri", "dpd", "inpost", "parcelforce"]);
   assert.deepEqual(uk, gb);
   assert.deepEqual(providerCatalogueForCountry("US"), []);
@@ -527,7 +527,7 @@ test("bagDeliveryNote builds dynamic copy with no hardcoded Nairobi timings", ()
     deliveryEstimateConfig: KE_ESTIMATE_CONFIG,
     subtotalCents: 100000,
   });
-  assert.match(before, /Delivery from KES 350/);
+  assert.match(before, /Tracked delivery from KES 350/);
   assert.match(before, /Free doorstep delivery on orders of KES 5,000 or more/);
   assert.match(before, /Kisumu delivery takes/);
   assert.doesNotMatch(before, /Nairobi/);

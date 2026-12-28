@@ -273,7 +273,7 @@ test("help answers use the live delivery fee, pickup, and refund window", async 
   };
   const guide = helpGuide(settings);
   assert.match(guide.welcome, /Welcome to Nike Nairobi/);
-  assert.match(guide.welcome, /M-Pesa/);
+  assert.match(guide.welcome, /paying electronically or with cash/);
   const joined = guide.items.map((item) => `${item.question} ${item.answer}`).join("\n");
   assert.match(joined, /KES 450/);
   assert.match(joined, /KES 15,000/);
@@ -285,7 +285,7 @@ test("help answers use the live delivery fee, pickup, and refund window", async 
 test("member welcome and order emails use the right copy", async () => {
   const { welcomeEmail, orderReceiptEmail, orderStatusEmail } = await import("./email-templates");
   const welcome = welcomeEmail({ to: "member@example.com", fullName: "Ada Khan" });
-  assert.match(welcome.subject, /Community of Custom Kenya Members/);
+  assert.match(welcome.subject, /Community of Customs KE Members/);
   assert.match(welcome.html, /now a Member/);
   const receipt = orderReceiptEmail({
     orderId: "1",

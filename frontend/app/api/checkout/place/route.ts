@@ -5,6 +5,7 @@ import { currentMember } from "@/lib/members";
 import { withIdempotency } from "@/lib/commerce/idempotency";
 import { getStoreBySlug } from "@/lib/db/queries";
 import { createPlacedOrder, OrderError, toReceipt } from "@/lib/orders";
+import { cardAccount } from "@/lib/shop-methods";
 
 export const runtime = "nodejs";
 
@@ -18,6 +19,7 @@ export async function POST(request: Request) {
     const member = await currentMember(input.storeSlug);
     const store = await getStoreBySlug(input.storeSlug);
     if (!store) throw new OrderError("The store is not ready for checkout", 503);
+    if (cardAccount(store)) throw new OrderError("Pay with card to place this order", 400);
     const key = input.idempotencyKey || request.headers.get("idempotency-key") || "";
     const result = await withIdempotency<Record<string, unknown>>({
       key,

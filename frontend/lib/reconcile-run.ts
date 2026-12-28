@@ -1,10 +1,12 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/index";
 import { orders } from "@/lib/db/schema";
+import { getStoreById } from "@/lib/db/queries";
 import { applyMpesaPayment, applyStripePayment, stripeViewOf } from "@/lib/orders";
 import { mpesaConfigured, stkQuery } from "@/lib/mpesa";
 import { mpesaOutcome } from "@/lib/mpesa";
 import { readPaymentReadiness, type ReconcileAction } from "@/lib/reconcile";
+import { cardAccount } from "@/lib/shop-methods";
 import { stripeConfigured, getStripe } from "@/lib/stripe";
 
 export type ReconcileRow = {
@@ -20,7 +22,9 @@ export async function reconcilePendingPayments() {
   const rows: ReconcileRow[] = [];
   for (const order of pending) {
     if (order.paymentMethod === "card" && order.stripePaymentIntentId) {
-      if (!stripeConfigured()) {
+      const shop = await getStoreById(order.storeId);
+      const card = shop ? cardAccount(shop) : null;
+      if (!card && !stripeConfigured()) {
         rows.push({
           orderNumber: order.orderNumber,
           provider: "card",
@@ -30,7 +34,7 @@ export async function reconcilePendingPayments() {
         continue;
       }
       try {
-        const intent = await getStripe().paymentIntents.retrieve(order.stripePaymentIntentId);
+        const intent = await getStripe(card?.secret).paymentIntents.retrieve(order.stripePaymentIntentId);
         const decision = await applyStripePayment(order.id, stripeViewOf(intent));
         rows.push({ orderNumber: decision.orderNumber || order.orderNumber, provider: "card", action: decision.action, detail: decision.detail });
       } catch (error) {

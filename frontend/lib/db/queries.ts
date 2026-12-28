@@ -1,7 +1,7 @@
 import { openInstagramUserId } from "@/lib/commerce/instagram";
 import { logStudioError } from "@/lib/commerce/errors";
 import { unstable_cache } from "next/cache";
-import { and, asc, count, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/lib/db/index";
 import {
   categories,
@@ -605,9 +605,8 @@ export async function listUnseenStockAlerts(storeId?: string | null) {
 }
 
 export async function countPlacedOrders(storeId?: string | null) {
-  const where = storeId
-    ? and(eq(orders.status, "placed"), eq(orders.storeId, storeId))
-    : eq(orders.status, "placed");
+  const incoming = or(eq(orders.status, "placed"), and(eq(orders.status, "received"), eq(orders.paymentMethod, "card")));
+  const where = storeId ? and(incoming, eq(orders.storeId, storeId)) : incoming;
   const [row] = await db.select({ value: count() }).from(orders).where(where);
   return Number(row?.value ?? 0);
 }

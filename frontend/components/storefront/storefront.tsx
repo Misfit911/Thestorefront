@@ -202,7 +202,7 @@ function Shell() {
       body: JSON.stringify({ paymentIntentId: intent }),
     }).then(async (response) => {
       const receipt = await response.json();
-      if (response.ok && receipt.status === "paid") {
+      if (response.ok && (receipt.status === "paid" || receipt.status === "received")) {
         store.clearBag();
         store.rememberOrder({ orderId: receipt.orderId, orderNumber: receipt.orderNumber, email: receipt.email });
         store.showSuccess(receipt);
