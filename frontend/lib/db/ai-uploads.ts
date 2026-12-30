@@ -433,23 +433,23 @@ export async function markUploadReady(sessionId: string) {
 }
 
 export async function findSessionImageByKey(key: string) {
+  const columns = {
+    sessionId: aiUploadImages.sessionId,
+    storageKey: aiUploadImages.storageKey,
+    thumbKey: aiUploadImages.thumbKey,
+    storeId: aiUploadSessions.storeId,
+  };
   const [image] = await db
-    .select({
-      sessionId: aiUploadImages.sessionId,
-      storageKey: aiUploadImages.storageKey,
-      thumbKey: aiUploadImages.thumbKey,
-    })
+    .select(columns)
     .from(aiUploadImages)
+    .innerJoin(aiUploadSessions, eq(aiUploadImages.sessionId, aiUploadSessions.id))
     .where(eq(aiUploadImages.storageKey, key))
     .limit(1);
   if (image) return image;
   const [thumb] = await db
-    .select({
-      sessionId: aiUploadImages.sessionId,
-      storageKey: aiUploadImages.storageKey,
-      thumbKey: aiUploadImages.thumbKey,
-    })
+    .select(columns)
     .from(aiUploadImages)
+    .innerJoin(aiUploadSessions, eq(aiUploadImages.sessionId, aiUploadSessions.id))
     .where(eq(aiUploadImages.thumbKey, key))
     .limit(1);
   return thumb ?? null;

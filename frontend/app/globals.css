@@ -255,3 +255,13 @@ summary::-webkit-details-marker {
   box-shadow: 0 0 0 1px var(--color-sale);
 }
 
+.stripe-mount,
+.stripe-mount > div,
+.stripe-mount .StripeElement,
+.stripe-mount iframe,
+.stripe-mount [class*="Elements"],
+.stripe-mount [class*="PaymentElement"] {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+}

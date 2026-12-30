@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { eq } from "drizzle-orm";
 import { readStaffContext, type StaffContext } from "@/lib/ai-studio/guard";
 import { canGenerate, canSaveGeneratedProduct } from "@/lib/ai-studio/roles";
@@ -21,7 +22,7 @@ function normalizeSlug(raw: string): string | null {
   }
 }
 
-export async function requireCommerce(
+export const requireCommerce = cache(async function requireCommerce(
   rawSlug: string,
 ): Promise<
   | { ok: true; gate: CommerceGate; store: NonNullable<Awaited<ReturnType<typeof getStoreBySlug>>> }
@@ -45,7 +46,7 @@ export async function requireCommerce(
     }
     return { ok: false, status: 500, error: "Could not verify shop access right now." };
   }
-}
+});
 
 export async function shopCapacity(storeId: string, plan: string) {
   const rows = await db.select({ active: products.active }).from(products).where(eq(products.storeId, storeId));

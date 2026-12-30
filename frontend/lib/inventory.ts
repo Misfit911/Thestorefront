@@ -6,7 +6,7 @@ import { applyReservation, mergeDemand, type DemandLine } from "@/lib/stock";
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export async function takeStock(tx: Tx, lines: DemandLine[]) {
-  const zeroed: { productId: string; colorName: string; sizeLabel: string }[] = [];
+  const zeroed: { productId: string; colorName: string; sizeLabel: string; quantity: number }[] = [];
   for (const line of mergeDemand(lines)) {
     const colorName = (line.color ?? "").trim();
     const sizeLabel = (line.size ?? "").trim();
@@ -33,8 +33,8 @@ export async function takeStock(tx: Tx, lines: DemandLine[]) {
       };
     }
     await tx.update(productInventory).set({ quantity: reserved.next }).where(eq(productInventory.id, row.id));
-    if (reserved.next === 0) {
-      zeroed.push({ productId: line.productId, colorName, sizeLabel });
+    if (reserved.next <= 2) {
+      zeroed.push({ productId: line.productId, colorName, sizeLabel, quantity: reserved.next });
     }
   }
   return { ok: true as const, zeroed };

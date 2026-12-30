@@ -4,6 +4,7 @@ import { isPlanId, trialEndFrom } from "@/lib/plans";
 import { isValidStoreSlug, slugifyName } from "@/lib/stores";
 import { safeWebUrl } from "@/lib/web-url";
 import { seedStoreContent } from "@/lib/db/store-content";
+import { ensureDefaultDeliveryCards } from "@/lib/db/delivery-cards";
 import { writeThemeFile } from "@/lib/theme-file";
 import { db } from "@/lib/db/index";
 import { storeApplications, stores } from "@/lib/db/schema";
@@ -94,5 +95,7 @@ export async function createStoreFromApplication(applicationId: string, password
     .where(and(eq(storeApplications.id, applicationId), eq(storeApplications.status, "pending")));
   await writeThemeFile(slug);
   await seedStoreContent(id);
+  const [created] = await db.select({ country: stores.country }).from(stores).where(eq(stores.id, id)).limit(1);
+  await ensureDefaultDeliveryCards(id, created?.country).catch((error) => console.error("Default delivery cards failed", error));
   return { id, slug, note: social };
 }

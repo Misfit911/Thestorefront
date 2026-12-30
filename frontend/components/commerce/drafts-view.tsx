@@ -198,7 +198,7 @@ function renameImages(images: ReviewImage[], previous: { name: string }[], next:
   });
 }
 
-function productPayload(id: string, draft: CommerceDraft, images: ReviewImage[], kept: Kept, catalogue: ReviewCatalogue[], active: boolean) {
+function productPayload(id: string, draft: CommerceDraft, images: ReviewImage[], kept: Kept, catalogue: ReviewCatalogue[], active: boolean, industry = "apparel") {
   const colours = draft.colours.filter((colour) => colour.name.trim()).map((colour) => ({ name: colour.name.trim(), hex: hexOf(colour.hex) }));
   const fallbackSizes = draft.sizes.map((size) => size.trim()).filter(Boolean);
   const sizeLabels = [...new Set((colours.length > 0 ? colours : [{ name: "" }]).flatMap((colour) => {
@@ -228,7 +228,7 @@ function productPayload(id: string, draft: CommerceDraft, images: ReviewImage[],
     name: draft.name.trim(),
     subtitle: draft.subtitle.trim(),
     description: draft.description.trim(),
-    variantAttributes: effectiveAttributes(draft),
+    variantAttributes: effectiveAttributes(draft, industry),
     deliveryReturns: kept.deliveryReturns.trim() || DEMO_DELIVERY_RETURNS,
     priceKes: draft.priceKes ?? 0,
     compareAtKes: draft.compareAtKes,
@@ -516,7 +516,7 @@ function DraftEditor({
       const sizes = current.sizes.map((size) => size.trim()).filter(Boolean);
       const departments = current.departments.filter((entry) => entry.department.trim() && entry.category.trim());
       const hasPhoto = imagesRef.current.some((image) => image.thumbKey.trim()) || (current.imageLinks ?? []).some((group) => group.links.some((link) => link.trim()));
-      const rules = variantRules(industry, effectiveAttributes(current));
+      const rules = variantRules(industry, effectiveAttributes(current, industry));
       if (publish) {
         setPublishValidationRequested(true);
         const invalid = publishValidationFields(current, industry);
@@ -553,7 +553,7 @@ function DraftEditor({
       }
       setNote(null);
       const listed = channel === "website" || channel === "all";
-      const product = productPayload(id, current, imagesRef.current, keptRef.current, catalogue, listed);
+      const product = productPayload(id, current, imagesRef.current, keptRef.current, catalogue, listed, industry);
       const key = crypto.randomUUID();
       const response = await fetch(`/api/studio/${slug}/products`, {
         method: "POST",

@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db/index";
 import { orderItems, orders, products, productColors, productImages, productSizes, stores } from "@/lib/db/schema";
 import { ensureStock, releaseStock, takeStock } from "@/lib/inventory";
-import { recordNewOrder, recordSoldOut } from "@/lib/alerts";
+import { recordLowStock, recordNewOrder } from "@/lib/alerts";
 import { sendOrderPush } from "@/lib/alerts";
 import { sendBookingStatusEmail, sendOrderReceipt, sendOrderStatusEmail, sendPlacedOrderNotification } from "@/lib/email";
 import { shillingsFromCents } from "@/lib/money";
@@ -610,7 +610,7 @@ export function emailMatches(orderEmail: string, email: string) {
 }
 
 export async function markPaid(orderId: string, extra: { mpesaReceipt?: string | null; stripePaymentIntentId?: string }) {
-  let held: { storeId: string; items: { productId: string | null; name: string }[]; zeroed: { productId: string; colorName: string; sizeLabel: string }[] } | null;
+  let held: { storeId: string; items: { productId: string | null; name: string }[]; zeroed: { productId: string; colorName: string; sizeLabel: string; quantity: number }[] } | null;
   try {
     held = await db.transaction(async (tx) => {
     const [current] = await tx.select().from(orders).where(eq(orders.id, orderId)).for("update");
@@ -622,7 +622,7 @@ export async function markPaid(orderId: string, extra: { mpesaReceipt?: string |
         : [],
     );
     let inventoryHeld = current.inventoryHeld;
-    let zeroed: { productId: string; colorName: string; sizeLabel: string }[] = [];
+    let zeroed: { productId: string; colorName: string; sizeLabel: string; quantity: number }[] = [];
     if (!current.inventoryHeld) {
       const available = await ensureStock(tx, demand);
       if (!available.ok) throw new OrderError(available.message);
@@ -657,7 +657,7 @@ export async function markPaid(orderId: string, extra: { mpesaReceipt?: string |
     await notifyOrderShops(orderId, await paidNotifyEmails(orderId));
     for (const row of held.zeroed) {
       const line = held.items.find((item) => item.productId === row.productId);
-      await recordSoldOut(held.storeId, row.productId, row.colorName, row.sizeLabel, line?.name ?? "A product");
+      await recordLowStock(held.storeId, row.productId, row.colorName, row.sizeLabel, line?.name ?? "A product", row.quantity);
     }
   } catch (error) {
     console.error("Receipt email failed", error);
@@ -856,7 +856,7 @@ export async function updateOrderStatus(orderId: string, next: string) {
     }
     const items = await tx.select().from(orderItems).where(eq(orderItems.orderId, orderId));
     let inventoryHeld = current.inventoryHeld;
-    let zeroed: { productId: string; colorName: string; sizeLabel: string }[] = [];
+    let zeroed: { productId: string; colorName: string; sizeLabel: string; quantity: number }[] = [];
     if (next === "cancelled" && current.inventoryHeld) {
       await releaseStock(tx, items);
       inventoryHeld = false;
@@ -920,7 +920,7 @@ export async function updateOrderStatus(orderId: string, next: string) {
   try {
     for (const row of notice.zeroed) {
       const line = notice.items.find((item) => item.productId === row.productId);
-      await recordSoldOut(notice.storeId, row.productId, row.colorName, row.sizeLabel, line?.name ?? "A product");
+      await recordLowStock(notice.storeId, row.productId, row.colorName, row.sizeLabel, line?.name ?? "A product", row.quantity);
     }
   } catch (error) {
     console.error("Sold-out alert failed", error);

@@ -208,12 +208,29 @@ export function readVariantAttributes(value: unknown): VariantSelection | undefi
   return { colour: record.colour === true, size: record.size === true };
 }
 
-/** Explicit selection wins. Otherwise infer from saved data. No data means industry defaults. */
-export function effectiveAttributes(value: { attributes?: VariantSelection; colours: readonly unknown[]; sizes: readonly unknown[] }): VariantSelection | undefined {
+function filledOptionValues(values: readonly unknown[]) {
+  return values.filter((value) => {
+    if (typeof value === "string") return value.trim().length > 0;
+    if (value && typeof value === "object" && "name" in value) return String((value as { name?: unknown }).name ?? "").trim().length > 0;
+    if (value && typeof value === "object" && "label" in value) return String((value as { label?: unknown }).label ?? "").trim().length > 0;
+    return Boolean(value);
+  }).length;
+}
+
+/** Explicit selection wins. Filled options only turn axes on. A missing name never turns an industry default off. */
+export function effectiveAttributes(
+  value: { attributes?: VariantSelection; colours: readonly unknown[]; sizes: readonly unknown[] },
+  industry = "apparel",
+): VariantSelection | undefined {
   if (value.attributes) return value.attributes;
-  const colour = value.colours.length > 0;
-  const size = value.sizes.length > 0;
-  return colour || size ? { colour, size } : undefined;
+  const colourFilled = filledOptionValues(value.colours) > 0;
+  const sizeFilled = filledOptionValues(value.sizes) > 0;
+  if (!colourFilled && !sizeFilled) return undefined;
+  const defaults = variantRules(industry);
+  return {
+    colour: defaults.colour || colourFilled,
+    size: defaults.size || sizeFilled,
+  };
 }
 
 function sumQuantities(rows: { quantity: number | null }[]): number | null {
@@ -342,7 +359,7 @@ export function validateSellerFields(
     if (message) errors[field.key] = message;
   }
 
-  const rules = variantRules(industry, effectiveAttributes(seller));
+  const rules = variantRules(industry, effectiveAttributes(seller, industry));
   if (rules.size) {
     const dup = duplicateSizeMessage(seller.variations);
     if (dup) errors.sizes = dup;
@@ -373,7 +390,7 @@ export function validateSellerFields(
 /** Validates seller-owned fields required before publishing (price validation remains unchanged in publish flows). */
 export function validateSellerForPublishing(draft: CommerceDraft, industry = "apparel"): SellerValidationResult {
   const errors: Record<string, string> = {};
-  const rules = variantRules(industry, effectiveAttributes(draft));
+  const rules = variantRules(industry, effectiveAttributes(draft, industry));
 
   for (const field of detailFields(industry)) {
     const raw = draft.details?.[field.key];

@@ -7,6 +7,7 @@ import { Toast } from "@/components/commerce/toast";
 import { industryLabel } from "@/lib/industries";
 import { formatMoney, formatShopTime } from "@/lib/money";
 import { useActionLocks } from "@/lib/commerce/lock";
+import { useStudioSummary } from "@/components/commerce/studio-context";
 
 const pageCache = new Map<string, { at: number; value: unknown }>();
 
@@ -79,6 +80,7 @@ function Pager({ page, pageSize, total, onPage }: { page: number; pageSize: numb
 }
 
 export function OverviewView({ slug }: { slug: string }) {
+  const summary = useStudioSummary();
   const [data, setData] = useState<{ capacity: { message: string }; counts: { total: number; active: number; drafts: number; low: number; publishedThisMonth: number; inventoryValue: number; instagramPosts: number; facebookPosts: number }; shop: { name: string; currency?: string; timezone?: string }; activity: { id: string; productName: string; type: string; status: string; detail: string; createdAt: string }[] } | null>(null);
   const [error, setError] = useState<{ message: string; status?: number } | null>(null);
   const [retryTick, setRetryTick] = useState(0);
@@ -110,8 +112,15 @@ export function OverviewView({ slug }: { slug: string }) {
     setRetryTick((tick) => tick + 1);
   }
   if (error && !data) return <LoadErrorState message={error.message} status={error.status} onRetry={retryOverview} />;
-  if (!data) return <p className="text-sm text-muted">Loading…</p>;
-  const money = formatMoney(data.counts.inventoryValue, data.shop.currency || "KES");
+  if (!data) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-lg font-semibold">{summary?.shop.name || "Studio"}</h1>
+        <p className="text-sm text-muted">Loading…</p>
+      </div>
+    );
+  }
+  const money = formatMoney(data.counts.inventoryValue, data.shop.currency || summary?.shop.currency || "KES");
   const cards = [
     ["Products", data.counts.total],
     ["Active", data.counts.active],
@@ -575,46 +584,17 @@ export function ActivityView({ slug }: { slug: string }) {
   );
 }
 
-export function SettingsView({ slug }: { slug: string }) {
-  const [data, setData] = useState<{ shop: { name: string; plan: string; industry?: string; currency?: string }; staff: { fullName: string; role: string }; capacity: { message: string } } | null>(null);
-  const [error, setError] = useState<{ message: string; status?: number } | null>(null);
-  const [retryTick, setRetryTick] = useState(0);
-  useEffect(() => {
-    let cancelled = false;
-    void load<NonNullable<typeof data>>(`/api/studio/${encodeURIComponent(slug)}`)
-      .then((value) => {
-        if (!cancelled) {
-          setError(null);
-          setData(value);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError({
-            message: err instanceof Error ? err.message : "Could not load settings.",
-            status: err instanceof StudioFetchError ? err.status : undefined,
-          });
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [slug, retryTick]);
-  function retrySettings() {
-    setError(null);
-    forget(slug);
-    setRetryTick((tick) => tick + 1);
-  }
-  if (error && !data) return <LoadErrorState message={error.message} status={error.status} onRetry={retrySettings} />;
-  if (!data) return <p className="text-sm text-muted">Loading…</p>;
+export function SettingsView({ slug: _slug }: { slug: string }) {
+  const summary = useStudioSummary();
+  if (!summary?.shop.name) return <p className="text-sm text-muted">Loading…</p>;
   return (
     <div className="space-y-1 text-sm">
       <h1 className="text-lg font-semibold">Settings</h1>
-      <p>{data.shop.name}</p>
-      <p className="text-muted">Plan {data.shop.plan} · {data.capacity.message}</p>
-      <p>Category: {industryLabel(data.shop.industry ?? "apparel")}</p>
-      <p>Currency: {data.shop.currency === "GBP" ? "GBP" : "KES"}</p>
-      <p>Signed in as {data.staff.fullName} · {data.staff.role.replaceAll("_", " ")}</p>
+      <p>{summary.shop.name}</p>
+      <p className="text-muted">Plan {summary.shop.plan} · {summary.capacity.message}</p>
+      <p>Category: {industryLabel(summary.shop.industry ?? "apparel")}</p>
+      <p>Currency: {summary.shop.currency === "GBP" ? "GBP" : "KES"}</p>
+      <p>Signed in as {summary.staff.fullName} · {summary.staff.role.replaceAll("_", " ")}</p>
     </div>
   );
 }

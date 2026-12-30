@@ -41,7 +41,7 @@ export type PublishValidationField = "name" | "subtitle" | "description" | "pric
 
 export function publishValidationFields(draft: CommerceDraft, industry: string) {
   const invalid = new Set<PublishValidationField>();
-  const rules = variantRules(industry, effectiveAttributes(draft));
+  const rules = variantRules(industry, effectiveAttributes(draft, industry));
   if (!draft.name.trim() || draft.fields.name === "verify") invalid.add("name");
   if (!draft.subtitle.trim() || draft.fields.subtitle === "verify") invalid.add("subtitle");
   if (!draft.description.trim() || draft.fields.description === "verify") invalid.add("description");
@@ -259,6 +259,14 @@ export function ReviewFields({
     };
   }, []);
 
+  useEffect(() => {
+    if (localRef.current.attributes) return;
+    const rules = variantRules(industry, effectiveAttributes(localRef.current, industry));
+    void commit({ attributes: { colour: rules.colour, size: rules.size } }, "attributes");
+    // Keep the review option state explicit so later size/colour edits cannot uncheck them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [industry]);
+
   async function flushThenUpload(colourName: string, files: FileList | null) {
     if (!files?.length) return;
     try {
@@ -320,7 +328,7 @@ export function ReviewFields({
     const primarySizes = [...new Set(primaryRows.map((row) => row.sizeLabel.trim()).filter(Boolean))];
     return primarySizes.length > 0 ? primarySizes : [...new Set(stockRows.map((row) => row.sizeLabel.trim()).filter(Boolean))];
   }
-  const rules = variantRules(industry, effectiveAttributes(local));
+  const rules = variantRules(industry, effectiveAttributes(local, industry));
   const labels = rules.labels;
   const stock = stockMatrix(colours, fallbackSizes, local.stock);
   const departmentEmpty = !local.departments.some((entry) => entry.department.trim() && entry.category.trim());

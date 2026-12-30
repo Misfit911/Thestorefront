@@ -45,6 +45,26 @@ export async function sendVerificationCode(input: { to: string; code: string }) 
   return sendMail({ to: input.to, from, subject: "Your NXTgen Studio verification code", text, html });
 }
 
+export async function sendPasswordResetEmail(input: { to: string; fullName: string; link: string }) {
+  const from = process.env.VERIFICATION_EMAIL_FROM || process.env.EMAIL_FROM;
+  const first = input.fullName.trim().split(/\s+/)[0] || "there";
+  const text = [
+    `Hi ${first},`,
+    "",
+    "Reset your NXTgen Studio password with this link:",
+    input.link,
+    "",
+    "This link expires in one hour. If you did not ask to reset your password, you can ignore this email.",
+  ].join("\n");
+  const html = [
+    `<p>Hi ${first.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")},</p>`,
+    `<p>Reset your NXTgen Studio password with this link:</p>`,
+    `<p><a href="${input.link.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}">Reset password</a></p>`,
+    `<p>This link expires in one hour. If you did not ask to reset your password, you can ignore this email.</p>`,
+  ].join("");
+  return sendMail({ to: input.to, from, subject: "Reset your NXTgen Studio password", text, html });
+}
+
 export async function sendWelcomeEmail(input: { to: string; fullName: string }) {
   const message = welcomeEmail(input);
   await sendMail({ to: input.to, ...message });

@@ -35,13 +35,13 @@ const COUNTRIES: { code: CountryCode; name: string; flag: ReactNode }[] = [
 
 export function CountryPicker({ value, onChange }: { value: CountryCode; onChange: (code: CountryCode) => void }) {
   return (
-    <fieldset className="mb-10">
+    <fieldset className="mb-10 min-w-0">
       <legend className="mb-4 text-3xl font-bold tracking-tight">Where are you shopping?</legend>
-      <div className="flex flex-row flex-wrap gap-4">
+      <div className="flex flex-row flex-nowrap gap-3 sm:gap-4">
         {COUNTRIES.map((country) => (
           <label
             key={country.code}
-            className="flex min-w-[220px] flex-1 cursor-pointer items-center gap-4 rounded-2xl border-2 border-[#14205C]/20 bg-white p-4 text-[#14205C] transition-colors hover:border-[#14205C] has-[:checked]:border-[#14205C] has-[:checked]:bg-[#FFC21A] has-[:focus-visible]:outline has-[:focus-visible]:outline-4 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#2446C7] sm:max-w-sm"
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-2xl border-2 border-[#14205C]/20 bg-white p-3 text-[#14205C] transition-colors hover:border-[#14205C] has-[:checked]:border-[#14205C] has-[:checked]:bg-[#FFC21A] has-[:focus-visible]:outline has-[:focus-visible]:outline-4 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#2446C7] sm:max-w-sm sm:gap-4 sm:p-4"
           >
             <input
               type="radio"
@@ -51,10 +51,10 @@ export function CountryPicker({ value, onChange }: { value: CountryCode; onChang
               onChange={() => onChange(country.code)}
               className="sr-only"
             />
-            <svg aria-hidden viewBox="0 0 60 40" className="h-10 w-[3.75rem] shrink-0 rounded-md">
+            <svg aria-hidden viewBox="0 0 60 40" className="h-8 w-12 shrink-0 rounded-md sm:h-10 sm:w-[3.75rem]">
               {country.flag}
             </svg>
-            <span className="text-lg font-bold leading-tight">{country.name}</span>
+            <span className="text-base font-bold leading-tight sm:text-lg">{country.name}</span>
           </label>
         ))}
       </div>

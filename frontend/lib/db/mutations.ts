@@ -29,7 +29,10 @@ import {
   storeApplications,
   stores,
   subscribers,
+  aiGenerationJobs,
   aiStorageLedger,
+  aiStudioBatches,
+  aiUploadSessions,
 } from "@/lib/db/schema";
 import { sealInstagramUserId, sealSecret } from "@/lib/commerce/instagram";
 import { mergeProductDetails } from "@/lib/commerce/draft";
@@ -39,6 +42,7 @@ import { deleteObject } from "@/lib/storage";
 import { ensureCustomsStore } from "@/lib/db/customs-store";
 import { CUSTOMS_SLUG, hasDepartmentRoom, isValidStoreSlug, slugifyName } from "@/lib/stores";
 import { seedStoreContent } from "@/lib/db/store-content";
+import { ensureDefaultDeliveryCards } from "@/lib/db/delivery-cards";
 import { resetStoreLimits } from "@/lib/db/ai-studio";
 import { deleteThemeFile, renameThemeFile, writeThemeFile } from "@/lib/theme-file";
 import type { ProductInput } from "@/lib/validators";
@@ -150,6 +154,7 @@ export async function createStore(input: {
   });
   await writeThemeFile(input.slug);
   await seedStoreContent(id);
+  await ensureDefaultDeliveryCards(id, input.country || "KE").catch((error) => console.error("Default delivery cards failed", error));
   return id;
 }
 
@@ -245,6 +250,12 @@ export async function releaseStorageKeys(storeId: string, keys: string[]) {
   await Promise.all(unique.map((key) => deleteObject(key).catch((error) => console.error("storage delete", error))));
 }
 
+export async function clearShopAiRows(storeId: string) {
+  await db.delete(aiGenerationJobs).where(eq(aiGenerationJobs.storeId, storeId));
+  await db.delete(aiUploadSessions).where(eq(aiUploadSessions.storeId, storeId));
+  await db.delete(aiStudioBatches).where(eq(aiStudioBatches.storeId, storeId));
+}
+
 export async function deleteStore(id: string) {
   const [store] = await db.select().from(stores).where(eq(stores.id, id)).limit(1);
   if (!store) throw new StoreEditError("Store was not found");
@@ -255,6 +266,7 @@ export async function deleteStore(id: string) {
     db.select({ image: highlights.image }).from(highlights).where(eq(highlights.storeId, id)),
   ]);
   await releaseStorageKeys(id, [store.logo, ...ledger.map((row) => row.storageKey), ...imageRows.map((row) => row.image), ...heroRows.map((row) => row.image), ...highlightRows.map((row) => row.image)]);
+  await clearShopAiRows(id);
   await db.delete(subscribers).where(eq(subscribers.storeId, id));
   await db.update(storeApplications).set({ storeId: null }).where(eq(storeApplications.storeId, id));
   await db.delete(stores).where(eq(stores.id, id));
@@ -942,6 +954,10 @@ export async function setVariantQuantity(storeId: string, productId: string, col
     .where(and(...match))
     .returning({ id: productInventory.id });
   if (expected != null && updated.length === 0) return "conflict" as const;
+  if (updated.length > 0 && next <= 2) {
+    const { recordLowStock } = await import("@/lib/alerts");
+    await recordLowStock(product.storeId, productId, colorName, sizeLabel, product.name, next).catch(() => undefined);
+  }
   return updated.length > 0;
 }
 
@@ -959,6 +975,11 @@ export async function adjustVariantQuantity(storeId: string, productId: string, 
       sql`${productInventory.quantity} + ${change} >= 0`,
     ))
     .returning({ quantity: productInventory.quantity });
+  const next = updated[0]?.quantity;
+  if (typeof next === "number" && next <= 2) {
+    const { recordLowStock } = await import("@/lib/alerts");
+    await recordLowStock(product.storeId, productId, colorName, sizeLabel, product.name, next).catch(() => undefined);
+  }
   return updated[0] ?? null;
 }
 

@@ -31,23 +31,33 @@ export function CardPaymentFields({
       mode: "payment" as const,
       amount: Math.max(amountCents, 1),
       currency: currency.toLowerCase(),
-      appearance: { theme: "stripe" as const },
+      appearance: {
+        theme: "stripe" as const,
+        variables: {
+          spacingUnit: "4px",
+          borderRadius: "12px",
+          fontSizeBase: "16px",
+        },
+      },
     }),
     [amountCents, currency],
   );
 
   return (
-    <Elements stripe={stripePromise} options={options}>
-      {children}
-    </Elements>
+    <div className="w-full min-w-0">
+      <Elements stripe={stripePromise} options={options}>
+        {children}
+      </Elements>
+    </div>
   );
 }
 
 export function CardDetails({ billing }: { billing: { name: string; email: string; phone: string } }) {
   return (
-    <div className="mt-4 rounded-xl border border-line p-3">
+    <div className="stripe-mount mt-4 w-full min-w-0 rounded-xl border border-line p-3">
       <PaymentElement
         options={{
+          layout: { type: "accordion", defaultCollapsed: false, spacedAccordionItems: false },
           defaultValues: { billingDetails: billing },
         }}
       />

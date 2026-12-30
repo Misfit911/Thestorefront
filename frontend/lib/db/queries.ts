@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { openInstagramUserId } from "@/lib/commerce/instagram";
 import { logStudioError } from "@/lib/commerce/errors";
 import { unstable_cache } from "next/cache";
@@ -286,16 +287,16 @@ export async function listDirectoryStores(): Promise<DirectoryStore[]> {
     }));
 }
 
-export async function getStoreBySlug(slug: string) {
+export const getStoreBySlug = cache(async function getStoreBySlug(slug: string) {
   if (slug === CUSTOMS_SLUG) await ensureCustomsStore();
   const [row] = await db.select().from(stores).where(eq(stores.slug, slug)).limit(1);
   return row ? mapStore(row) : null;
-}
+});
 
-export async function getStoreById(id: string) {
+export const getStoreById = cache(async function getStoreById(id: string) {
   const [row] = await db.select().from(stores).where(eq(stores.id, id)).limit(1);
   return row ? mapStore(row) : null;
-}
+});
 
 export async function loadCatalog(storeId: string, activeOnly: boolean): Promise<StorefrontPayload | null> {
   const [row] = await db.select({ slug: stores.slug }).from(stores).where(eq(stores.id, storeId)).limit(1);
@@ -397,7 +398,7 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
     seoDescription: product.seoDescription || undefined,
     listingKind: product.listingKind === "service" ? "service" : "product",
     serviceMeta: product.listingKind === "service" ? readServiceMeta(product.serviceMeta) : undefined,
-    socialCaptions: normalizeSocialCaptions(product.socialCaptions),
+    ...(activeOnly ? {} : { socialCaptions: normalizeSocialCaptions(product.socialCaptions) }),
     weightKg: product.weightKg ?? null,
     lengthCm: product.lengthCm ?? null,
     widthCm: product.widthCm ?? null,
@@ -581,18 +582,55 @@ async function readCatalog(storeId: string, activeOnly: boolean): Promise<Storef
   return payload;
 }
 
-export async function getStorefront(slug: string) {
+export const getStorefront = cache(async function getStorefront(slug: string) {
   const store = await getStoreBySlug(slug);
   if (!store) return null;
   const catalog = await loadCatalog(store.id, true);
   if (!catalog) return null;
   return { store, catalog, available: isPublicSubscription(store.subscriptionStatus, store.trialEndsAt) };
-}
+});
 
 export async function getAdminCatalog(storeId: string) {
   const catalog = await loadCatalog(storeId, false);
   if (!catalog) throw new Error("STORE_NOT_SEEDED");
   return catalog;
+}
+
+export async function getAdminSettings(storeId: string): Promise<StorefrontPayload> {
+  const [settingsRow] = await db.select().from(stores).where(eq(stores.id, storeId)).limit(1);
+  if (!settingsRow) throw new Error("STORE_NOT_SEEDED");
+  const settings = settingsFromRow(settingsRow, true);
+  try {
+    await ensureStoreContent(settingsRow.id, settings, settings.industry, settings.currency === "GBP" ? "GBP" : "KES");
+  } catch (error) {
+    logStudioError({ scope: "db.getAdminSettings.ensureContent", slug: settingsRow.slug, storeId }, error);
+  }
+  const [footer, help] = await Promise.all([loadFooter(settingsRow.id), loadHelp(settingsRow.id)]);
+  const methods = shopMethods(methodInput(settingsRow));
+  return {
+    storeId: settingsRow.id,
+    settings,
+    departments: [],
+    heroes: [],
+    highlights: [],
+    categories: [],
+    products: [],
+    footer,
+    help,
+    payments: {
+      stripe: methods.stripe,
+      stripePublishableKey: methods.stripePublishableKey,
+      mpesa: methods.mpesa,
+    },
+    fulfillmentOptions: {
+      pickup: methods.pickup,
+      delivery: methods.delivery,
+      mtaani: methods.mtaani,
+      deliveryProviders: readShopProviders(settingsRow.deliveryProviders, settingsRow.country),
+      pickupLocations: pickupChoices(settingsRow),
+      mtaaniPoints: readMtaaniPoints(settingsRow.mtaaniPoints),
+    },
+  };
 }
 
 export async function listPendingApplications() {

@@ -144,7 +144,7 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
   const current = await readCommerceDraft(jobId);
   if (!current?.draft || !canReadSession(gate, current.generation.storeId)) throw new GenerationActionError("Draft was not found", 404);
   const shop = await getStoreById(current.generation.storeId);
-  const rules = variantRules(shop?.industry ?? "apparel", effectiveAttributes(current.draft));  
+  const rules = variantRules(shop?.industry ?? "apparel", effectiveAttributes(current.draft, shop?.industry ?? "apparel"));
   const draft = channel === "draft"
     ? {
         ...current.draft,
@@ -246,7 +246,7 @@ export async function publishDraft(gate: Gate, jobId: string, channel: "draft" |
       sizes: unionSizes.map((label) => ({ label })),
       stock,
     },
-    variantAttributes: effectiveAttributes(draft),
+    variantAttributes: effectiveAttributes(draft, shop?.industry ?? "apparel"),
   });
   if (saved.alreadySaved) return { productId: saved.productId, results: [{ channel: "Shop", provider: "website", ok: true, detail: "Already saved." }], alreadySaved: true };
   await recordWebsitePost(gate.studio.storeId, saved.productId, website ? "published" : "draft", "", `website:${jobId}`);

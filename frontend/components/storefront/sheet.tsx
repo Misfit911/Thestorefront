@@ -79,6 +79,10 @@ export function Sheet({
         animate={reduce ? { opacity: 1 } : fromSide ? { x: 0 } : { y: 0 }}
         exit={reduce ? { opacity: 0 } : fromSide ? { x: "100%" } : { y: "100%" }}
         transition={reduce ? { duration: 0.01 } : { type: "spring", stiffness: 380, damping: 38 }}
+        onAnimationComplete={() => {
+          if (!active || !panelRef.current) return;
+          panelRef.current.style.transform = "none";
+        }}
       >
         {children}
       </motion.div>

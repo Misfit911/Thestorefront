@@ -38,6 +38,7 @@ export const PROVIDER_CATALOGUE: Record<ShopCountry, readonly ProviderCatalogueE
     { id: "dpd", name: "DPD", country: "GB", logoPath: "/delivery-logos/dpd_logo.jpg" },
     { id: "inpost", name: "InPost", country: "GB", logoPath: "/delivery-logos/inpost.jpg" },
     { id: "parcelforce", name: "Parcelforce", country: "GB", logoPath: "/delivery-logos/parcelforce.jpg" },
+    { id: "ups", name: "UPS", country: "GB", logoPath: "/delivery-logos/ups.svg" },
   ],
 };
 

@@ -115,7 +115,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ slug
     }
     const updated = await removeUploadImage(body.sessionId, body.imageId, { promoteBaseline: false });
     if (!updated) return Response.json({ error: "Photograph was not found" }, { status: 404, headers: NO_STORE });
-    return Response.json({ ok: true }, { headers: NO_STORE });
+    return Response.json({ ok: true, session: updated }, { headers: NO_STORE });
   } catch (error) {
     return safeStudioErrorResponse(error, "studio.photos.delete", { slug });
   }

@@ -1,6 +1,6 @@
 import { unstable_cache } from "next/cache";
 import { and, count, eq, isNull, ne, notExists, sql } from "drizzle-orm";
-import { requireCommerce } from "@/lib/commerce/access";
+import { requireCommerce, shopCapacity } from "@/lib/commerce/access";
 import { activeBatch } from "@/lib/commerce/batches";
 import { listActivity, type ActivityRow } from "@/lib/commerce/activity";
 import { productSlotMessage, slotsLeft } from "@/lib/commerce/draft";
@@ -124,13 +124,28 @@ function getCachedStudioSummary(storeId: string, plan: string) {
   )();
 }
 
-export async function GET(_request: Request, context: { params: Promise<{ slug: string }> }) {
+function shopPayload(store: { id: string; companyName: string; plan: string; slug: string; logo: string; currency: string; timezone: string; industry: string; catalogueReady: boolean }) {
+  return {
+    id: store.id,
+    name: store.companyName,
+    plan: store.plan,
+    slug: store.slug,
+    logo: store.logo,
+    currency: store.currency,
+    timezone: store.timezone,
+    industry: store.industry,
+    catalogueReady: store.catalogueReady,
+  };
+}
+
+export async function GET(request: Request, context: { params: Promise<{ slug: string }> }) {
   let slug = "";
   try {
     ({ slug } = await context.params);
   } catch (error) {
     return safeStudioErrorResponse(error, "api.studio.params");
   }
+  const light = new URL(request.url).searchParams.get("scope") === "status";
 
   const access = await requireCommerce(slug);
   if (!access.ok) {
@@ -149,12 +164,7 @@ export async function GET(_request: Request, context: { params: Promise<{ slug: 
   const storeId = access.store.id;
 
   try {
-    const [summary, batchResult, ordersResult, alertsResult, noticesResult] = await Promise.all([
-      getCachedStudioSummary(storeId, access.store.plan),
-      activeBatch(access.gate).catch((error) => {
-        logStudioError({ scope: "api.studio.activeBatch", slug, storeId }, error);
-        return null;
-      }),
+    const badgeQueries = [
       countPlacedOrders(storeId).catch((error) => {
         logStudioError({ scope: "api.studio.placedOrders", slug, storeId }, error);
         return 0;
@@ -187,28 +197,56 @@ export async function GET(_request: Request, context: { params: Promise<{ slug: 
           logStudioError({ scope: "api.studio.unreadNotices", slug, storeId }, error);
           return [{ value: 0 }];
         }),
+      activeBatch(access.gate).catch((error) => {
+        logStudioError({ scope: "api.studio.activeBatch", slug, storeId }, error);
+        return null;
+      }),
+    ] as const;
+
+    if (light) {
+      const [capacity, batchResult, ordersResult, alertsResult, noticesResult] = await Promise.all([
+        shopCapacity(storeId, access.store.plan).catch((error) => {
+          logStudioError({ scope: "api.studio.status.capacity", slug, storeId }, error);
+          return { active: 0, total: 0, left: null, message: "Checking your plan…" };
+        }),
+        badgeQueries[3],
+        badgeQueries[0],
+        badgeQueries[1],
+        badgeQueries[2],
+      ]);
+      return Response.json(
+        {
+          shop: shopPayload(access.store),
+          staff: { fullName: access.gate.staff.fullName, role: access.gate.staff.role },
+          capacity,
+          badges: {
+            orders: ordersResult,
+            alerts: Number(alertsResult[0]?.value ?? 0),
+          },
+          batch: batchResult ? { id: batchResult.id, status: batchResult.status, done: batchResult.done, total: batchResult.total } : null,
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    const [summary, batchResult, ordersResult, alertsResult, noticesResult] = await Promise.all([
+      getCachedStudioSummary(storeId, access.store.plan),
+      badgeQueries[3],
+      badgeQueries[0],
+      badgeQueries[1],
+      badgeQueries[2],
     ]);
 
     return Response.json(
       {
-        shop: {
-          id: storeId,
-          name: access.store.companyName,
-          plan: access.store.plan,
-          slug: access.store.slug,
-          logo: access.store.logo,
-          currency: access.store.currency,
-          timezone: access.store.timezone,
-          industry: access.store.industry,
-          catalogueReady: access.store.catalogueReady,
-        },
+        shop: shopPayload(access.store),
         staff: { fullName: access.gate.staff.fullName, role: access.gate.staff.role },
         counts: summary.counts,
         capacity: summary.capacity,
         activity: summary.activity,
         badges: {
           orders: ordersResult,
-          alerts: Number(alertsResult[0]?.value ?? 0) + Number(noticesResult[0]?.value ?? 0),
+          alerts: Number(alertsResult[0]?.value ?? 0),
         },
         batch: batchResult ? { id: batchResult.id, status: batchResult.status, done: batchResult.done, total: batchResult.total } : null,
         ...(summary.degraded ? { degraded: true } : {}),

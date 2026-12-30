@@ -7,6 +7,8 @@ import {
   deliveryZones,
 } from "@/lib/db/schema";
 import type { ActiveRateCard, ActiveZoneCard, RateBandRow, ZoneRule } from "@/lib/delivery-pricing";
+import { DEFAULT_DELIVERY_CARDS } from "@/lib/default-delivery-cards";
+import { normalizeShopCountry } from "@/lib/delivery-providers";
 
 export type CardVersionSummary = {
   id: string;
@@ -293,6 +295,47 @@ export async function importRateCardVersion(input: {
     }
     return { id: cardId, version: nextVersion, rowCount: input.rows.length };
   });
+}
+
+/**
+ * Gives a shop the platform's default rate and zone cards for its country.
+ * Providers that already have any card version (active or archived) are left alone,
+ * so shop uploads are never overwritten and archived cards are not revived.
+ */
+export async function ensureDefaultDeliveryCards(storeId: string, country: string | null | undefined) {
+  const normalized = normalizeShopCountry(country);
+  if (!normalized) return [];
+  const [rateCards, zoneCards] = await Promise.all([
+    db.select({ providerId: deliveryRateCards.providerId }).from(deliveryRateCards).where(eq(deliveryRateCards.storeId, storeId)),
+    db.select({ providerId: deliveryZoneCards.providerId }).from(deliveryZoneCards).where(eq(deliveryZoneCards.storeId, storeId)),
+  ]);
+  const hasRates = new Set(rateCards.map((card) => card.providerId));
+  const hasZones = new Set(zoneCards.map((card) => card.providerId));
+  const added: string[] = [];
+  for (const card of DEFAULT_DELIVERY_CARDS[normalized]) {
+    if (!hasZones.has(card.providerId)) {
+      await importZoneCardVersion({
+        storeId,
+        providerId: card.providerId,
+        sourceFilename: card.sourceFilename,
+        importedBy: "platform-default",
+        zones: card.zones,
+      });
+      added.push(`${card.providerId}:zones`);
+    }
+    if (!hasRates.has(card.providerId)) {
+      await importRateCardVersion({
+        storeId,
+        providerId: card.providerId,
+        currency: card.currency,
+        sourceFilename: card.sourceFilename,
+        importedBy: "platform-default",
+        rows: card.rates,
+      });
+      added.push(`${card.providerId}:rates`);
+    }
+  }
+  return added;
 }
 
 export async function listStoreCardVersions(storeId: string): Promise<CardVersionSummary[]> {

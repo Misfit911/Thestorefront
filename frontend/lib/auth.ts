@@ -5,7 +5,7 @@ export const STORE_ADMIN_COOKIE = "nn_store_admin";
 export const MEMBER_COOKIE = "nn_member";
 const SESSION_MS = 24 * 60 * 60 * 1000;
 const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000;
-const MEMBER_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+const MEMBER_SESSION_MS = 400 * 24 * 60 * 60 * 1000;
 
 export function sessionLifetime(remember: boolean) {
   return remember ? REMEMBER_MS : SESSION_MS;
@@ -119,5 +119,5 @@ export async function readMemberSession(token: string | undefined | null) {
   if (!json || json.role !== "member" || typeof json.sub !== "string" || !json.sub) return null;
   if (typeof json.storeId !== "string" || !json.storeId) return null;
   if (typeof json.exp !== "number" || json.exp <= Date.now()) return null;
-  return { id: json.sub, storeId: json.storeId };
+  return { id: json.sub, storeId: json.storeId, exp: json.exp };
 }

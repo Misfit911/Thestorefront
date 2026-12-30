@@ -30,6 +30,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { IconChevron, IconHeart } from "@/components/storefront/icons";
 import { ProductPrice } from "@/components/storefront/price";
 import { BackLink, Sheet } from "@/components/storefront/sheet";
+import { AddedSheet, BagSheet, ProductSheet } from "@/components/storefront/purchase-sheets";
 
 function coversNavigation(overlay: Overlay, previous: Overlay[]) {
   if (overlay.type === "checkout" || overlay.type === "success") return true;
@@ -188,7 +189,7 @@ function MenuSheet() {
   );
 }
 
-function LocationAccordion({ product }: { product: Product }) {
+export function LocationAccordion({ product }: { product: Product }) {
   const { data } = useStore();
   const { location, href } = placeOf(product.sourceShop, data.settings);
   if (!location) return null;
@@ -211,7 +212,7 @@ function LocationAccordion({ product }: { product: Product }) {
   );
 }
 
-function ProductDescription({ product }: { product: Product }) {
+export function ProductDescription({ product }: { product: Product }) {
   const { data } = useStore();
 
   if (product.listingKind === "service") {
@@ -361,7 +362,7 @@ function LegalSheet({ title, body }: { title: string; body: string }) {
   );
 }
 
-function ShareProduct({ slug, productId, name }: { slug: string; productId: string; name: string }) {
+export function ShareProduct({ slug, productId, name }: { slug: string; productId: string; name: string }) {
   const [note, setNote] = useState<string | null>(null);
   async function share() {
     const url = `${window.location.origin}/${slug}/p/${productId}`;
@@ -539,7 +540,7 @@ function IntakeFieldControl({
   );
 }
 
-function ServiceBookingFlow({ product }: { product: Product }) {
+export function ServiceBookingFlow({ product }: { product: Product }) {
   const { data } = useStore();
   const configuredFields =
     product.serviceMeta?.intakeFields && product.serviceMeta.intakeFields.length > 0
@@ -801,310 +802,310 @@ function ServiceBookingFlow({ product }: { product: Product }) {
   );
 }
 
-function ProductSheet({ productId }: { productId: string }) {
-  const store = useStore();
-  const product = store.data.products.find((item) => item.id === productId);
-  const [size, setSize] = useState<string | null>(null);
-  const [color, setColor] = useState<string | null>(product?.colors[0]?.name ?? null);
-  const [imageIndex, setImageIndex] = useState(0);
-  const [sizeError, setSizeError] = useState(false);
-  const [stockError, setStockError] = useState<string | null>(null);
-  const swipeStart = useRef<number | null>(null);
-  const saved = product ? store.favourites.includes(product.id) : false;
+// function ProductSheet({ productId }: { productId: string }) {
+//   const store = useStore();
+//   const product = store.data.products.find((item) => item.id === productId);
+//   const [size, setSize] = useState<string | null>(null);
+//   const [color, setColor] = useState<string | null>(product?.colors[0]?.name ?? null);
+//   const [imageIndex, setImageIndex] = useState(0);
+//   const [sizeError, setSizeError] = useState(false);
+//   const [stockError, setStockError] = useState<string | null>(null);
+//   const swipeStart = useRef<number | null>(null);
+//   const saved = product ? store.favourites.includes(product.id) : false;
 
-  useEffect(() => {
-    setSize(null);
-    setColor(product?.colors[0]?.name ?? null);
-    setImageIndex(0);
-    setSizeError(false);
-    setStockError(null);
-  }, [productId, product?.colors]);
+//   useEffect(() => {
+//     setSize(null);
+//     setColor(product?.colors[0]?.name ?? null);
+//     setImageIndex(0);
+//     setSizeError(false);
+//     setStockError(null);
+//   }, [productId, product?.colors]);
 
-  useEffect(() => {
-    setImageIndex(0);
-  }, [color, productId]);
+//   useEffect(() => {
+//     setImageIndex(0);
+//   }, [color, productId]);
 
-  if (!product) {
-    return (
-      <div className="p-6">
-        <BackLink onClick={store.back} />
-        <p className="mt-6">This product is no longer available.</p>
-      </div>
-    );
-  }
+//   if (!product) {
+//     return (
+//       <div className="p-6">
+//         <BackLink onClick={store.back} />
+//         <p className="mt-6">This product is no longer available.</p>
+//       </div>
+//     );
+//   }
 
-  const selectedColor = product.colors.find((entry) => entry.name === color) ?? product.colors[0];
-  const images = product.images.filter((image) => !selectedColor || image.colorId === selectedColor.id || image.colorId == null);
-  const gallery = images.length > 0 ? images : product.images;
-  const activeImage = gallery[Math.min(imageIndex, Math.max(gallery.length - 1, 0))];
+//   const selectedColor = product.colors.find((entry) => entry.name === color) ?? product.colors[0];
+//   const images = product.images.filter((image) => !selectedColor || image.colorId === selectedColor.id || image.colorId == null);
+//   const gallery = images.length > 0 ? images : product.images;
+//   const activeImage = gallery[Math.min(imageIndex, Math.max(gallery.length - 1, 0))];
 
-  function swipeTo(event: ReactPointerEvent<HTMLDivElement>) {
-    const start = swipeStart.current;
-    swipeStart.current = null;
-    if (start == null || gallery.length < 2) return;
-    const delta = event.clientX - start;
-    if (Math.abs(delta) < 40) return;
-    setImageIndex((current) => Math.min(gallery.length - 1, Math.max(0, current + (delta < 0 ? 1 : -1))));
-  }
+//   function swipeTo(event: ReactPointerEvent<HTMLDivElement>) {
+//     const start = swipeStart.current;
+//     swipeStart.current = null;
+//     if (start == null || gallery.length < 2) return;
+//     const delta = event.clientX - start;
+//     if (Math.abs(delta) < 40) return;
+//     setImageIndex((current) => Math.min(gallery.length - 1, Math.max(0, current + (delta < 0 ? 1 : -1))));
+//   }
 
-  function add() {
-    if (product && product.sizes.length > 0 && !size) {
-      setSizeError(true);
-      return;
-    }
-    if (!product) return;
-    const available = selectionQuantity(product, color, size);
-    const key = `${product.id}|${size ?? ""}|${color ?? ""}`;
-    const inBag = store.bag.find((line) => line.key === key)?.quantity ?? 0;
-    if (available == null || available - inBag < 1) {
-      setStockError(available && available > 0 ? `Only ${available} available in that size and colour.` : "That size and colour is sold out.");
-      return;
-    }
-    setStockError(null);
-    store.addToBag({ productId: product.id, size, color });
-  }
+//   function add() {
+//     if (product && product.sizes.length > 0 && !size) {
+//       setSizeError(true);
+//       return;
+//     }
+//     if (!product) return;
+//     const available = selectionQuantity(product, color, size);
+//     const key = `${product.id}|${size ?? ""}|${color ?? ""}`;
+//     const inBag = store.bag.find((line) => line.key === key)?.quantity ?? 0;
+//     if (available == null || available - inBag < 1) {
+//       setStockError(available && available > 0 ? `Only ${available} available in that size and colour.` : "That size and colour is sold out.");
+//       return;
+//     }
+//     setStockError(null);
+//     store.addToBag({ productId: product.id, size, color });
+//   }
 
-  return (
-    <div className="flex h-full min-h-0 flex-col md:grid md:grid-cols-2">
-  <div
-    className="relative hidden touch-pan-y bg-canvas md:flex md:h-full md:min-h-0 md:items-center md:justify-center md:overflow-hidden md:p-10"
-    onPointerDown={(event) => {
-      swipeStart.current = event.clientX;
-    }}
-    onPointerUp={swipeTo}
-  >
-    {activeImage ? (
-      <MediaImage src={activeImage.image} alt={activeImage.alt || product.name} className="max-h-[72vh] w-auto max-w-full object-contain" />
-    ) : null}
-    <ShareProduct slug={store.data.settings.slug} productId={product.id} name={product.name} />
-  </div>
-  <div className="min-h-0 flex-1 overflow-y-auto md:h-full">
-    <div className="px-5 pt-5">
-      <BackLink onClick={store.back} />
-      <h2 className="mt-4 text-2xl font-medium">{product.name}</h2>
-      <p className="text-muted">{product.subtitle}</p>
-      <ProductPrice product={product} member={Boolean(store.member)} tone="sheet" />
-      {product.badge === "Highly Rated" ? (
-        <p className="mt-3 inline-flex rounded-full border border-line px-3 py-1 text-sm">Highly Rated</p>
-      ) : null}
-    </div>
-    <div
-      className="relative mt-4 touch-pan-y bg-canvas md:hidden"
-      onPointerDown={(event) => {
-        swipeStart.current = event.clientX;
-      }}
-      onPointerUp={swipeTo}
-    >
-      {activeImage ? <MediaImage src={activeImage.image} alt={activeImage.alt || product.name} className="aspect-square w-full object-contain" /> : null}
-      <ShareProduct slug={store.data.settings.slug} productId={product.id} name={product.name} />
-    </div>
-    {gallery.length > 1 ? (
-      <div className="scrollbar-none-sm flex gap-2 overflow-x-auto px-5 py-3">
-        {gallery.map((image, index) => (
-          <button
-            key={image.id}
-            type="button"
-            aria-label={`Show image ${index + 1}`}
-            aria-pressed={index === imageIndex}
-            onClick={() => setImageIndex(index)}
-            className="shrink-0"
-          >
-            <MediaImage src={image.image} alt="" className={`h-16 w-16 object-cover ${index === imageIndex ? "border-2 border-ink" : "border border-line"}`} />
-          </button>
-        ))}
-      </div>
-    ) : null}
-    {product.colors.length > 0 ? (
-      <div className="flex gap-2 px-5 pt-2">
-        {product.colors.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            aria-label={entry.name}
-            onClick={() => {
-              setColor(entry.name);
-              setStockError(null);
-              if (size && product && variantQuantity(product.stock, entry.name, size) < 1) setSize(null);
-            }}
-            className={`h-8 w-8 rounded-full border ${color === entry.name ? "border-ink" : "border-line"}`}
-            style={{ background: entry.hex }}
-          />
-        ))}
-      </div>
-    ) : null}
-    {product.listingKind === "service" ? null : (
-    <div className="px-5 pt-5">
-      <div className="flex items-center justify-between gap-3">
-        {product.sizes.length > 0 ? <p className="text-base font-medium">Select Size</p> : <span />}
-        <button type="button" className="ml-auto text-base font-medium text-link-600" onClick={() => store.push({ type: "enquire", productId: product.id })}>
-          Enquire
-        </button>
-      </div>
-      {product.sizes.length > 0 ? (
-        <div>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            {sortSizes(product.sizes).map((entry) => {
-              const colourName = (selectedColor?.name ?? color ?? "").trim().toLowerCase();
-              const offered = product.stock.find(
-                (row) => row.colorName.trim().toLowerCase() === colourName && row.sizeLabel.trim().toLowerCase() === entry.label.trim().toLowerCase(),
-              );
-              if (offered?.hidden) return null;
-              const available = variantQuantity(product.stock, selectedColor?.name ?? color, entry.label);
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  disabled={available < 1}
-                  onClick={() => {
-                    setSize(entry.label);
-                    setSizeError(false);
-                    setStockError(null);
-                  }}
-                  className={`rounded-md border px-2 py-3 text-sm ${size === entry.label ? "border-ink bg-ink text-canvas" : "border-line"} disabled:text-muted disabled:line-through`}
-                >
-                  <span className="block">{available < 1 ? `${entry.label} · Sold out` : entry.label}</span>
-                  {available >= 1 && available <= 3 ? <span className="mt-1 block text-xs font-medium text-sale">{available} left</span> : null}
-                </button>
-              );
-            })}
-          </div>
-          {sizeError ? <p className="mt-2 text-sm text-sale">Select a size</p> : null}
-          {stockError ? <p className="mt-2 text-sm text-sale">{stockError}</p> : null}
-        </div>
-      ) : null}
-    </div>
-    )}
-    <ProductDescription product={product} />
-    <LocationAccordion product={product} />
-    <div className="px-5 pt-4">
-      {product.listingKind === "service" ? (
-        <ServiceBookingFlow product={product} />
-      ) : (
-        <>
-          <button type="button" onClick={add} className="w-full rounded-full bg-ink py-3.5 text-canvas">
-            Add to Bag
-          </button>
-          <DeliveryEstimate
-            config={product.sourceShop.deliveryEstimateConfig ?? store.data.settings.deliveryEstimateConfig}
-            variant="product"
-            className="mt-2.5 justify-center"
-          />
-        </>
-      )}
-      <button type="button" onClick={() => store.toggleFavourite(product.id)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-line py-3 text-sm">
-        <IconHeart filled={saved} />
-        {saved ? "Saved to Favourites" : "Favourite"}
-      </button>
-    </div>
-    {/* <details className="group mx-5 mt-4 border-t border-line">
-      <summary className="flex cursor-pointer list-none items-center justify-between py-4 font-medium">
-        Delivery and returns
-        <IconChevron className="transition group-open:rotate-180" />
-      </summary>
-      <p className="pb-4 text-sm leading-6 text-muted">{product.deliveryReturns}</p>
-    </details> */}
-    <Footer settings={store.data.settings} items={store.data.footer} />
-  </div>
-</div>
-  );
-}
+//   return (
+//     <div className="flex h-full min-h-0 flex-col md:grid md:grid-cols-2">
+//   <div
+//     className="relative hidden touch-pan-y bg-canvas md:flex md:h-full md:min-h-0 md:items-center md:justify-center md:overflow-hidden md:p-10"
+//     onPointerDown={(event) => {
+//       swipeStart.current = event.clientX;
+//     }}
+//     onPointerUp={swipeTo}
+//   >
+//     {activeImage ? (
+//       <MediaImage src={activeImage.image} alt={activeImage.alt || product.name} className="max-h-[72vh] w-auto max-w-full object-contain" />
+//     ) : null}
+//     <ShareProduct slug={store.data.settings.slug} productId={product.id} name={product.name} />
+//   </div>
+//   <div className="min-h-0 flex-1 overflow-y-auto md:h-full">
+//     <div className="px-5 pt-5">
+//       <BackLink onClick={store.back} />
+//       <h2 className="mt-4 text-2xl font-medium">{product.name}</h2>
+//       <p className="text-muted">{product.subtitle}</p>
+//       <ProductPrice product={product} member={Boolean(store.member)} tone="sheet" />
+//       {product.badge === "Highly Rated" ? (
+//         <p className="mt-3 inline-flex rounded-full border border-line px-3 py-1 text-sm">Highly Rated</p>
+//       ) : null}
+//     </div>
+//     <div
+//       className="relative mt-4 touch-pan-y bg-canvas md:hidden"
+//       onPointerDown={(event) => {
+//         swipeStart.current = event.clientX;
+//       }}
+//       onPointerUp={swipeTo}
+//     >
+//       {activeImage ? <MediaImage src={activeImage.image} alt={activeImage.alt || product.name} className="aspect-square w-full object-contain" /> : null}
+//       <ShareProduct slug={store.data.settings.slug} productId={product.id} name={product.name} />
+//     </div>
+//     {gallery.length > 1 ? (
+//       <div className="scrollbar-none-sm flex gap-2 overflow-x-auto px-5 py-3">
+//         {gallery.map((image, index) => (
+//           <button
+//             key={image.id}
+//             type="button"
+//             aria-label={`Show image ${index + 1}`}
+//             aria-pressed={index === imageIndex}
+//             onClick={() => setImageIndex(index)}
+//             className="shrink-0"
+//           >
+//             <MediaImage src={image.image} alt="" className={`h-16 w-16 object-cover ${index === imageIndex ? "border-2 border-ink" : "border border-line"}`} />
+//           </button>
+//         ))}
+//       </div>
+//     ) : null}
+//     {product.colors.length > 0 ? (
+//       <div className="flex gap-2 px-5 pt-2">
+//         {product.colors.map((entry) => (
+//           <button
+//             key={entry.id}
+//             type="button"
+//             aria-label={entry.name}
+//             onClick={() => {
+//               setColor(entry.name);
+//               setStockError(null);
+//               if (size && product && variantQuantity(product.stock, entry.name, size) < 1) setSize(null);
+//             }}
+//             className={`h-8 w-8 rounded-full border ${color === entry.name ? "border-ink" : "border-line"}`}
+//             style={{ background: entry.hex }}
+//           />
+//         ))}
+//       </div>
+//     ) : null}
+//     {product.listingKind === "service" ? null : (
+//     <div className="px-5 pt-5">
+//       <div className="flex items-center justify-between gap-3">
+//         {product.sizes.length > 0 ? <p className="text-base font-medium">Select Size</p> : <span />}
+//         <button type="button" className="ml-auto text-base font-medium text-link-600" onClick={() => store.push({ type: "enquire", productId: product.id })}>
+//           Enquire
+//         </button>
+//       </div>
+//       {product.sizes.length > 0 ? (
+//         <div>
+//           <div className="mt-3 grid grid-cols-2 gap-2">
+//             {sortSizes(product.sizes).map((entry) => {
+//               const colourName = (selectedColor?.name ?? color ?? "").trim().toLowerCase();
+//               const offered = product.stock.find(
+//                 (row) => row.colorName.trim().toLowerCase() === colourName && row.sizeLabel.trim().toLowerCase() === entry.label.trim().toLowerCase(),
+//               );
+//               if (offered?.hidden) return null;
+//               const available = variantQuantity(product.stock, selectedColor?.name ?? color, entry.label);
+//               return (
+//                 <button
+//                   key={entry.id}
+//                   type="button"
+//                   disabled={available < 1}
+//                   onClick={() => {
+//                     setSize(entry.label);
+//                     setSizeError(false);
+//                     setStockError(null);
+//                   }}
+//                   className={`rounded-md border px-2 py-3 text-sm ${size === entry.label ? "border-ink bg-ink text-canvas" : "border-line"} disabled:text-muted disabled:line-through`}
+//                 >
+//                   <span className="block">{available < 1 ? `${entry.label} · Sold out` : entry.label}</span>
+//                   {available >= 1 && available <= 3 ? <span className="mt-1 block text-xs font-medium text-sale">{available} left</span> : null}
+//                 </button>
+//               );
+//             })}
+//           </div>
+//           {sizeError ? <p className="mt-2 text-sm text-sale">Select a size</p> : null}
+//           {stockError ? <p className="mt-2 text-sm text-sale">{stockError}</p> : null}
+//         </div>
+//       ) : null}
+//     </div>
+//     )}
+//     <ProductDescription product={product} />
+//     <LocationAccordion product={product} />
+//     <div className="px-5 pt-4">
+//       {product.listingKind === "service" ? (
+//         <ServiceBookingFlow product={product} />
+//       ) : (
+//         <>
+//           <button type="button" onClick={add} className="w-full rounded-full bg-ink py-3.5 text-canvas">
+//             Add to Bag
+//           </button>
+//           <DeliveryEstimate
+//             config={product.sourceShop.deliveryEstimateConfig ?? store.data.settings.deliveryEstimateConfig}
+//             variant="product"
+//             className="mt-2.5 justify-center"
+//           />
+//         </>
+//       )}
+//       <button type="button" onClick={() => store.toggleFavourite(product.id)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-line py-3 text-sm">
+//         <IconHeart filled={saved} />
+//         {saved ? "Saved to Favourites" : "Favourite"}
+//       </button>
+//     </div>
+//     {/* <details className="group mx-5 mt-4 border-t border-line">
+//       <summary className="flex cursor-pointer list-none items-center justify-between py-4 font-medium">
+//         Delivery and returns
+//         <IconChevron className="transition group-open:rotate-180" />
+//       </summary>
+//       <p className="pb-4 text-sm leading-6 text-muted">{product.deliveryReturns}</p>
+//     </details> */}
+//     <Footer settings={store.data.settings} items={store.data.footer} />
+//   </div>
+// </div>
+//   );
+// }
 
-function AddedSheet({ productId, size, color }: { productId: string; size: string | null; color: string | null }) {
-  const { data, back, push } = useStore();
-  const product = data.products.find((item) => item.id === productId);
-  return (
-    <div className="p-6">
-      <BackLink onClick={back} />
-      <h2 className="mt-6 text-2xl font-medium">Added to Bag</h2>
-      <p className="mt-3 text-sm">{product?.name}</p>
-      <p className="text-sm text-muted">{[color, size].filter(Boolean).join(" · ")}</p>
-      <button type="button" onClick={() => push({ type: "bag" })} className="mt-6 w-full rounded-full bg-ink py-3.5 text-canvas">
-        View Bag
-      </button>
-    </div>
-  );
-}
+// function AddedSheet({ productId, size, color }: { productId: string; size: string | null; color: string | null }) {
+//   const { data, back, push } = useStore();
+//   const product = data.products.find((item) => item.id === productId);
+//   return (
+//     <div className="p-6">
+//       <BackLink onClick={back} />
+//       <h2 className="mt-6 text-2xl font-medium">Added to Bag</h2>
+//       <p className="mt-3 text-sm">{product?.name}</p>
+//       <p className="text-sm text-muted">{[color, size].filter(Boolean).join(" · ")}</p>
+//       <button type="button" onClick={() => push({ type: "bag" })} className="mt-6 w-full rounded-full bg-ink py-3.5 text-canvas">
+//         View Bag
+//       </button>
+//     </div>
+//   );
+// }
 
-function BagSheet({ review = false }: { review?: boolean }) {
-  const store = useStore();
-  const signedIn = Boolean(store.member);
-  const subtotal = store.bag.reduce((sum, line) => {
-    const product = store.data.products.find((item) => item.id === line.productId);
-    return sum + (product ? unitPriceCents(product, signedIn) * line.quantity : 0);
-  }, 0);
-  const currency = store.data.settings.currency === "GBP" ? "GBP" : "KES";
-  const vatInclusive = Boolean(store.data.settings.vatInclusiveLabel);
-  return (
-    <div className="flex min-h-full flex-col">
-      <div className="px-5 pt-5 text-center">
-        <div className="text-left"><BackLink onClick={store.back} /></div>
-        <h2 className="mt-4 text-3xl font-medium">Bag</h2>
-        <p className="mt-1 text-sm text-muted">
-          {store.bagCount} {store.bagCount === 1 ? "item" : "items"} | {formatMoney(subtotal, currency)}
-          {vatInclusive ? " · VAT inclusive" : ""}
-        </p>
-      </div>
-      {store.bag.length === 0 ? (
-        <div className="px-6 py-16 text-center">
-          <p>Your bag is empty.</p>
-          <button type="button" onClick={store.back} className="mt-4 text-sm underline underline-offset-4">Continue shopping</button>
-        </div>
-      ) : (
-        <>
-          <div className="mx-5 mt-4 rounded-md border border-line p-4 text-sm leading-6">
-            {bagDeliveryDurationNote({
-              fastestDeliveryDays: store.data.fulfillmentOptions.fastestDeliveryDays ?? null,
-              deliveryEnabled: store.data.fulfillmentOptions.delivery,
-              country: store.data.settings.country,
-              timezone: store.data.settings.timezone,
-              deliveryProviders: store.data.fulfillmentOptions.deliveryProviders,
-              deliveryEstimateConfig: store.data.settings.deliveryEstimateConfig ?? null,
-            })}
-          </div>
-          <ul className="mt-4 space-y-5 px-5">
-            {store.bag.map((line) => {
-              const product = store.data.products.find((item) => item.id === line.productId);
-              return (
-                <li key={line.key} className="flex gap-3 border-t border-line pt-4">
-                  <div className="h-28 w-28 shrink-0 bg-canvas">
-                    {product?.images[0] ? <MediaImage src={product.images[0].image} alt="" className="h-full w-full object-cover" /> : null}
-                  </div>
-                  <div className="min-w-0 flex-1 text-sm">
-                    {product ? <ProductPrice product={product} member={signedIn} /> : <p className="font-medium">Unavailable</p>}
-                    <p className="mt-1">{product?.name ?? "This item is no longer sold"}</p>
-                    <p className="text-muted">{product?.subtitle}</p>
-                    <p className="text-muted">{[line.color, line.size].filter(Boolean).join(" · ")}</p>
-                    <div className="mt-3 flex items-center gap-3">
-                      <button type="button" aria-label="Decrease quantity" className="h-8 w-8 rounded-full border border-line" onClick={() => store.setQty(line.key, line.quantity - 1)}>-</button>
-                      <span>{line.quantity}</span>
-                      <button
-                        type="button"
-                        aria-label="Increase quantity"
-                        className="h-8 w-8 rounded-full border border-line disabled:text-muted"
-                        disabled={product ? line.quantity >= Math.min(10, variantQuantity(product.stock, line.color, line.size)) : false}
-                        onClick={() => store.setQty(line.key, line.quantity + 1)}
-                      >
-                        +
-                      </button>
-                      <button type="button" className="ml-auto underline underline-offset-4" onClick={() => store.removeLine(line.key)}>Remove</button>
-                    </div>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-          {review ? null : (
-            <div className="sticky bottom-0 mt-auto bg-white p-5">
-              <button type="button" onClick={() => store.push({ type: "checkout" })} className="w-full rounded-full bg-ink py-3.5 text-canvas">
-                Go to Checkout
-              </button>
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
+// function BagSheet({ review = false }: { review?: boolean }) {
+//   const store = useStore();
+//   const signedIn = Boolean(store.member);
+//   const subtotal = store.bag.reduce((sum, line) => {
+//     const product = store.data.products.find((item) => item.id === line.productId);
+//     return sum + (product ? unitPriceCents(product, signedIn) * line.quantity : 0);
+//   }, 0);
+//   const currency = store.data.settings.currency === "GBP" ? "GBP" : "KES";
+//   const vatInclusive = Boolean(store.data.settings.vatInclusiveLabel);
+//   return (
+//     <div className="flex min-h-full flex-col">
+//       <div className="px-5 pt-5 text-center">
+//         <div className="text-left"><BackLink onClick={store.back} /></div>
+//         <h2 className="mt-4 text-3xl font-medium">Bag</h2>
+//         <p className="mt-1 text-sm text-muted">
+//           {store.bagCount} {store.bagCount === 1 ? "item" : "items"} | {formatMoney(subtotal, currency)}
+//           {vatInclusive ? " · VAT inclusive" : ""}
+//         </p>
+//       </div>
+//       {store.bag.length === 0 ? (
+//         <div className="px-6 py-16 text-center">
+//           <p>Your bag is empty.</p>
+//           <button type="button" onClick={store.back} className="mt-4 text-sm underline underline-offset-4">Continue shopping</button>
+//         </div>
+//       ) : (
+//         <>
+//           <div className="mx-5 mt-4 rounded-md border border-line p-4 text-sm leading-6">
+//             {bagDeliveryDurationNote({
+//               fastestDeliveryDays: store.data.fulfillmentOptions.fastestDeliveryDays ?? null,
+//               deliveryEnabled: store.data.fulfillmentOptions.delivery,
+//               country: store.data.settings.country,
+//               timezone: store.data.settings.timezone,
+//               deliveryProviders: store.data.fulfillmentOptions.deliveryProviders,
+//               deliveryEstimateConfig: store.data.settings.deliveryEstimateConfig ?? null,
+//             })}
+//           </div>
+//           <ul className="mt-4 space-y-5 px-5">
+//             {store.bag.map((line) => {
+//               const product = store.data.products.find((item) => item.id === line.productId);
+//               return (
+//                 <li key={line.key} className="flex gap-3 border-t border-line pt-4">
+//                   <div className="h-28 w-28 shrink-0 bg-canvas">
+//                     {product?.images[0] ? <MediaImage src={product.images[0].image} alt="" className="h-full w-full object-cover" /> : null}
+//                   </div>
+//                   <div className="min-w-0 flex-1 text-sm">
+//                     {product ? <ProductPrice product={product} member={signedIn} /> : <p className="font-medium">Unavailable</p>}
+//                     <p className="mt-1">{product?.name ?? "This item is no longer sold"}</p>
+//                     <p className="text-muted">{product?.subtitle}</p>
+//                     <p className="text-muted">{[line.color, line.size].filter(Boolean).join(" · ")}</p>
+//                     <div className="mt-3 flex items-center gap-3">
+//                       <button type="button" aria-label="Decrease quantity" className="h-8 w-8 rounded-full border border-line" onClick={() => store.setQty(line.key, line.quantity - 1)}>-</button>
+//                       <span>{line.quantity}</span>
+//                       <button
+//                         type="button"
+//                         aria-label="Increase quantity"
+//                         className="h-8 w-8 rounded-full border border-line disabled:text-muted"
+//                         disabled={product ? line.quantity >= Math.min(10, variantQuantity(product.stock, line.color, line.size)) : false}
+//                         onClick={() => store.setQty(line.key, line.quantity + 1)}
+//                       >
+//                         +
+//                       </button>
+//                       <button type="button" className="ml-auto underline underline-offset-4" onClick={() => store.removeLine(line.key)}>Remove</button>
+//                     </div>
+//                   </div>
+//                 </li>
+//               );
+//             })}
+//           </ul>
+//           {review ? null : (
+//             <div className="sticky bottom-0 mt-auto bg-white p-5">
+//               <button type="button" onClick={() => store.push({ type: "checkout" })} className="w-full rounded-full bg-ink py-3.5 text-canvas">
+//                 Go to Checkout
+//               </button>
+//             </div>
+//           )}
+//         </>
+//       )}
+//     </div>
+//   );
+// }
 
 function SuccessSheet({ receipt }: { receipt: OrderReceipt }) {
   const { back, data } = useStore();

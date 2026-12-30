@@ -94,7 +94,7 @@ export async function recordNewOrder(storeId: string, orderId: string, orderNumb
   await db.update(orders).set({ remindedOn: nairobiDate() }).where(eq(orders.id, orderId));
 }
 
-export async function recordSoldOut(storeId: string, productId: string, colorName: string, sizeLabel: string, productName: string) {
+export async function recordLowStock(storeId: string, productId: string, colorName: string, sizeLabel: string, productName: string, quantity = 0, notify = true) {
   const [existing] = await db
     .select({ id: stockAlerts.id })
     .from(stockAlerts)
@@ -108,13 +108,22 @@ export async function recordSoldOut(storeId: string, productId: string, colorNam
     colorName,
     sizeLabel,
   });
+  if (!notify) return;
   const label = [productName, colorName, sizeLabel].filter(Boolean).join(" · ");
   const [store] = await db.select({ slug: stores.slug }).from(stores).where(eq(stores.id, storeId)).limit(1);
   await sendPush(storeId, {
-    title: "Sold out",
-    body: label,
-    url: store ? `/${store.slug}/admin` : "/admin",
+    title: quantity <= 0 ? "Sold out" : "Low stock",
+    body: quantity <= 0 ? label : `${label} · ${quantity} left`,
+    url: store ? `/${store.slug}/studio/alerts` : "/studio",
   });
+}
+
+export async function recordSoldOut(storeId: string, productId: string, colorName: string, sizeLabel: string, productName: string) {
+  await recordLowStock(storeId, productId, colorName, sizeLabel, productName, 0);
+}
+
+export async function markStoreStockAlertsSeen(storeId: string) {
+  await db.update(stockAlerts).set({ seenAt: new Date() }).where(and(eq(stockAlerts.storeId, storeId), isNull(stockAlerts.seenAt)));
 }
 
 export async function markStockAlertSeen(id: string) {

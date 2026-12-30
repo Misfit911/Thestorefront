@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { encryptSecret, randomToken, sha256Hex } from "@/lib/ai-studio/crypto";
 import { googleLinkDecision, type GoogleIdentity } from "@/lib/ai-studio/google-claims";
 import type { StaffRole } from "@/lib/ai-studio/roles";
@@ -19,8 +19,7 @@ import {
 import { PLAN_LIMIT_PRESETS, planLimitId, type LimitNumbers } from "@/lib/plan-limits";
 import { hashPassword } from "@/lib/passwords";
 
-const SESSION_MS = 24 * 60 * 60 * 1000;
-const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000;
+const PERSIST_MS = 400 * 24 * 60 * 60 * 1000;
 const RESET_MS = 60 * 60 * 1000;
 
 export async function countStaff() {
@@ -65,7 +64,7 @@ export async function findStaffByEmail(email: string) {
 
 export async function openStaffSession(input: { userId: string; userAgent: string; ip: string; remember?: boolean }) {
   const token = randomToken();
-  const expiresAt = new Date(Date.now() + (input.remember ? REMEMBER_MS : SESSION_MS));
+  const expiresAt = new Date(Date.now() + PERSIST_MS);
   await db.insert(staffSessions).values({
     id: crypto.randomUUID(),
     userId: input.userId,
@@ -97,6 +96,9 @@ export async function staffByTokenHash(tokenHash: string) {
     .limit(1);
   if (!row || row.revokedAt || row.disabledAt || !row.emailVerifiedAt) return null;
   if (row.expiresAt.getTime() <= Date.now()) return null;
+  if (row.expiresAt.getTime() - Date.now() < PERSIST_MS / 2) {
+    await db.update(staffSessions).set({ expiresAt: new Date(Date.now() + PERSIST_MS) }).where(eq(staffSessions.id, row.sessionId));
+  }
   return {
     sessionId: row.sessionId,
     userId: row.userId,
@@ -212,14 +214,23 @@ export async function setStaffDisabled(input: { actorId: string; userId: string;
 }
 
 export async function createPasswordReset(email: string) {
-  const user = await findStaffByEmail(email);
-  if (!user || user.disabledAt) return null;
+  const rows = await findStaffRowsByEmail(email.trim().toLowerCase());
+  const active = rows.filter((row) => !row.disabledAt);
+  const user = active.find((row) => row.storeId || row.pendingShopName) ?? active[0] ?? null;
+  if (!user) return null;
   const token = randomToken();
-  await db.insert(staffPasswordResets).values({
-    id: crypto.randomUUID(),
-    userId: user.id,
-    tokenHash: sha256Hex(token),
-    expiresAt: new Date(Date.now() + RESET_MS),
+  const userIds = active.map((row) => row.id);
+  await db.transaction(async (tx) => {
+    await tx
+      .update(staffPasswordResets)
+      .set({ usedAt: new Date() })
+      .where(and(inArray(staffPasswordResets.userId, userIds), isNull(staffPasswordResets.usedAt)));
+    await tx.insert(staffPasswordResets).values({
+      id: crypto.randomUUID(),
+      userId: user.id,
+      tokenHash: sha256Hex(token),
+      expiresAt: new Date(Date.now() + RESET_MS),
+    });
   });
   return { email: user.email, fullName: user.fullName, token };
 }
@@ -228,17 +239,22 @@ export async function consumePasswordReset(token: string, password: string) {
   const tokenHash = sha256Hex(token);
   const [row] = await db.select().from(staffPasswordResets).where(eq(staffPasswordResets.tokenHash, tokenHash)).limit(1);
   if (!row || row.usedAt || row.expiresAt.getTime() <= Date.now()) return false;
+  const [owner] = await db.select({ id: staffUsers.id, email: staffUsers.email, disabledAt: staffUsers.disabledAt }).from(staffUsers).where(eq(staffUsers.id, row.userId)).limit(1);
+  if (!owner || owner.disabledAt) return false;
+  const siblings = await findStaffRowsByEmail(owner.email.toLowerCase());
+  const userIds = siblings.filter((item) => !item.disabledAt).map((item) => item.id);
+  if (userIds.length === 0) return false;
   const passwordHash = await hashPassword(password);
   await db.transaction(async (tx) => {
     await tx
       .update(staffUsers)
       .set({ passwordHash, emailVerifiedAt: new Date() })
-      .where(eq(staffUsers.id, row.userId));
+      .where(inArray(staffUsers.id, userIds));
     await tx.update(staffPasswordResets).set({ usedAt: new Date() }).where(eq(staffPasswordResets.id, row.id));
     await tx
       .update(staffSessions)
       .set({ revokedAt: new Date() })
-      .where(and(eq(staffSessions.userId, row.userId), isNull(staffSessions.revokedAt)));
+      .where(and(inArray(staffSessions.userId, userIds), isNull(staffSessions.revokedAt)));
   });
   return true;
 }

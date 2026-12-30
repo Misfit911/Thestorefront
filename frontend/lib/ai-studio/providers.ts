@@ -66,7 +66,7 @@ export async function createAiProvider(config: ProviderConfig) {
       }
     },
     async generateProductDetails(input: GenerationInput): Promise<GeneratedProductCopy & { colourHex: { name: string; hex: string }[]; usage: Completion; commerce?: CommerceDraft }> {
-      const request = input.mode === "commerce" ? buildCommerceGenerationRequest({ ...input, attributes: input.seller ? effectiveAttributes(input.seller) : undefined }) : buildGenerationRequest(input);
+      const request = input.mode === "commerce" ? buildCommerceGenerationRequest({ ...input, attributes: input.seller ? effectiveAttributes(input.seller, input.industry) : undefined }) : buildGenerationRequest(input);
       const completion =
         config.kind === "gemini" ? await geminiComplete(config, input, request) : await openAiComplete(config, input, request);
       if (input.mode === "commerce") {

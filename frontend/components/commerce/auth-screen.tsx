@@ -207,7 +207,12 @@ export function AuthScreen() {
         ) : null}
         <label className="block text-sm">Email<input name="email" type="email" required aria-invalid={Boolean(error) && mode === "enter"} className={fieldClass} /></label>
         <label className="block text-sm">Password<input name="password" type="password" required minLength={mode === "create" ? 8 : 1} aria-invalid={Boolean(error) && mode === "enter"} className={fieldClass} /></label>
-        {mode === "enter" ? <label className="flex items-center gap-2 text-sm"><input name="remember" type="checkbox" /> Remember me</label> : null}
+        {mode === "enter" ? (
+          <div className="flex items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-sm"><input name="remember" type="checkbox" /> Remember me</label>
+            <Link href="/studio/reset" className="text-sm text-muted underline">Forgot password?</Link>
+          </div>
+        ) : null}
         {shops && mode === "enter" ? (
           <div className="space-y-2">
             <p className="text-sm">Choose the shop for this email.</p>

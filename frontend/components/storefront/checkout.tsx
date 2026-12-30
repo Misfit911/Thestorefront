@@ -27,6 +27,7 @@ import { ProductPrice } from "@/components/storefront/price";
 import { BackLink } from "@/components/storefront/sheet";
 import { CardDetails, CardPaymentFields, useCardPayment } from "@/components/storefront/card-payment";
 import { useStore } from "@/components/storefront/context";
+import { CheckoutProgress, Field, Review, CardReview } from "@/components/storefront/checkout-ui";
 
 type Fulfillment = "delivery" | "pickup" | "details" | "mtaani";
 
@@ -410,87 +411,107 @@ export function CheckoutSheet() {
     setSaved(false);
   }
 
+// Replaces payMpesa, payCard and placeOrder inside CheckoutSheet in checkout.tsx.
+  // `placing` is shared by all three, so two payments can't be started at once.
+
   async function payMpesa() {
-    if (oversold || unavailable || !contactReady) return;
+    if (placing.current || oversold || unavailable || !contactReady) return;
+    placing.current = true;
     setBusy(true);
     setError(null);
-    const response = await fetch("/api/checkout/mpesa", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, mpesaPhone: form.phone.trim() }),
-    });
-    const json = (await response.json()) as OrderReceipt & { error?: string };
-    setBusy(false);
-    if (!response.ok) {
-      setError(json.error || "M-Pesa could not send the prompt");
-      return;
+    try {
+      const response = await fetch("/api/checkout/mpesa", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, mpesaPhone: form.phone.trim() }),
+      });
+      const json = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        setError(json.error || "M-Pesa could not send the prompt");
+        placing.current = false;
+        return;
+      }
+      setError("Check your phone for the M-Pesa prompt. If none arrives, wait one minute before trying again.");
+      window.setTimeout(() => { placing.current = false; }, 60_000);
+    } catch {
+      setError("We couldn't confirm the request. Check your phone and M-Pesa messages before trying again.");
+      placing.current = false;
+    } finally {
+      setBusy(false);
     }
-    setError("Check the phone for the M-Pesa prompt. The order is confirmed after you approve it.");
   }
 
   async function payCard(stripe: ReturnType<typeof useCardPayment>["stripe"], elements: ReturnType<typeof useCardPayment>["elements"]) {
-    if (oversold || unavailable || !contactReady) return;
+    if (placing.current || oversold || unavailable || !contactReady) return;
     if (!stripe || !elements) {
       setError("Card payment could not be started");
       return;
     }
+    placing.current = true;
+    let charged = false;
+    let chargeUnknown = false;
     setBusy(true);
     setError(null);
-    const submitted = await elements.submit();
-    if (submitted.error) {
-      setBusy(false);
-      setError(submitted.error.message || "Enter the card details to pay");
-      return;
-    }
-    const response = await fetch("/api/checkout/stripe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const json = (await response.json()) as { orderId?: string; clientSecret?: string; publishableKey?: string; error?: string };
-    if (!response.ok || !json.clientSecret || !json.orderId) {
-      setBusy(false);
-      setError(json.error || "Card payment could not be started");
-      return;
-    }
-    const result = await stripe.confirmPayment({
-      elements,
-      clientSecret: json.clientSecret,
-      confirmParams: {
-        return_url: window.location.href,
-        payment_method_data: {
-          billing_details: {
-            name: form.fullName.trim(),
-            email: form.email.trim(),
-            phone: form.phone.trim(),
+    try {
+      const submitted = await elements.submit();
+      if (submitted.error) {
+        setError(submitted.error.message || "Enter the card details to pay");
+        return;
+      }
+      const response = await fetch("/api/checkout/stripe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = (await response.json()) as { orderId?: string; clientSecret?: string; error?: string };
+      if (!response.ok || !json.clientSecret || !json.orderId) {
+        setError(json.error || "Card payment could not be started");
+        return;
+      }
+      chargeUnknown = true;
+      const result = await stripe.confirmPayment({
+        elements,
+        clientSecret: json.clientSecret,
+        confirmParams: {
+          return_url: window.location.href,
+          payment_method_data: {
+            billing_details: { name: form.fullName.trim(), email: form.email.trim(), phone: form.phone.trim() },
           },
         },
-      },
-      redirect: "if_required",
-    });
-    if (result.error) {
+        redirect: "if_required",
+      });
+      chargeUnknown = false;
+      if (result.error) {
+        setError(result.error.message || "The card was declined");
+        return;
+      }
+      charged = result.paymentIntent?.status === "succeeded" || result.paymentIntent?.status === "processing";
+      if (!charged) {
+        setError("Card payment has not been completed");
+        return;
+      }
+      const confirmed = await fetch("/api/checkout/stripe/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: json.orderId, paymentIntentId: result.paymentIntent?.id, email: form.email.trim() }),
+      });
+      const receipt = (await confirmed.json()) as OrderReceipt & { error?: string };
+      if (!confirmed.ok || (receipt.status !== "received" && receipt.status !== "paid")) throw new Error("unconfirmed");
+      charged = false;
+      finish(receipt);
+    } catch {
+      setError(
+        charged
+          ? "Your payment went through but we couldn't confirm the order. Don't pay again. Contact the shop."
+          : chargeUnknown
+            ? "We lost the connection during payment. Check with your bank before paying again."
+            : "Card payment could not be completed. Check your connection and try again.",
+      );
+    } finally {
+      // Stay locked if money may have moved.
+      if (!charged && !chargeUnknown) placing.current = false;
       setBusy(false);
-      setError(result.error.message || "The card was declined");
-      return;
     }
-    const paid = result.paymentIntent?.status === "succeeded" || result.paymentIntent?.status === "processing";
-    if (!paid) {
-      setBusy(false);
-      setError("Card payment has not been completed");
-      return;
-    }
-    const confirmed = await fetch("/api/checkout/stripe/confirm", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ orderId: json.orderId, paymentIntentId: result.paymentIntent?.id, email: form.email.trim() }),
-    });
-    const receipt = (await confirmed.json()) as OrderReceipt & { error?: string };
-    setBusy(false);
-    if (!confirmed.ok || (receipt.status !== "received" && receipt.status !== "paid")) {
-      setError(receipt.error || "The card payment went through, but the order could not be confirmed. Refresh this page.");
-      return;
-    }
-    finish(receipt);
   }
 
   async function placeOrder() {
@@ -499,22 +520,26 @@ export function CheckoutSheet() {
     if (!orderKey.current) orderKey.current = crypto.randomUUID();
     setBusy(true);
     setError(null);
-    const response = await fetch("/api/checkout/place", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Idempotency-Key": orderKey.current },
-      body: JSON.stringify({ ...payload, idempotencyKey: orderKey.current }),
-    });
-    const json = (await response.json()) as OrderReceipt & { error?: string };
-    if (!response.ok) {
-      setError(json.error || "The order could not be placed");
-      setBusy(false);
+    try {
+      const response = await fetch("/api/checkout/place", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": orderKey.current },
+        body: JSON.stringify({ ...payload, idempotencyKey: orderKey.current }),
+      });
+      const json = (await response.json()) as OrderReceipt & { error?: string };
+      if (!response.ok) {
+        setError(json.error || "The order could not be placed");
+        return;
+      }
+      orderKey.current = "";
+      finish(json);
+    } catch {
+      // The same key is reused on retry, so the server can spot a repeat.
+      setError("The order could not be placed. Check your connection and try again.");
+    } finally {
       placing.current = false;
-      return;
+      setBusy(false);
     }
-    orderKey.current = "";
-    finish(json);
-    setBusy(false);
-    placing.current = false;
   }
 
   const availableMethodChoices = ([
@@ -539,6 +564,8 @@ export function CheckoutSheet() {
           {vatInclusive ? " · VAT inclusive" : ""}
         </p>
       </div>
+
+      <CheckoutProgress current={reviewOpen ? 3 : fulfillmentReady ? 2 : 1} />
       <div className="border-t border-line px-5">
         <button type="button" className="flex w-full items-center justify-between py-4 text-lg font-medium" onClick={() => setBagOpen((open) => !open)} aria-expanded={bagOpen}>
           In Your Bag
@@ -938,221 +965,221 @@ function PickupPlaces({
   );
 }
 
-function Field({
-  label,
-  value,
-  onChange,
-  type = "text",
-  autoComplete,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  type?: string;
-  autoComplete?: string;
-}) {
-  return (
-    <label className="block text-sm">
-      <span className="mb-1 block text-muted">{label}</span>
-      <input
-        type={type}
-        value={value}
-        autoComplete={autoComplete}
-        onChange={(event) => onChange(event.target.value)}
-        className="w-full rounded-xl border border-line px-3 py-3 outline-none"
-      />
-    </label>
-  );
-}
+// function Field({
+//   label,
+//   value,
+//   onChange,
+//   type = "text",
+//   autoComplete,
+// }: {
+//   label: string;
+//   value: string;
+//   onChange: (value: string) => void;
+//   type?: string;
+//   autoComplete?: string;
+// }) {
+//   return (
+//     <label className="block text-sm">
+//       <span className="mb-1 block text-muted">{label}</span>
+//       <input
+//         type={type}
+//         value={value}
+//         autoComplete={autoComplete}
+//         onChange={(event) => onChange(event.target.value)}
+//         className="w-full rounded-xl border border-line px-3 py-3 outline-none"
+//       />
+//     </label>
+//   );
+// }
 
-function Review({
-  subtotal,
-  delivery,
-  total,
-  fulfillment,
-  awaitingLocation = false,
-  providerName,
-  mtaaniPoint,
-  estimateLabel,
-  vatInclusive,
-  onBuy,
-  onMpesa,
-  busy,
-  placeOrderRef,
-}: {
-  subtotal: number;
-  delivery: number;
-  total: number;
-  fulfillment: Fulfillment;
-  awaitingLocation?: boolean;
-  providerName: string | null;
-  mtaaniPoint: MtaaniPoint | null;
-  estimateLabel: string | null;
-  vatInclusive: boolean;
-  onBuy: () => void;
-  onMpesa: (() => void) | null;
-  busy: boolean;
-  placeOrderRef: React.RefObject<HTMLButtonElement | null>;
-}) {
-  const { bag, data, member } = useStore();
-  const signedIn = Boolean(member);
-  const currency = data.settings.currency === "GBP" ? "GBP" : "KES";
-  const membersPrompt = !signedIn && bag.some((line) => data.products.find((product) => product.id === line.productId)?.membersOnly);
-  const feeLabel =
-    fulfillment === "pickup"
-      ? "Store pickup"
-      : fulfillment === "mtaani"
-        ? `Pickup Mtaani${mtaaniPoint ? ` (${mtaaniPoint.name})` : ""}`
-        : providerName
-          ? `Delivery (${providerName})`
-          : "Delivery";
+// function Review({
+//   subtotal,
+//   delivery,
+//   total,
+//   fulfillment,
+//   awaitingLocation = false,
+//   providerName,
+//   mtaaniPoint,
+//   estimateLabel,
+//   vatInclusive,
+//   onBuy,
+//   onMpesa,
+//   busy,
+//   placeOrderRef,
+// }: {
+//   subtotal: number;
+//   delivery: number;
+//   total: number;
+//   fulfillment: Fulfillment;
+//   awaitingLocation?: boolean;
+//   providerName: string | null;
+//   mtaaniPoint: MtaaniPoint | null;
+//   estimateLabel: string | null;
+//   vatInclusive: boolean;
+//   onBuy: () => void;
+//   onMpesa: (() => void) | null;
+//   busy: boolean;
+//   placeOrderRef: React.RefObject<HTMLButtonElement | null>;
+// }) {
+//   const { bag, data, member } = useStore();
+//   const signedIn = Boolean(member);
+//   const currency = data.settings.currency === "GBP" ? "GBP" : "KES";
+//   const membersPrompt = !signedIn && bag.some((line) => data.products.find((product) => product.id === line.productId)?.membersOnly);
+//   const feeLabel =
+//     fulfillment === "pickup"
+//       ? "Store pickup"
+//       : fulfillment === "mtaani"
+//         ? `Pickup Mtaani${mtaaniPoint ? ` (${mtaaniPoint.name})` : ""}`
+//         : providerName
+//           ? `Delivery (${providerName})`
+//           : "Delivery";
 
-  return (
-    <div className="mt-6 border-t border-line pt-5">
-      <h3 className="text-2xl font-medium">Order Review</h3>
-      {estimateLabel && fulfillment === "delivery" && !awaitingLocation ? (
-        <p className="mt-2 text-xs text-muted">Estimated delivery: {estimateLabel}</p>
-      ) : null}
-      {fulfillment === "mtaani" && mtaaniPoint?.availabilityEstimate ? (
-        <p className="mt-2 text-xs text-muted">Estimated availability: {mtaaniPoint.availabilityEstimate}</p>
-      ) : null}
-      <ul className="mt-4 space-y-3 text-sm">
-        {bag.map((line) => {
-          const product = data.products.find((item) => item.id === line.productId);
-          return (
-            <li key={line.key} className="flex justify-between gap-3">
-              <span>
-                {product?.name ?? "Item"} × {line.quantity}
-              </span>
-              {product ? <ProductPrice product={product} member={signedIn} quantity={line.quantity} /> : <span />}
-            </li>
-          );
-        })}
-      </ul>
-      <div className="mt-4 space-y-1 text-sm">
-        <p className="flex justify-between"><span>Subtotal</span><span>{formatMoney(subtotal, currency)}</span></p>
-        <p className="flex justify-between">
-          <span>{feeLabel}</span>
-          <span>{awaitingLocation ? "Enter location" : delivery === 0 ? "Free" : formatMoney(delivery, currency)}</span>
-        </p>
-        <p className="flex justify-between text-base font-medium">
-          <span>
-            Total{vatInclusive ? <span className="ml-2 text-xs font-normal text-muted">VAT inclusive</span> : null}
-          </span>
-          <span>{formatMoney(total, currency)}</span>
-        </p>
-      </div>
-      <button
-        ref={placeOrderRef}
-        type="button"
-        disabled={busy}
-        onClick={onBuy}
-        className="mt-5 w-full rounded-full bg-ink py-3.5 text-canvas focus:outline-2 focus:outline-offset-2 focus:outline-ink disabled:opacity-50"
-      >
-        {busy ? "Placing order…" : "Place order"}
-      </button>
-      {membersPrompt ? <p className="mt-2 text-xs text-muted">claim members&apos; only price discount by signing in</p> : null}
-      {onMpesa && currency !== "GBP" ? (
-        <button type="button" disabled={busy} onClick={onMpesa} className="mt-3 w-full rounded-full border border-ink py-3.5 disabled:opacity-50">
-          Pay with M-Pesa
-        </button>
-      ) : null}
-    </div>
-  );
-}
+//   return (
+//     <div className="mt-6 border-t border-line pt-5">
+//       <h3 className="text-2xl font-medium">Order Review</h3>
+//       {estimateLabel && fulfillment === "delivery" && !awaitingLocation ? (
+//         <p className="mt-2 text-xs text-muted">Estimated delivery: {estimateLabel}</p>
+//       ) : null}
+//       {fulfillment === "mtaani" && mtaaniPoint?.availabilityEstimate ? (
+//         <p className="mt-2 text-xs text-muted">Estimated availability: {mtaaniPoint.availabilityEstimate}</p>
+//       ) : null}
+//       <ul className="mt-4 space-y-3 text-sm">
+//         {bag.map((line) => {
+//           const product = data.products.find((item) => item.id === line.productId);
+//           return (
+//             <li key={line.key} className="flex justify-between gap-3">
+//               <span>
+//                 {product?.name ?? "Item"} × {line.quantity}
+//               </span>
+//               {product ? <ProductPrice product={product} member={signedIn} quantity={line.quantity} /> : <span />}
+//             </li>
+//           );
+//         })}
+//       </ul>
+//       <div className="mt-4 space-y-1 text-sm">
+//         <p className="flex justify-between"><span>Subtotal</span><span>{formatMoney(subtotal, currency)}</span></p>
+//         <p className="flex justify-between">
+//           <span>{feeLabel}</span>
+//           <span>{awaitingLocation ? "Enter location" : delivery === 0 ? "Free" : formatMoney(delivery, currency)}</span>
+//         </p>
+//         <p className="flex justify-between text-base font-medium">
+//           <span>
+//             Total{vatInclusive ? <span className="ml-2 text-xs font-normal text-muted">VAT inclusive</span> : null}
+//           </span>
+//           <span>{formatMoney(total, currency)}</span>
+//         </p>
+//       </div>
+//       <button
+//         ref={placeOrderRef}
+//         type="button"
+//         disabled={busy}
+//         onClick={onBuy}
+//         className="mt-5 w-full rounded-full bg-ink py-3.5 text-canvas focus:outline-2 focus:outline-offset-2 focus:outline-ink disabled:opacity-50"
+//       >
+//         {busy ? "Placing order…" : "Place order"}
+//       </button>
+//       {membersPrompt ? <p className="mt-2 text-xs text-muted">claim members&apos; only price discount by signing in</p> : null}
+//       {onMpesa && currency !== "GBP" ? (
+//         <button type="button" disabled={busy} onClick={onMpesa} className="mt-3 w-full rounded-full border border-ink py-3.5 disabled:opacity-50">
+//           Pay with M-Pesa
+//         </button>
+//       ) : null}
+//     </div>
+//   );
+// }
 
-function CardReview({
-  subtotal,
-  delivery,
-  total,
-  fulfillment,
-  awaitingLocation = false,
-  providerName,
-  mtaaniPoint,
-  estimateLabel,
-  vatInclusive,
-  billing,
-  onCard,
-  busy,
-  placeOrderRef,
-}: {
-  subtotal: number;
-  delivery: number;
-  total: number;
-  fulfillment: Fulfillment;
-  awaitingLocation?: boolean;
-  providerName: string | null;
-  mtaaniPoint: MtaaniPoint | null;
-  estimateLabel: string | null;
-  vatInclusive: boolean;
-  billing: { name: string; email: string; phone: string };
-  onCard: (
-    stripe: ReturnType<typeof useCardPayment>["stripe"],
-    elements: ReturnType<typeof useCardPayment>["elements"],
-  ) => void;
-  busy: boolean;
-  placeOrderRef: React.RefObject<HTMLButtonElement | null>;
-}) {
-  const { bag, data, member } = useStore();
-  const { stripe, elements } = useCardPayment();
-  const signedIn = Boolean(member);
-  const currency = data.settings.currency === "GBP" ? "GBP" : "KES";
-  const membersPrompt = !signedIn && bag.some((line) => data.products.find((product) => product.id === line.productId)?.membersOnly);
-  const feeLabel =
-    fulfillment === "pickup"
-      ? "Store pickup"
-      : fulfillment === "mtaani"
-        ? `Pickup Mtaani${mtaaniPoint ? ` (${mtaaniPoint.name})` : ""}`
-        : providerName
-          ? `Delivery (${providerName})`
-          : "Delivery";
+// function CardReview({
+//   subtotal,
+//   delivery,
+//   total,
+//   fulfillment,
+//   awaitingLocation = false,
+//   providerName,
+//   mtaaniPoint,
+//   estimateLabel,
+//   vatInclusive,
+//   billing,
+//   onCard,
+//   busy,
+//   placeOrderRef,
+// }: {
+//   subtotal: number;
+//   delivery: number;
+//   total: number;
+//   fulfillment: Fulfillment;
+//   awaitingLocation?: boolean;
+//   providerName: string | null;
+//   mtaaniPoint: MtaaniPoint | null;
+//   estimateLabel: string | null;
+//   vatInclusive: boolean;
+//   billing: { name: string; email: string; phone: string };
+//   onCard: (
+//     stripe: ReturnType<typeof useCardPayment>["stripe"],
+//     elements: ReturnType<typeof useCardPayment>["elements"],
+//   ) => void;
+//   busy: boolean;
+//   placeOrderRef: React.RefObject<HTMLButtonElement | null>;
+// }) {
+//   const { bag, data, member } = useStore();
+//   const { stripe, elements } = useCardPayment();
+//   const signedIn = Boolean(member);
+//   const currency = data.settings.currency === "GBP" ? "GBP" : "KES";
+//   const membersPrompt = !signedIn && bag.some((line) => data.products.find((product) => product.id === line.productId)?.membersOnly);
+//   const feeLabel =
+//     fulfillment === "pickup"
+//       ? "Store pickup"
+//       : fulfillment === "mtaani"
+//         ? `Pickup Mtaani${mtaaniPoint ? ` (${mtaaniPoint.name})` : ""}`
+//         : providerName
+//           ? `Delivery (${providerName})`
+//           : "Delivery";
 
-  return (
-    <div className="mt-6 border-t border-line pt-5">
-      <h3 className="text-2xl font-medium">Order Review</h3>
-      {estimateLabel && fulfillment === "delivery" && !awaitingLocation ? (
-        <p className="mt-2 text-xs text-muted">Estimated delivery: {estimateLabel}</p>
-      ) : null}
-      {fulfillment === "mtaani" && mtaaniPoint?.availabilityEstimate ? (
-        <p className="mt-2 text-xs text-muted">Estimated availability: {mtaaniPoint.availabilityEstimate}</p>
-      ) : null}
-      <ul className="mt-4 space-y-3 text-sm">
-        {bag.map((line) => {
-          const product = data.products.find((item) => item.id === line.productId);
-          return (
-            <li key={line.key} className="flex justify-between gap-3">
-              <span>
-                {product?.name ?? "Item"} × {line.quantity}
-              </span>
-              {product ? <ProductPrice product={product} member={signedIn} quantity={line.quantity} /> : <span />}
-            </li>
-          );
-        })}
-      </ul>
-      <div className="mt-4 space-y-1 text-sm">
-        <p className="flex justify-between"><span>Subtotal</span><span>{formatMoney(subtotal, currency)}</span></p>
-        <p className="flex justify-between">
-          <span>{feeLabel}</span>
-          <span>{awaitingLocation ? "Enter location" : delivery === 0 ? "Free" : formatMoney(delivery, currency)}</span>
-        </p>
-        <p className="flex justify-between text-base font-medium">
-          <span>
-            Total{vatInclusive ? <span className="ml-2 text-xs font-normal text-muted">VAT inclusive</span> : null}
-          </span>
-          <span>{formatMoney(total, currency)}</span>
-        </p>
-      </div>
-      <CardDetails billing={billing} />
-      <button
-        ref={placeOrderRef}
-        type="button"
-        disabled={busy || !stripe || !elements}
-        onClick={() => onCard(stripe, elements)}
-        className="mt-5 w-full rounded-full bg-ink py-3.5 text-canvas focus:outline-2 focus:outline-offset-2 focus:outline-ink disabled:opacity-50"
-      >
-        {busy ? "Paying…" : "Pay with card"}
-      </button>
-      {membersPrompt ? <p className="mt-2 text-xs text-muted">claim members&apos; only price discount by signing in</p> : null}
-    </div>
-  );
-}
+//   return (
+//     <div className="mt-6 border-t border-line pt-5">
+//       <h3 className="text-2xl font-medium">Order Review</h3>
+//       {estimateLabel && fulfillment === "delivery" && !awaitingLocation ? (
+//         <p className="mt-2 text-xs text-muted">Estimated delivery: {estimateLabel}</p>
+//       ) : null}
+//       {fulfillment === "mtaani" && mtaaniPoint?.availabilityEstimate ? (
+//         <p className="mt-2 text-xs text-muted">Estimated availability: {mtaaniPoint.availabilityEstimate}</p>
+//       ) : null}
+//       <ul className="mt-4 space-y-3 text-sm">
+//         {bag.map((line) => {
+//           const product = data.products.find((item) => item.id === line.productId);
+//           return (
+//             <li key={line.key} className="flex justify-between gap-3">
+//               <span>
+//                 {product?.name ?? "Item"} × {line.quantity}
+//               </span>
+//               {product ? <ProductPrice product={product} member={signedIn} quantity={line.quantity} /> : <span />}
+//             </li>
+//           );
+//         })}
+//       </ul>
+//       <div className="mt-4 space-y-1 text-sm">
+//         <p className="flex justify-between"><span>Subtotal</span><span>{formatMoney(subtotal, currency)}</span></p>
+//         <p className="flex justify-between">
+//           <span>{feeLabel}</span>
+//           <span>{awaitingLocation ? "Enter location" : delivery === 0 ? "Free" : formatMoney(delivery, currency)}</span>
+//         </p>
+//         <p className="flex justify-between text-base font-medium">
+//           <span>
+//             Total{vatInclusive ? <span className="ml-2 text-xs font-normal text-muted">VAT inclusive</span> : null}
+//           </span>
+//           <span>{formatMoney(total, currency)}</span>
+//         </p>
+//       </div>
+//       <CardDetails billing={billing} />
+//       <button
+//         ref={placeOrderRef}
+//         type="button"
+//         disabled={busy || !stripe || !elements}
+//         onClick={() => onCard(stripe, elements)}
+//         className="mt-5 w-full rounded-full bg-ink py-3.5 text-canvas focus:outline-2 focus:outline-offset-2 focus:outline-ink disabled:opacity-50"
+//       >
+//         {busy ? "Paying…" : "Pay with card"}
+//       </button>
+//       {membersPrompt ? <p className="mt-2 text-xs text-muted">claim members&apos; only price discount by signing in</p> : null}
+//     </div>
+//   );
+// }

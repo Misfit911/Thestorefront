@@ -14,7 +14,7 @@
  * The overlay will not lift until the animation is done AND the page has
  * finished loading (window "load" + fonts), with a safety timeout.
  *
- * Total runtime ~4.9s (see TIMING below).
+ * Total runtime ~3.0s (see TIMING below).
  *
  * Usage (app/layout.tsx):
  *   import IntroSplash from "@/components/IntroSplash";
@@ -27,9 +27,9 @@ import { useEffect, useState, type ReactNode } from "react";
 /* ----------------------------- Tweak these ------------------------------ */
 
 const TIMING = {
-  outAt: 2700, // ms: sticks start scattering/falling out
-  revealAt: 3850, // ms: earliest moment the overlay may lift
-  revealDuration: 1.0, // s: overlay slide duration
+  outAt: 1650, // ms: sticks start scattering/falling out
+  revealAt: 2350, // ms: earliest moment the overlay may lift
+  revealDuration: 0.65, // s: overlay slide duration
   maxWait: 8000, // ms: never block longer than this waiting for page load
 };
 
@@ -98,14 +98,14 @@ function motionFor(i: number) {
       y: -DROP - r(2) * 500,
       rotate: (r(3) - 0.5) * 420,
     },
-    inDelay: r(4) * 0.7,
+    inDelay: r(4) * 0.35,
     // scattered, below the page
     end: {
       x: (r(6) - 0.5) * 220,
       y: DROP + r(7) * 400,
       rotate: (r(8) - 0.5) * 520,
     },
-    outDelay: r(5) * 0.35,
+    outDelay: r(5) * 0.18,
   };
 }
 
@@ -140,12 +140,12 @@ export default function IntroSplash({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Wait for the page underneath to finish loading (load event + fonts).
+  // Wait for the document, not every image, so large catalogue photos do not delay first paint.
   useEffect(() => {
     let cancelled = false;
     const loaded = new Promise<void>((res) => {
-      if (document.readyState === "complete") res();
-      else window.addEventListener("load", () => res(), { once: true });
+      if (document.readyState !== "loading") res();
+      else document.addEventListener("DOMContentLoaded", () => res(), { once: true });
     });
     const fonts: Promise<unknown> = document.fonts?.ready ?? Promise.resolve();
     const timeout = new Promise<void>((res) => setTimeout(res, TIMING.maxWait));
@@ -236,7 +236,7 @@ export default function IntroSplash({ children }: { children: ReactNode }) {
                           rotate: 0,
                           transition: {
                             type: "spring",
-                            duration: 0.9,
+                            duration: 0.55,
                             bounce: 0.2,
                             delay: m.inDelay,
                           },
@@ -246,7 +246,7 @@ export default function IntroSplash({ children }: { children: ReactNode }) {
                           y: m.end.y,
                           rotate: m.end.rotate,
                           transition: {
-                            duration: 0.75,
+                            duration: 0.5,
                             delay: m.outDelay,
                             ease: [0.6, 0, 1, 1], // accelerates like gravity
                           },

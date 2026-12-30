@@ -43,6 +43,36 @@ const GROUP_STYLES = [
 ] as const;
 type Catalogue = { slug: string; name: string; categories: string[] };
 type Batch = { id: string; status: string; total: number; done: number; items: Item[]; catalogue?: Catalogue[] };
+type UploadSession = {
+  id: string;
+  images?: { id: string; thumbKey: string; colourName: string; isBaseline: boolean; sort?: number }[];
+  colours?: ColourGroup[];
+};
+
+function applyUploadSession(item: Item, session: UploadSession): Item {
+  const colours = session.colours ?? item.colours ?? [];
+  const images = (session.images ?? item.images).map((image) => ({
+    id: image.id,
+    thumbKey: image.thumbKey,
+    colourName: image.colourName,
+    isBaseline: image.isBaseline,
+    colourId: imageColourId(image, colours),
+    sort: image.sort,
+  }));
+  return { ...item, colours, images };
+}
+
+async function mapLimit<T>(items: T[], limit: number, run: (item: T) => Promise<void>) {
+  let index = 0;
+  async function worker() {
+    while (index < items.length) {
+      const current = items[index];
+      index += 1;
+      await run(current);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
+}
 
 function exampleNotesFor(industry: string) {
   if (industry === "beauty-cosmetics") return "Matte lipstick, warm rose, 4 ml, KES 1,800. Comfortable on the lips, one coat covers.";
@@ -116,7 +146,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   lockPendingRef.current = locks.pending;
 
   function rulesFor(item: Item) {
-    return variantRules(industry, effectiveAttributes(item.seller));
+    return variantRules(industry, effectiveAttributes(item.seller, industry));
   }
 
   
@@ -178,6 +208,19 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     const timer = window.setInterval(() => void refresh(batch.id).catch(() => undefined), 3000);
     return () => window.clearInterval(timer);
   }, [batch?.id, step]);
+
+  useEffect(() => {
+    if (!batch || step !== "describe") return;
+    const defaults = variantRules(industry);
+    const attributes = { colour: defaults.colour, size: defaults.size };
+    for (const item of batch.items) {
+      if (item.seller.attributes) continue;
+      updateSeller(item.sessionId, { attributes });
+      void saveNotes(item, { ...item.seller, attributes }).catch(() => undefined);
+    }
+    // Persist the shown option checkboxes so a later photo refresh cannot snap them back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, batch?.id, industry]);
 
   function setActionState(sessionId: string, state: ItemActionState) {
     setItemActionState((current) => ({ ...current, [sessionId]: state }));
@@ -276,6 +319,13 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
     };
   }, [leaveHref, itemActionState, publishQueue, bulkAction, locks.pending]);
 
+  function patchSession(sessionId: string, session: UploadSession) {
+    setBatch((current) => current && {
+      ...current,
+      items: current.items.map((item) => (item.sessionId === sessionId ? applyUploadSession(item, session) : item)),
+    });
+  }
+
   async function removePhoto(sessionId: string, imageId: string) {
     if (!batch) return;
     setError(null);
@@ -291,8 +341,8 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       };
     });
     try {
-      await send(`/api/studio/${slug}/photos`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId, imageId }) });
-      await refresh(batch.id);
+      const json = await send<{ session?: UploadSession }>(`/api/studio/${slug}/photos`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId, imageId }) });
+      if (json.session) patchSession(sessionId, json.session);
       setNotice({ kind: "success", message: "Photograph removed." });
     } catch (reason) {
       await refresh(batch.id).catch(() => undefined);
@@ -303,10 +353,18 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   async function makePrimary(sessionId: string, imageId: string) {
     if (!batch) return;
     setError(null);
+    setBatch((current) => current && {
+      ...current,
+      items: current.items.map((item) => item.sessionId === sessionId ? {
+        ...item,
+        images: item.images.map((image) => ({ ...image, isBaseline: image.id === imageId })),
+      } : item),
+    });
     try {
-      await send(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId, imageId, baseline: true }) });
-      await refresh(batch.id);
+      const json = await send<{ session?: UploadSession }>(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId, imageId, baseline: true }) });
+      if (json.session) patchSession(sessionId, json.session);
     } catch (reason) {
+      await refresh(batch.id).catch(() => undefined);
       setNotice({ kind: "error", message: reason instanceof Error ? reason.message : "The primary photograph could not be changed" });
     }
   }
@@ -382,7 +440,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
         setPhotoIssue({ sessionId: job.sessionId, field: colour ? "colours" : "photos", message: colour ? `A colour can have at most ${photoLimits.maxPhotosPerColour} photographs.` : `A product can have at most ${photoLimits.maxPhotosPerProduct} photographs.` });
         cards.current[job.sessionId]?.scrollIntoView({ behavior: "smooth", block: "start" });
       }
-      for (const file of job.files.slice(0, allowed)) {
+      await mapLimit(job.files.slice(0, allowed), 2, async (file) => {
         const compressed = await imageCompression(file, { maxSizeMB: 1, maxWidthOrHeight: 1500, useWebWorker: true, fileType: "image/webp" });
         try {
           const signed = await send<{ uploadUrl: string; key: string }>(`/api/studio/${slug}/photos`, {
@@ -392,7 +450,8 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
           });
           const put = await fetch(signed.uploadUrl, { method: "PUT", body: compressed, headers: { "Content-Type": compressed.type || "image/webp" } });
           if (!put.ok) throw new Error("direct");
-          await send(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: job.sessionId, key: signed.key, colourName: colour }) });
+          const finished = await send<{ session?: UploadSession }>(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: job.sessionId, key: signed.key, colourName: colour }) });
+          if (finished.session) patchSession(job.sessionId, finished.session);
         } catch (reason) {
           const message = reason instanceof Error ? reason.message : "";
           // 410/404 session errors won't be fixed by multipart fallback; surface them.
@@ -401,10 +460,10 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
           form.set("file", compressed, "photo.webp");
           form.set("sessionId", job.sessionId);
           form.set("colourName", colour);
-          await send(`/api/studio/${slug}/photos`, { method: "POST", body: form });
+          const uploaded = await send<{ session?: UploadSession }>(`/api/studio/${slug}/photos`, { method: "POST", body: form });
+          if (uploaded.session) patchSession(job.sessionId, uploaded.session);
         }
-      }
-      await refresh(batch.id);
+      });
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : "Save the photo as a JPEG and try again.";
       const gone = isTerminalUploadSessionError(message);
@@ -460,7 +519,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
   }
 
   function updateVariations(sessionId: string, seller: SellerInput, variations: ColourVariation[]) {
-    const rules = variantRules(industry, effectiveAttributes(seller));
+    const rules = variantRules(industry, effectiveAttributes(seller, industry));
     const duplicate = rules.size ? duplicateSizeMessage(variations) : null;
     if (duplicate) setNotice({ kind: "warning", message: duplicate });
     const currentItem = batch?.items.find((entry) => entry.sessionId === sessionId);
@@ -485,6 +544,8 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
 
   function updateAttributes(sessionId: string, attributes: VariantSelection) {
     updateSeller(sessionId, { attributes });
+    const item = batchRef.current?.items.find((entry) => entry.sessionId === sessionId);
+    if (item) void saveNotes(item, { ...item.seller, attributes }).catch(() => undefined);
   }
 
   async function saveNotes(item: Item, seller: SellerInput) {
@@ -890,8 +951,8 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       } : entry),
     }));
     try {
-      await send(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "assign", sessionId: item.sessionId, imageId: image.id, colourId: already ? "" : colourId }) });
-      await refresh(batch.id);
+      const json = await send<{ session?: UploadSession }>(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "assign", sessionId: item.sessionId, imageId: image.id, colourId: already ? "" : colourId }) });
+      if (json.session) patchSession(item.sessionId, json.session);
     } catch (reason) {
       await refresh(batch.id).catch(() => undefined);
       setPhotoIssue({ sessionId: item.sessionId, field: "colours", message: reason instanceof Error ? reason.message : "The photograph could not be assigned" });
@@ -915,8 +976,8 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       return;
     }
     try {
-      const created = await send<{ colourId: string }>(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "colour", sessionId: item.sessionId }) });
-      await refresh(batch.id);
+      const created = await send<{ colourId: string; session?: UploadSession }>(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "colour", sessionId: item.sessionId }) });
+      if (created.session) patchSession(item.sessionId, created.session);
       setPicking({ sessionId: item.sessionId, colourId: created.colourId });
       setPhotoIssue((current) => (current?.sessionId === item.sessionId ? null : current));
     } catch (reason) {
@@ -937,8 +998,8 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
       } : entry),
     }));
     try {
-      await send(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "remove-colour", sessionId: item.sessionId, colourId }) });
-      await refresh(batch.id);
+      const json = await send<{ session?: UploadSession }>(`/api/studio/${slug}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "remove-colour", sessionId: item.sessionId, colourId }) });
+      if (json.session) patchSession(item.sessionId, json.session);
     } catch (reason) {
       await refresh(batch.id).catch(() => undefined);
       setPhotoIssue({ sessionId: item.sessionId, field: "colours", message: reason instanceof Error ? reason.message : "The colour could not be removed" });
@@ -1158,7 +1219,7 @@ export function ProductWizard({ slug, initialBatch, memberPrices = true, storePr
         <div className="space-y-4">
           {batch.items.map((item, index) => {
             const primary = item.images.find((image) => image.isBaseline) ?? item.images[0];
-            const rules = variantRules(industry, effectiveAttributes(item.seller));
+            const rules = variantRules(industry, effectiveAttributes(item.seller, industry));
             const base = variantRules(industry);
             const merged = rules.colour ? mergeGroupSections(item.colours ?? [], item.seller.variations, [{ size: "", quantity: 1 }]) : item.seller.variations;
             const scoped = rules.colour && rules.size ? merged : scopeVariations(merged, rules);

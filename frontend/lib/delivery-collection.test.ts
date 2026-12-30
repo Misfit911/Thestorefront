@@ -173,7 +173,7 @@ test("country catalogues return exact KE and UK providers with no leakage", () =
   const uk = providerCatalogueForCountry("UK").map((p) => p.id);
 
   assert.deepEqual(ke, ["fargo", "g4s", "posta-kenya", "dhl-express", "siginon", "easy-coach", "modern-coast"]);
-  assert.deepEqual(gb, ["royal-mail", "evri", "dpd", "inpost", "parcelforce"]);
+  assert.deepEqual(gb, ["royal-mail", "evri", "dpd", "inpost", "parcelforce", "ups"]);
   assert.deepEqual(uk, gb);
   assert.deepEqual(providerCatalogueForCountry("US"), []);
 

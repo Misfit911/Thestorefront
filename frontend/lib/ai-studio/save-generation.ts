@@ -258,7 +258,7 @@ export async function saveUnfinishedSession(gate: Gate, sessionId: string) {
   if (!store || store.slug === CUSTOMS_SLUG) throw new GenerationActionError("Add this product from the shop that sells it.", 400);
   if (!storageConfigured()) throw new GenerationActionError("Image storage is not configured", 503);
   const sellerInput = readSellerInput(session.sellerInput);
-  const attributes = effectiveAttributes(sellerInput);
+  const attributes = effectiveAttributes(sellerInput, store.industry);
   const rules = variantRules(store.industry, attributes);
   const sellerDetails = sanitizeDetailsForIndustry(sellerInput.details, store.industry);
   const seller = session.sellerInput && typeof session.sellerInput === "object" ? (session.sellerInput as { notes?: string; priceKes?: number | null }) : {};
